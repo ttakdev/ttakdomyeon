@@ -199,7 +199,7 @@ function attdef(w, layer, tag, prompt, x, y, h, opts = {}) {
   w.g(70, 0)
 }
 
-// MTEXT — opts: width(41), attachment(71), ocs(210 법선)
+// MTEXT — opts: width(41), attachment(71), ocs(210 법선), rot(50 회전), dir([x,y] 11/21 방향 벡터)
 function mtext(w, layer, str, x, y, h, opts = {}) {
   w.g(0, 'MTEXT')
   writeCommon(w, { handle: opts.handle ?? w.nextHandle(), layer, color: opts.color, trueColor: opts.trueColor, hidden: opts.hidden })
@@ -211,9 +211,53 @@ function mtext(w, layer, str, x, y, h, opts = {}) {
   w.g(72, 1)
   w.g(1, str)
   w.g(7, 'STANDARD')
-  w.g(50, '0.0')
+  if (opts.dir) {
+    w.g(11, fmt(opts.dir[0])); w.g(21, fmt(opts.dir[1])); w.g(31, '0.0')
+  }
+  w.g(50, fmt(opts.rot ?? 0))
   if (opts.ocs) {
     w.g(210, fmt(opts.ocs[0])); w.g(220, fmt(opts.ocs[1])); w.g(230, fmt(opts.ocs[2]))
+  }
+}
+
+// ACAD_TABLE — AutoCAD 표. opts: block(*T… 이름), cols, rows, colWidths[], rowHeights[], cells[](행 우선),
+// cellMode: 'libredwg'(1 + 300) | 'r2007'(302 만) | 'code1'(1 만) | 'mixed'
+function acadTable(w, layer, x, y, opts = {}) {
+  w.g(0, 'ACAD_TABLE')
+  w.g(5, opts.handle ?? w.nextHandle())
+  w.g(100, 'AcDbEntity')
+  w.g(8, layer)
+  w.g(100, 'AcDbBlockReference')
+  w.g(10, fmt(x)); w.g(20, fmt(y)); w.g(30, '0.0')
+  w.g(210, '0.0'); w.g(220, '0.0'); w.g(230, '1.0')
+  w.g(66, 0)
+  if (opts.block !== undefined) w.g(2, opts.block)
+  w.g(100, 'AcDbTable')
+  w.g(90, 22)
+  w.g(11, fmt(opts.dir?.[0] ?? 1)); w.g(21, fmt(opts.dir?.[1] ?? 0)); w.g(31, '0.0')
+  w.g(92, opts.cols)
+  w.g(91, opts.rows)
+  for (const cw of opts.colWidths) w.g(142, fmt(cw))
+  for (const rh of opts.rowHeights) w.g(141, fmt(rh))
+  const cells = opts.cells ?? []
+  for (let i = 0; i < opts.cols * opts.rows; i++) {
+    const text = cells[i] ?? ''
+    const mode = opts.cellMode === 'mixed' ? ['libredwg', 'r2007', 'code1'][i % 3] : (opts.cellMode ?? 'libredwg')
+    w.g(171, 1) // 셀 종류: 1 = 문자
+    w.g(172, 0); w.g(173, 0); w.g(174, 0); w.g(175, 1); w.g(176, 1)
+    w.g(91, 0); w.g(178, 0); w.g(145, '0.0'); w.g(92, 0)
+    w.g(301, 'CELL_VALUE')
+    w.g(93, 6); w.g(90, 4)
+    if (mode === 'libredwg') {
+      if (text) w.g(1, text)
+      w.g(94, 0); w.g(300, text); w.g(302, '')
+    } else if (mode === 'r2007') {
+      w.g(94, 0); w.g(300, ''); w.g(302, text)
+    } else {
+      if (text) w.g(1, text)
+      w.g(94, 0); w.g(300, ''); w.g(302, '')
+    }
+    w.g(304, 'ACVALUE_END')
   }
 }
 
@@ -857,6 +901,110 @@ export function buildV23Display() {
   return w.text()
 }
 
+/** v2.4 ACAD_TABLE · 한자 글꼴 · 90°/270° 세로 글자 픽스처. 전부 익명 이름만 쓴다. */
+export function buildV24Display() {
+  const w = new DxfWriter()
+  writeHeader(w, { ltscale: 1 })
+  writeLayerTable(w, [
+    { name: '0', color: 7 },
+    { name: 'T-TBL', color: 7 },
+    { name: 'H-HANJA', color: 7 },
+    { name: 'H-REF', color: 7 },
+    { name: 'V-TXT', color: 7 },
+    { name: 'V-DIM', color: 6 },
+    { name: 'V-EXT', color: 1 },
+  ])
+
+  w.section('BLOCKS')
+  beginBlock(w, '*Model_Space', [0, 0])
+  endBlock(w)
+
+  // ---- (A1) 표가 미리 그려진 익명 블록 (*T1): 3열 × 2행 = 500+500+500 × 200+180 ----
+  beginBlock(w, '*T1', [0, 0])
+  for (const y of [0, -200, -380]) line(w, '0', 0, y, 1500, y)
+  for (const x of [0, 500, 1000, 1500]) line(w, '0', x, 0, x, -380)
+  mtext(w, '0', 'NO.', 250, -100, 70, { attachment: 5, dir: [1, 0], width: 0 })
+  mtext(w, '0', 'L', 750, -100, 70, { attachment: 5, dir: [1, 0], width: 0 })
+  mtext(w, '0', 'QTY', 1250, -100, 70, { attachment: 5, dir: [1, 0], width: 0 })
+  mtext(w, '0', 'T-01', 250, -290, 70, { attachment: 5, dir: [1, 0], width: 0 })
+  mtext(w, '0', '3150', 750, -290, 70, { attachment: 5, dir: [1, 0], width: 0 })
+  mtext(w, '0', '1', 1250, -290, 70, { attachment: 5, dir: [1, 0], width: 0 })
+  endBlock(w)
+
+  w.endsec() // BLOCKS
+
+  w.section('ENTITIES')
+
+  // ---- (A) 표 ------------------------------------------------------------------------------
+  // (A1) 블록(*T1) 참조형 ACAD_TABLE — 블록 안의 선 7개 + MTEXT 6개가 그려져야 한다
+  acadTable(w, 'T-TBL', 0, 22000, {
+    handle: 'T101', block: '*T1', cols: 3, rows: 2,
+    colWidths: [500, 500, 500], rowHeights: [200, 180],
+    cells: ['NO.', 'L', 'QTY', 'T-01', '3150', '1'], cellMode: 'libredwg',
+  })
+  // (A2) 블록이 없는 직접 셀 정의형 ACAD_TABLE — 테두리 4+5=9선 + 셀 문자 11개를 합성한다
+  //      셀 문자열 위치를 섞는다: LibreDWG(1+300) · AutoCAD 2007+(302) · 1만
+  acadTable(w, 'T-TBL', 2200, 22000, {
+    handle: 'T102', block: '*T2', cols: 4, rows: 3,
+    colWidths: [300, 500, 400, 300], rowHeights: [180, 150, 150],
+    cells: ['BOM', 'NAME', 'SIZE', 'QTY', '1', 'P-01', 'DN50', '4', '2', 'P-02', 'DN25', ''],
+    cellMode: 'mixed',
+  })
+
+  // ---- (B) 한자(對外秘 · 機密 · 圖面) + 한글 혼합, 대조군 '???' -----------------------------
+  // LibreDWG 처럼 \U+XXXX 로 이스케이프해 쓴 한자
+  textEnt(w, 'H-HANJA', '\\U+5C0D\\U+5916\\U+79D8', 0, 19200, 200, { handle: 'H101' })
+  // 원문 UTF-8 한자
+  textEnt(w, 'H-HANJA', '機密 圖面', 1400, 19200, 200, { handle: 'H102' })
+  // 한자 이스케이프 + 한글 + 원문 한자 혼합
+  textEnt(w, 'H-HANJA', '\\U+5C0D\\U+5916\\U+79D8 / 배관 圖面', 3200, 19200, 160, { handle: 'H103' })
+  textEnt(w, 'H-HANJA', '(주)가나다 給排水 圖面', 1400, 18800, 160, { handle: 'H104' })
+  // 대조군: 같은 크기의 '???' (대체 문자가 그려질 때의 모양)
+  textEnt(w, 'H-REF', '???', 0, 18800, 200, { handle: 'H105' })
+
+  // ---- (C) 90°/270° 세로 글자 + 치수선 ------------------------------------------------------
+  // 치수선: y = 15000 의 가로 마젠타 선. 세로 글자는 모두 이 선 아래에서 끝나야 한다.
+  line(w, 'V-DIM', 5000, 15000, 10400, 15000, { handle: 'V001' })
+  const S_LONG = 'PS-24-001 / TOS. FL. 1000 L:250' // 한글 글꼴 기준 길이 1892 (높이 90)
+  const S_SHORT = 'TOS. FL. 4623 L:1950' // 길이 1242 (높이 90)
+  const H = 90
+  const AY = 14960 // 치수선(15000) 아래 40
+  // 우정렬(hAlign 2) 90°: 정렬점이 문자열의 꼭대기. widthFactor 1.0 / 0.8 / 0.7
+  textEnt(w, 'V-TXT', S_LONG, 5400, AY, H, { handle: 'V101', rot: 90, hAlign: 2, vAlign: 0, ax: 5400, ay: AY, width: 1.0 })
+  textEnt(w, 'V-TXT', S_LONG, 5650, AY, H, { handle: 'V102', rot: 90, hAlign: 2, vAlign: 0, ax: 5650, ay: AY, width: 0.8 })
+  textEnt(w, 'V-TXT', S_LONG, 5900, AY, H, { handle: 'V103', rot: 90, hAlign: 2, vAlign: 0, ax: 5900, ay: AY, width: 0.7 })
+  // 중앙(hAlign 1) 90°: 정렬점이 문자열의 한가운데
+  textEnt(w, 'V-TXT', S_SHORT, 6150, 14320, H, { handle: 'V104', rot: 90, hAlign: 1, vAlign: 0, ax: 6150, ay: 14320, width: 1.0 })
+  // 좌정렬(hAlign 0) 90°: 삽입점(10/20)에서 위로 자란다
+  textEnt(w, 'V-TXT', S_SHORT, 6400, 13000, H, { handle: 'V105', rot: 90, hAlign: 0, vAlign: 0, width: 1.0 })
+  // vAlign=2(MIDDLE) 90°: 글자 띠가 정렬점을 중심으로 양쪽에 놓인다
+  textEnt(w, 'V-TXT', S_SHORT, 6650, 14320, H, { handle: 'V106', rot: 90, hAlign: 1, vAlign: 2, ax: 6650, ay: 14320, width: 0.8 })
+  // vAlign=3(TOP) 90°: 글자 띠가 정렬점의 오른쪽(+X)에 놓인다
+  textEnt(w, 'V-TXT', S_SHORT, 6900, AY, H, { handle: 'V107', rot: 90, hAlign: 2, vAlign: 3, ax: 6900, ay: AY, width: 0.8 })
+  // vAlign=1(BOTTOM) 90°: 글자 띠의 아래끝(기준선 쪽)이 정렬선에 놓인다
+  textEnt(w, 'V-TXT', S_SHORT, 7150, AY, H, { handle: 'V108', rot: 90, hAlign: 2, vAlign: 1, ax: 7150, ay: AY, width: 0.8 })
+  // 270°(위에서 아래로 읽음): 중앙 · 좌정렬 · 우정렬
+  textEnt(w, 'V-TXT', S_SHORT, 7450, 14300, H, { handle: 'V109', rot: 270, hAlign: 1, vAlign: 0, ax: 7450, ay: 14300, width: 0.8 })
+  textEnt(w, 'V-TXT', S_SHORT, 7700, AY, H, { handle: 'V110', rot: 270, hAlign: 0, vAlign: 0, width: 0.8 })
+  textEnt(w, 'V-TXT', S_SHORT, 7950, 14300, H, { handle: 'V111', rot: 270, hAlign: 1, vAlign: 0, ax: 7950, ay: 14300, width: 1.0 })
+  textEnt(w, 'V-TXT', S_SHORT, 8200, 13700, H, { handle: 'V112', rot: 270, hAlign: 2, vAlign: 2, ax: 8200, ay: 13700, width: 0.8 })
+  // MTEXT — LibreDWG 가 치수 블록(*D…)에 쓰는 모양: 방향 벡터 11/21 + 부착점 71
+  const MH = 80
+  mtext(w, 'V-TXT', 'PS-24-101 / TOS. FL. 3000 L:400', 8500, 14100, MH, { handle: 'M101', attachment: 5, dir: [0, 1], width: 0 })
+  mtext(w, 'V-TXT', 'PS-24-101 / TOS. FL. 3000 L:400', 8900, 14100, MH, { handle: 'M102', attachment: 5, dir: [0, -1], width: 0 })
+  mtext(w, 'V-TXT', 'TOS. FL. 3000 L:400', 9300, 13600, MH, { handle: 'M103', attachment: 7, rot: 90, width: 0 })
+  mtext(w, 'V-TXT', 'TOS. FL. 3000 L:400', 9700, AY, MH, { handle: 'M104', attachment: 1, rot: 270, width: 0 })
+  mtext(w, 'V-TXT', 'LINE A\\PLINE B', 10100, 14100, MH, { handle: 'M105', attachment: 5, dir: [0, 1], width: 0 })
+  // 각 세로 글자 줄 옆의 빨간 보조선 (기준선에서 40 오른쪽)
+  for (const x of [5440, 5690, 5940, 6190, 6440, 6690, 6940, 7190, 7490, 7740, 7990, 8240, 8540, 8940, 9340, 9740, 10140]) {
+    line(w, 'V-EXT', x, 15000, x, 12900)
+  }
+
+  w.endsec() // ENTITIES
+  w.g(0, 'EOF')
+  return w.text()
+}
+
 // CLI
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const a = buildXclipBasic()
@@ -867,10 +1015,13 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   fs.writeFileSync(path.join(FIX, 'v22-display.dxf'), d)
   const e = buildV23Display()
   fs.writeFileSync(path.join(FIX, 'v23-display.dxf'), e)
+  const f = buildV24Display()
+  fs.writeFileSync(path.join(FIX, 'v24-display.dxf'), f)
   console.log(`[gen-stress-dxf] xclip-basic.dxf ${(a.length / 1024).toFixed(1)} KB`)
   console.log(`[gen-stress-dxf] stress-135layers.dxf ${(b.length / 1024 / 1024).toFixed(2)} MB`)
   console.log(`[gen-stress-dxf] v22-display.dxf ${(d.length / 1024).toFixed(1)} KB`)
   console.log(`[gen-stress-dxf] v23-display.dxf ${(e.length / 1024).toFixed(1)} KB`)
+  console.log(`[gen-stress-dxf] v24-display.dxf ${(f.length / 1024).toFixed(1)} KB`)
   // --big: 성능 실측용 대형 변형(약 27만 엔티티, 21MB급 현장 DWG 의 DXF 규모에 가깝게)
   if (process.argv.includes('--big')) {
     const c = buildStress135(10)

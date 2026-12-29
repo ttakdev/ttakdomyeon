@@ -6,7 +6,7 @@
 - 🌐 웹에서 바로 열기: **https://ttakdev.github.io/ttakdomyeon/**
 - 💻 소스 코드: **https://github.com/ttakdev/ttakdomyeon**
 
-한국 현장(반도체·케미컬 배관 등)에서 쓰기 좋게 만든 1단계 MVP에, **기기 내부 보관함(최근 연 파일·즐겨찾기·마지막 시점/레이어/배경 기억)** 과 샘플 도면 여백·치수선 다듬기를 더한 2단계, 그리고 2026-12-29 **v2.1 긴급 수정(XCLIP·MINSERT·대형 도면 지연 인덱스·레이어 검색)** 과 **v2.2 표시 버그 5종 수정(미러 텍스트·글자 위/선 뒤·굵은 파란 대시 테두리·TrueColor/레이어0 색 상속·글자 폭 계수 41)** · **v2.3 그리기 계층(회색 배경 글자 위에 흰/유채색 글자·선) 과 미러 블록 내부 TEXT 인스턴스별 보정** 을 반영했습니다.
+한국 현장(반도체·케미컬 배관 등)에서 쓰기 좋게 만든 1단계 MVP에, **기기 내부 보관함(최근 연 파일·즐겨찾기·마지막 시점/레이어/배경 기억)** 과 샘플 도면 여백·치수선 다듬기를 더한 2단계, 그리고 2026-12-29 **v2.1 긴급 수정(XCLIP·MINSERT·대형 도면 지연 인덱스·레이어 검색)** 과 **v2.2 표시 버그 5종 수정(미러 텍스트·글자 위/선 뒤·굵은 파란 대시 테두리·TrueColor/레이어0 색 상속·글자 폭 계수 41)** · **v2.3 그리기 계층(회색 배경 글자 위에 흰/유채색 글자·선) 과 미러 블록 내부 TEXT 인스턴스별 보정** · **v2.4 ACAD_TABLE 표 렌더링 · 한자(對外秘) 글꼴 · 세로 글자 정렬(MTEXT 부착점·widthFactor)** 을 반영했습니다.
 같은 `dist/`를 나중에 **Capacitor**로 감싸 Android 앱(`com.ttakdev.ttakdomyeon`)으로 낼 수 있는 구조입니다.
 
 ---
@@ -18,8 +18,8 @@
 | 파일 열기 | `.dwg` / `.dxf` (버튼·드래그&드롭), 오류 시 친절한 한국어 안내 |
 | 기기 보관함 | 연 도면을 **이 기기 브라우저(IndexedDB)에만** 자동 저장 — 최근 연 파일 · ★ 즐겨찾기 · 도면별 마지막 시점/레이어/배경 기억, 즐겨찾기는 목록 상단 고정. 서버 전송 0, 최대 10개 · 총 500MB · 파일당 150MB |
 | DWG 파싱 | `@mlightcad/libredwg-web` (GNU LibreDWG **WebAssembly**) — Web Worker 안에서 DWG → DXF 변환 |
-| DXF 렌더 | `dxf-viewer` + `three.js` (WebGL) — 한 손가락 이동, 두 손가락 핀치 줌, 마우스 휠 줌, `맞춤` 버튼(도면 둘레 약 8% 여백). **v2.1: XCLIP(SPATIAL_FILTER) 클리핑 · MINSERT 배열 · 60=1 숨김/동결 레이어 필터** 를 패치로 지원. **v2.2: 글자 항상 맨 위 · 미러 텍스트 바로 세움(TEXT/ATTRIB 71 플래그·OCS 음수 법선) · 굵은 폴리라인 리본(40/41/43) · LTYPE 대시 · TrueColor 우선/블록 레이어0 → INSERT 레이어 색 상속 · ATTRIB 글자 폭 계수(41)**. **v2.3: 그리기 계층(중립 채움 < 회색 배경 글자 < 선·유채색 채움 < 흰 글자 < 유채색 글자) · 미러 블록(최상위 INSERT 음수 스케일·반전 OCS·중첩 미러) 안 TEXT/ATTRIB 인스턴스별 바로 세움** |
-| 한글 인코딩 | UTF-8(엄격 검출) → `$DWGCODEPAGE`(ANSI_949 등) → euc-kr(CP949) 자동 판별. 번들 TTF(나눔고딕 Bold + Liberation Sans)로 렌더 |
+| DXF 렌더 | `dxf-viewer` + `three.js` (WebGL) — 한 손가락 이동, 두 손가락 핀치 줌, 마우스 휠 줌, `맞춤` 버튼(도면 둘레 약 8% 여백). **v2.1: XCLIP(SPATIAL_FILTER) 클리핑 · MINSERT 배열 · 60=1 숨김/동결 레이어 필터** 를 패치로 지원. **v2.2: 글자 항상 맨 위 · 미러 텍스트 바로 세움(TEXT/ATTRIB 71 플래그·OCS 음수 법선) · 굵은 폴리라인 리본(40/41/43) · LTYPE 대시 · TrueColor 우선/블록 레이어0 → INSERT 레이어 색 상속 · ATTRIB 글자 폭 계수(41)**. **v2.3: 그리기 계층(중립 채움 < 회색 배경 글자 < 선·유채색 채움 < 흰 글자 < 유채색 글자) · 미러 블록(최상위 INSERT 음수 스케일·반전 OCS·중첩 미러) 안 TEXT/ATTRIB 인스턴스별 바로 세움**. **v2.4: ACAD_TABLE 표(익명 블록 *T… 참조형 + 블록 없는 셀 합성형) · MTEXT 부착점을 글자 높이 기준으로 계산(90°/270° 세로 글자가 선 옆으로 밀리던 문제) · 대각·세로 ALIGNED/FIT 글자 폭(distance) · 정규 웨이트 한글 글꼴 + 한자 대체 글꼴** |
+| 한글 인코딩 | UTF-8(엄격 검출) → `$DWGCODEPAGE`(ANSI_949 등) → euc-kr(CP949) 자동 판별. 번들 TTF(나눔고딕 Regular + Liberation Sans + Noto Sans CJK KR 한자 부분집합)로 렌더 |
 | 내장 샘플 | `배관 평면 샘플` DXF — 한글 라벨·치수·5개 레이어(배관·플랜지·치수·문자·중심선). `1,580` 세로 치수 숫자와 치수선을 분리해 겹침 없이 표기 |
 | 레이어 | 시트에서 레이어별 ON/OFF + 전체 켜기/끄기. **v2.1: 레이어 이름 검색 + `검색 결과만 켜기/끄기`**(135개 레이어 대응), DXF에서 꺼진 레이어(62<0)는 기본 숨김 |
 | 측정 | 2점 거리 측정, 끝점/중점/중심 스냅(20px 반경), **mm / m / in** 전환 및 동시 표기, 초기화. **v2.1: 스냅 인덱스는 측정을 처음 켤 때만 생성(진행률 표시)** |
@@ -82,12 +82,12 @@ npm run verify    # dist/ 실측 E2E (Playwright headless Chromium + 내장 HTTP
 - **Node 20+** 필요.
 - `npm run build` 첫 단계(`scripts/prepare-assets.mjs`)가 아래를 자동 생성합니다.
   - `public/libredwg/libredwg-web.js` + `libredwg-web.wasm` (node_modules의 `@mlightcad/libredwg-web/wasm` 복사)
-  - `public/fonts/NanumGothic-Bold.ttf`, `LiberationSans-Regular.ttf` (+ `public/licenses/OFL-*.txt`)
+  - `public/fonts/NanumGothic-Regular.ttf`, `LiberationSans-Regular.ttf`, `NotoSansCJKkr-Hanja-Regular.ttf` (+ `public/licenses/OFL-*.txt`)
   - `public/samples/piping-sample.dxf` (`scripts/gen-sample-dxf.mjs`)
 - 샘플 도면을 고치면 `npm run sample` → `npm run build`.
 - PWA 아이콘은 `npm run icons` (Python Pillow, `scripts/make-icons.py`).
 - `npm run verify` 준비물: `npx playwright install chromium` (또는 `--with-deps`, root 환경). `test-fixtures/*.dwg`가 없으면 DWG 검증 5개는 자동으로 건너뜁니다.
-- `npm run verify` 는 시작할 때 `scripts/gen-stress-dxf.mjs` 로 재현 픽스처(`test-fixtures/xclip-basic.dxf`, `test-fixtures/stress-135layers.dxf`, `test-fixtures/v22-display.dxf`, `test-fixtures/v23-display.dxf`)를 새로 만듭니다. `v23-display.dxf` 는 v2.3 3종(회색 배경 글자 가림·텍스트 높이 스케일 감사·미러 블록 내부 TEXT)을 익명 도형으로 재현한 검증 전용 도면입니다. `v22-display.dxf` 는 v2.2 표시 버그 5종(미러 텍스트·글자 위/선 뒤·굵은 파란 대시 테두리·TrueColor/레이어0 색·글자 폭 계수)을 모두 익명 도형으로 재현한 검증 전용 도면입니다. `node scripts/gen-stress-dxf.mjs --big` 은 성능 실측용 31.8MB·23만 엔티티 변형(`stress-270k.dxf`)도 만듭니다(모두 `.gitignore` 대상, 커밋 안 함).
+- `npm run verify` 는 시작할 때 `scripts/gen-stress-dxf.mjs` 로 재현 픽스처(`test-fixtures/xclip-basic.dxf`, `test-fixtures/stress-135layers.dxf`, `test-fixtures/v22-display.dxf`, `test-fixtures/v23-display.dxf`, `test-fixtures/v24-display.dxf`)를 새로 만듭니다. `v24-display.dxf` 는 v2.4 3종(ACAD_TABLE 블록 참조형·셀 합성형 · 한자 對外秘/機密/圖面 + 대조군 ??? · 90°/270° 세로 글자 정렬·widthFactor·MTEXT 부착점)을 익명 도형으로 재현한 검증 전용 도면입니다. `v23-display.dxf` 는 v2.3 3종(회색 배경 글자 가림·텍스트 높이 스케일 감사·미러 블록 내부 TEXT)을 익명 도형으로 재현한 검증 전용 도면입니다. `v22-display.dxf` 는 v2.2 표시 버그 5종(미러 텍스트·글자 위/선 뒤·굵은 파란 대시 테두리·TrueColor/레이어0 색·글자 폭 계수)을 모두 익명 도형으로 재현한 검증 전용 도면입니다. `node scripts/gen-stress-dxf.mjs --big` 은 성능 실측용 31.8MB·23만 엔티티 변형(`stress-270k.dxf`)도 만듭니다(모두 `.gitignore` 대상, 커밋 안 함).
 
 ---
 
@@ -103,7 +103,7 @@ ttakdomyeon/
 │  ├─ sw.js                    (dev용 기본 템플릿 — 빌드 시 postbuild-sw.mjs가 dist/sw.js를 프리캐시 목록과 함께 재생성)
 │  ├─ icons/                   icon-192 / icon-512 / icon-maskable-512
 │  ├─ promo/                   딱공수 아이콘·배너 이미지(자체 제작물)
-│  ├─ fonts/                   (prepare-assets 생성) 나눔고딕 Bold, Liberation Sans
+│  ├─ fonts/                   (prepare-assets 생성) 나눔고딕 Regular, Liberation Sans, Noto Sans CJK KR 한자 부분집합(1.5MB)
 │  ├─ libredwg/                (prepare-assets 생성) Emscripten 글루 + WASM 7.7MB
 │  ├─ licenses/                OFL 고지
 │  └─ samples/piping-sample.dxf (gen-sample-dxf 생성, 8.4KB)
@@ -111,13 +111,13 @@ ttakdomyeon/
 │  ├─ fonts/                   원본 TTF (public으로 복사됨)
 │  └─ licenses/OFL-1.1.txt
 ├─ patches/
-│  ├─ dxf-viewer-1.0.51/       dxf-viewer 원본 수정 파일(MPL-2.0 고지용 소스) — v2.3 기준 src/ 12개 파일(BatchingKey·DxfScene·DxfViewer·TextRenderer·index.d.ts·parser 7개)
+│  ├─ dxf-viewer-1.0.51/       dxf-viewer 원본 수정 파일(MPL-2.0 고지용 소스) — v2.4 기준 src/ 13개 파일(BatchingKey·DxfScene·DxfViewer·TextRenderer·index.d.ts·parser 8개[table.js 신규])
 │  └─ dxf-viewer-1.0.51.diff   사람이 읽는 unified diff
 ├─ scripts/
 │  ├─ apply-patches.mjs        위 패치를 node_modules/dxf-viewer 로 복사(postinstall·build 전)
 │  ├─ prepare-assets.mjs       자산 복사·생성
 │  ├─ gen-sample-dxf.mjs       내장 샘플 배관 평면 DXF 생성기
-│  ├─ gen-stress-dxf.mjs       재현 픽스처(XCLIP·MINSERT·135레이어·수만 엔티티 + v2.2 표시 버그 5종 + v2.3 그리기 계층·높이 감사·미러 블록) 생성기
+│  ├─ gen-stress-dxf.mjs       재현 픽스처(XCLIP·MINSERT·135레이어·수만 엔티티 + v2.2 표시 버그 5종 + v2.3 그리기 계층·높이 감사·미러 블록 + v2.4 표·한자·세로 글자) 생성기
 │  ├─ postbuild-sw.mjs         dist/sw.js 프리캐시 Service Worker 생성
 │  └─ make-icons.py            PWA 아이콘 생성
 ├─ src/
@@ -142,7 +142,7 @@ ttakdomyeon/
 │     ├─ Sheet.tsx  LayersSheet.tsx  SearchSheet.tsx  Modal.tsx  InfoModal.tsx
 │     ├─ Promo.tsx             딱공수 ① 미니 배너 · ② 초슬림 바 · ③ 정보 카드 · 소개 팝업 · 스토어 안내
 │     └─ Icons.tsx
-├─ e2e/verify.mjs              176개 체크 실측 스크립트
+├─ e2e/verify.mjs              195개 체크 실측 스크립트
 ├─ test-fixtures/              공개 테스트 DWG 3종 + EUC-KR DXF + 잘못된 파일 + 생성 픽스처(xclip-basic·stress-135layers·v22-display, e2e용·gitignored·dist 미포함)
 ├─ LICENSE                     GPL-3.0 전문
 ├─ THIRD-PARTY-NOTICES.md
@@ -213,10 +213,12 @@ npx cap open android     # Android Studio에서 APK/AAB 빌드
 
 ## 알려진 한계 (1단계 MVP)
 
-- **SHX 폰트 미지원**: DXF의 TXT/SHX 스타일은 무시되고 번들 TTF(나눔고딕 Bold → Liberation Sans 순 fallback)로 대체 렌더됩니다.
-  글꼴에 없는 글자는 대체 문자로 그려지고 경고(토스트/콘솔 warn)만 남습니다. 한글 11,172자(나눔고딕)는 모두 포함, 그리스 문자(Φ 등)는 Liberation Sans가 보완합니다.
-- **dxf-viewer 자체 한계**: 선 굵기(lineweight)·투명도 미지원, 텍스트 스타일(굵기·폭·MTEXT 인라인 폰트)·고급 해치 옵션 미지원, Paper space/레이아웃/뷰포트 미지원. **v2.2**: LINE·POLYLINE·ARC·CIRCLE·ELLIPSE 의 LTYPE 대시와 폴리라인 폭(40/41/43)은 지원하지만 선 굵기(370)·문자 포함 복합 LTYPE·MTEXT 배경 마스크·WIPEOUT 은 미지원. **v2.3**: 그리기 순서는 색 분류 기반 고정 계층이다(회색 글자는 모든 선 아래). 미러 블록 안 **MTEXT** 는 바로 세우지 않고 그대로 미러된다(TEXT/ATTRIB 만 인스턴스별 보정).
-- **미지원/미검증 엔티티**: XREF, IMAGE/OLE, 3D 솔리드·ACIS(REGION/3DSOLID), 일부 동적 블록. DIMENSION은 선형 치수 위주로만 렌더.
+- **SHX 폰트 미지원**: DXF의 TXT/SHX 스타일은 무시되고 번들 TTF(**나눔고딕 Regular → Liberation Sans → Noto Sans CJK KR 한자 부분집합** 순 fallback)로 대체 렌더됩니다.
+  글꼴에 없는 글자는 대체 문자 `?` 로 그려지고 경고(토스트/콘솔 warn)만 남습니다. 한글 11,172자(나눔고딕)는 모두 포함, 그리스 문자(Φ 등)는 Liberation Sans가 보완합니다.
+  **v2.4 한자**: 한국 도면에 쓰는 KS X 1001 한자(CP949 로 인코딩되는 4,620자, `對外秘`·`機密`·`圖面` 등)와 부호를 담은 1.5MB 경량 부분집합 글꼴을 기본 포함합니다(오프라인 동작, 요청은 로컬 파일뿐). **KS X 1001 밖의 한자(중국 간체·일본 전용 한자 등)는 이 글꼴에 없어** 지금처럼 `?` 로 그려집니다 — 더 넓은 한자권 도면이 필요하면 `scripts/subset-hanja-font.py` 로 전각 CJK(약 7MB) 부분집합을 만들어 `resource/fonts/NotoSansCJKkr-Hanja-Regular.ttf` 를 바꿔치기하면 됩니다(프리캐시 용량을 고려해 기본은 한국 한자만).
+  v2.4에서 글꼴을 두꺼운 Bold 에서 **정규 웨이트(NanumGothic Regular)** 로 바꿔 캐드 기본 얇은 글씨에 가깝게 맞췄습니다(글자폭·높이는 그대로, 획만 얇아짐).
+- **dxf-viewer 자체 한계**: 선 굵기(lineweight)·투명도 미지원, 텍스트 스타일(굵기·폭·MTEXT 인라인 폰트)·고급 해치 옵션 미지원, Paper space/레이아웃/뷰포트 미지원. **v2.2**: LINE·POLYLINE·ARC·CIRCLE·ELLIPSE 의 LTYPE 대시와 폴리라인 폭(40/41/43)은 지원하지만 선 굵기(370)·문자 포함 복합 LTYPE·MTEXT 배경 마스크·WIPEOUT 은 미지원. **v2.3**: 그리기 순서는 색 분류 기반 고정 계층이다(회색 글자는 모든 선 아래). 미러 블록 안 **MTEXT** 는 바로 세우지 않고 그대로 미러된다(TEXT/ATTRIB 만 인스턴스별 보정). **v2.4**: MTEXT 인라인 높이(`\H`)·폭(`\W`) 코드와 STYLE 글꼴 파일 지정은만). 문자·도형 부착점·줄 간격·방향 벡터·회전은 정확). **MTEXT 부착점 보정**으로 위치가 달라졌다: 예전에는 줄 전체 높이(5/3×글자높이)를 상자로 써서 MIDDLE/BOTTOM 부착 글자가 약 1/3 글자높이만큼 위(90° 회전 시 왼쪽)로 밀려 있었다.
+- **미지원/미검증 엔티티**: XREF, IMAGE/OLE, 3D 솔리드·ACIS(REGION/3DSOLID), 일부 동적 블록. DIMENSION은 선형 치수 위주로만 렌더. **v2.4**: `ACAD_TABLE` 표는 DXF 가 담은 익명 블록(`*T…`)을 그대로 그리는 것을 우선하고, 블록이 없으면 열 너비(142)·행 높이(141)·셀 문자(302/300/1)로 테두리와 글자를 합성한다(합성 표의 글자 크기는 행 높이 0.6배·셀 폭 안으로 추정, 병합 셀·셀별 정렬·테두리 스타일은 블록이 있을 때만 정확). `TABLESTYLE` 의 머리글/타이틀 행 구분은 반영하지 않는다.
 - **한글 실무 DWG 미검증**: DWG 변환은 공개 테스트 DWG 3종으로 검증했고(아래 표), 한글 텍스트는 DXF(UTF-8·CP949)로 검증했습니다. R2000(ANSI_949) 또는 R2007+ 유니코드 **한글 DWG 실물 도면**으로 추가 확인이 필요합니다.
 - **대형 도면(v2.1)**: 파싱·장면 준비는 워커에서 하고, 스냅/문자 인덱스는 측정·검색을 처음 쓸 때만 원본 DXF 바이트에서 만든다(23만 엔티티 기준 스냅 ~0.4초 · 문자 ~0.2초, PC/헤드리스 실측). 그래도 20MB급 DWG는 DXF로 바꾸면 수십~수백 MB이고 **장면 업로드·렌더 비용은 GPU 성능에 좌우**되므로, 어떤 도면이든 브라우저 탭 메모리 한도에 종속됩니다. 모바일 DPR 3에서는 렌더러 픽셀 비율을 도면 크기에 따라 2(소형) / 1.25(6만 엔티티 초과)로 제한합니다.
 - **XCLIP 한계(v2.1)**: `SPATIAL_FILTER` 의 평면(XY) 경계(사각형 2점 또는 다각형)만 지원합니다. **반전 클립(Invert clip)은 지원하지 않습니다** — SPATIAL_FILTER 의 290=1 이면 클립을 적용하지 않고 블록 전체를 그립니다. 다만 AutoCAD는 DXF 파일에 반전 여부를 290이 아니라 별도 XRECORD 로 적으므로, AutoCAD가 만든 반전 클립 파일은 이를 감지하지 못해 일반 클립(안쪽만 표시)으로 그려질 수 있습니다. 앞/뒤 깊이 클립(72/73)은 무시합니다. 클립은 최상위 INSERT 에만 적용되고, 블록 안에 중첩된 클립 INSERT 는 클립하지 않습니다. 클립된 블록은 인스턴싱 대신 클립된 지오메트리로 펼쳐 그리므로 같은 블록을 크게 배열한 경우 메모리가 늘 수 있습니다.
@@ -230,6 +232,21 @@ npx cap open android     # Android Studio에서 APK/AAB 빌드
 - **보관함 한계**: 브라우저 사이트 데이터를 지우거나 시크릿 모드로 쓰면 저장본이 사라지고, 기기·브라우저를 바꾸면 이어지지 않습니다(서버 전송 0 원칙의 대가).
   즐겨찾기 10개가 가득 차면 새 도면은 자동 저장되지 않으며, 저장 공간(브라우저 할당량)이 부족하면 한국어 안내만 표시되고 보관함에는 추가되지 않습니다.
   화면 비율이 다른 기기에서는 복원된 카메라의 세로 범위가 현재 화면 비율에 맞춰 다시 계산됩니다.
+
+---
+
+## v2.4 ACAD_TABLE · 한자 글꼴 · 세로 글자 정렬 (2026-12-29)
+
+v2.3 배포 뒤 현장 비교 캡처에서 나온 신규 결함 3가지 — ① AutoCAD 표(`ACAD_TABLE`)가 통째로 사라짐, ② 한자 `對外秘` 가 `???` 로 깨짐, ③ 90°/270° 세로 글자가 치수선·다른 글자 쪽으로 밀리고 두껍게 보임 — 을 원인별로 고쳤습니다. 현장 캡처·도면은 저장소에 넣지 않고 **익명 재현 픽스처 `test-fixtures/v24-display.dxf`** 로만 검증했습니다.
+
+| # | 증상 | ① 실제 원인 (`dxf-viewer` v1.0.51 + 앱) | ② 수정 | ③ 남은 한계 |
+| --- | --- | --- | --- | --- |
+| 1 | `ACAD_TABLE` 표 전체가 안 보임 (제목 글자만 남음) | `dxf-viewer` 파서에 **ACAD_TABLE 핸들러가 없어** 엔티티를 통째로 `Unhandled entity` 로 버렸다. 표 테두리·셀 문자는 익명 블록(`*T1` …) 안에 LINE·MTEXT 로 있고 ACAD_TABLE 이 그 블록을 참조하는데, INSERT 가 아닌 이 참조를 아무도 그리지 않았다 | (a) `parser/entities/table.js`(신규)로 ACAD_TABLE 파싱 — 블록 이름(2)·삽입점(10)·방향(11)·행/열 수(91/92)·행 높이(141)·열 너비(142)·셀 레코드(171…304, 문자열 302→300→1/2/3)를 읽는다. (b) `DxfScene._DecomposeAcadTable()`: 익명 블록이 있으면 방향(11/21)을 회전으로 INSERT 처럼 배치(블록 사용 횟수에도 등록해 미사용 블록 정리에서 안 잘리게). (c) 블록이 없거나 비어 있는 DXF 는 `_SynthesizeAcadTable()` 로 열 너비·행 높이 격자선(행+1 + 열+1 줄)과 셀 가운데 글자를 합성(글자 높이는 행 높이 0.6배, 셀 폭 90% 를 넘으면 줄임). 공개 테스트 도면의 `*T14` 표도 이제 그려준다 | 합성 표(블록 없는 DXF)는 병합 셀·셀별 정렬/테두리·TABLESTYLE 머리글 행을 반영하지 못한다. ACAD_TABLE 셀 글자는 문자 검색 인덱스(`dxfScan.ts`) 대상에 넣지 않았다 |
+| 2 | 한자 `對外秘` 3글자만 `???` 로 깨짐 (한글은 정상) | **글꼴 글리프 부재** — 화면의 `???` 는 `dxf-viewer` 의 `fallbackChar` 로, 번들된 나눔고딕에는 한글·라틴만 있고 **한자(CJK) 글리프가 0자**다(對·外·秘·機·密·圖·面 전부 없음). DWG→DXF 변환(LibreDWG WASM) 쪽은 확인 결과 비-ASCII 를 `\U+XXXX` 로 보존했고(예: `example_2007.dwg`의 `108\U+00B0`), `ParseSpecialChars` 가 이를 유니코드로 되돌린다 — 변환 손실이 아니라 폰트 문제 | **한자 대체 글꼴 추가**: SIL OFL Noto Sans CJK KR Regular 에서 KS X 1001 한자(CP949 로 인코딩되는 4,620자)와 부호를 뽑은 경량 부분집합 `resource/fonts/NotoSansCJKkr-Hanja-Regular.ttf`(1.5MB, 생성기 `scripts/subset-hanja-font.py`, OFL 고지 `public/licenses/OFL-NotoSansCJK.txt`)을 앱에 동봉하고 글꼴 순서를 `NanumGothic-Regular → LiberationSans-Regular → NotoSansCJKkr-Hanja-Regular` 로 지정했다. 앞 글꼴에 없는 글자만 다음 글꼴을 지연 로드하며, 모두 로컬 파일이라 오프라인에서도 동작한다 | 한국 도면에 흔한 KS X 1001 한자는 모두 포함하지만 **중국 간체·일본 전용 한자 등 그 밖의 CJK 는 여전히 `?`** 로 그려진다(`scripts/subset-hanja-font.py` 로 전각 CJK 약 7MB 부분집합으로 교체 가능). DWG→DXF 변환기의 CP949 입력 원본은 원본 DWG 가 없어 실물로 확인하지 못했다(공개 DWG 픽스처로 `\U+00B0` 왕복 확인) |
+| 3 | 90°/270° 세로 글자가 치수선·다른 글자 위로 밀리고 획이 두껍게 번져 보임 | (a) **MTEXT 부착점 상자 높이 오류**: `TextRenderer.TextBox.Render` 가 부착점 기준 높이를 줄 수 × 줄 간격(5/3×글자높이)으로 잡아, 글자 띠(첫 줄 꼭대기~마지막 줄 기준선) 중심이 삽입점에서 약 1/3 글자높이만큼 위(90° 회전 시 왼쪽)로 밀렸다. LibreDWG 가 치수 블록(`*D…`)의 글자를 MTEXT(MIDDLE_CENTER, 방향 벡터)로 쓰기 때문에 현장 세로 글자가 전부 이 경로였다. (b) **대각·세로 ALIGNED/FIT 폭**: `endPos.x − startPos.x` 로 폭을 계산해 90° FIT 글자는 폭이 0 으로 취급됐다. (c) **굵음**: 번들 글꼴이 NanumGothic **Bold** 라 CAD 기본 얇은 글씨보다 획이 굵었다 | (a) 박스 높이를 `글자높이 + (줄 수−1)×줄 간격` 으로 바로잡아 MIDDLE/BOTTOM/TOP 부착점이 글자 띠 기준으로 계산된다. (b) FIT/ALIGNED 폭을 `startPos–endPos` 거리(`hypot`)로 계산. (c) 번들 한글 글꼴을 **NanumGothic Regular** 로 교체(같은 글자폭·높이, 획만 얇음). TEXT 의 rotation·hAlign(0/1/2)·vAlign(0/1/2/3)·widthFactor(41) 는 감사 결과 규약대로 동작하고 있었고, 픽스처로 다시 수치 검증했다 | TEXT/FIT/ALIGNED 외에 MTEXT 인라인 `\H`/`\W` 코드와 STYLE 글꼴 파일(SHX) 지정은 미지원(픽스처 검증 범위: TEXT/FIT/ALIGNED·MTEXT 부착점·줄 간격·방향 벡터·회전은 정확). MTEXT 부착점 수정으로 모든 MTEXT(가로 포함) 위치가 글자 높이 기준으로 바뀌었다 — 이전 위치가 더 맞다고 볼 도면은 없음(ezdxf 와 같은 기준). 글꼴 교체로 굵은 Anton/Bold 대비 개인 취향 차이는 있을 수 있다
+- `scripts/gen-stress-dxf.mjs` 에 **`v24-display.dxf`**(익명: `T-TBL`·`H-HANJA`·`V-TXT` 레이어, 표 `NO.`·`L`·`QTY`·`T-01`·`3150`·`BOM`·`NAME`·`SIZE`·`P-01`·`DN50` 등) 생성 추가 — 매 `npm run verify` 때 재생성.
+- `e2e/verify.mjs` v2.4 신규 19개 체크: 표(블록 참조형 정점 14·합성형 정점 18·셀 17칸 글자 유무·픽셀·격자선 이음새) / 한자(`hasMissingChars=false`·`對外秘` 폭 815 vs `???` 403·정점 379 vs 210·픽셀 2926 vs 620·한자 글꼴 요청 확인) / 세로 글자(열 18개·치수선 침범 0·열 간격≥40·widthFactor 0.800/0.700·90°/270° hAlign·vAlign·MTEXT MIDDLE_CENTER 띠 중심 ±12·BOTTOM_LEFT/TOP_LEFT·2줄 줄간격 133.3·픽셀 두께·치수선 위 흰 픽셀 0). 검수 캡처: `downloads/ttakdomyeon-v24-acad-table.png`, `ttakdomyeon-v24-hanja.png`, `ttakdomyeon-v24-vertical-text.png`
+- **기존 체크 조정(글꼴 교체·ACAD_TABLE 파싱 반영)**: v2.2/v2.3 미러 글자 정점 수 고정값(1530/711) → 두 배치 정점 수 비교(정규 웨이트로 글리프 정점 수가 바뀜) / v2.3 픽셀 임계값(흰 11000→6000·노랑 7000→4000, 회색 대비 1.2배) / `example_2007.dwg` 엔티티 57→58 · ink 임계값 4000→3000.
 
 ---
 
@@ -318,9 +335,14 @@ v2.2 배포 뒤 현장 스크린샷에서 **거대한 회색 글자(큰 라벨 �
 
 ---
 
-## 검증 결과 (2026-12-29 v2.3, `npm run verify`)
+## 검증 결과 (2026-12-29 v2.4, `npm run verify`)
 
-- **v2.3: 176 / 176 체크 통과** (v2.2 165개 그대로 + 신규 11개), 콘솔 에러 0 · 페이지 에러 0 · 실패 요청 0 · HTTP 4xx/5xx 0 · 외부 도메인 요청 0 · POST/PUT 0
+- **v2.4: 195 / 195 체크 통과** (v2.3 176개 유지 + 신규 19개; 글꼴 교체로 정점 수·픽셀 임계값 일부 조정), 콘솔 에러 0 · 페이지 에러 0 · 실패 요청 0 · HTTP 4xx/5xx 0 · 외부 도메인 요청 0 · POST/PUT 0
+- v2.4 신규 19개: `v24-display.dxf` 로 엔티티 42·문자 39(표 셀 17 포함) / ACAD_TABLE — 블록 참조형(*T1) 선 7줄·합성형(블록 없음)테두리 9줄·셀 17칸 글자 유무·픽셀(표1 291 · 표2 4510 · 격자선 충전 1.0) / 한자 — `hasMissingChars=false` · `對外秘` 폭 815·정점 379(대조군 `???` 403·210) · 픽셀 2926 vs 620 · 로컬 한자 글꼴 요청 · Bold 미요청 / 세로 글자 — 열 18개·maxTop 14960≤15000(침범 0)·최소 간격 49.5(겹침 0) · widthFactor 0.800/0.700 · 90° hAlign(우 14960·중앙 14322.5·좌 13000) · vAlign(MIDDLE 6655.8·TOP 6900·BOTTOM 7150) · 270°(중앙 14298·꼭대기 14960·길이비 1.000·띠 중심 8194.3) · MTEXT MIDDLE_CENTER 띠 중심 8501.7/8898.3 · BOTTOM_LEFT/TOP_LEFT · 2줄 간격 133.3 · 픽셀(치수선 위 흰 0·아래 10456·획 두께 중앙값 1px). 검수 캡처: `downloads/ttakdomyeon-v24-acad-table.png`, `ttakdomyeon-v24-hanja.png`, `ttakdomyeon-v24-vertical-text.png`
+
+### v2.3 검증 (참고)
+
+- **176 / 176 체크 통과** (v2.2 165개 그대로 + 신규 11개), 콘솔 에러 0 · 페이지 에러 0 · 실패 요청 0 · HTTP 4xx/5xx 0 · 외부 도메인 요청 0 · POST/PUT 0
 - v2.3 신규 11개: `v23-display.dxf` 로 그리기 계층(0 채움 < 1 회색 글자 < 2 선·유채색 < 3 흰 글자 < 4 유채색 글자)·traverse 단조 / 픽셀 — 흰 글자 14104 > 회색 7876 · 노랑 10413 > 회색 6683 · 마젠타 리본 열 충전율 1.0 · 회색 90008 유지 / 텍스트 높이 감사(평문 104.7 · MTEXT 1.00× · 블록 TEXT 25.00× · MTEXT 25.00× · 중첩 20.00× · ATTRIB 1.00×) / 미러 블록 TEXT 4개 인스턴스 match 1.0·flip 0 · 비텍스트 선 4개 미러 위치 유지. 검수 캡처: `downloads/ttakdomyeon-v23-layer-order.png`, `ttakdomyeon-v23-text-scale.png`, `ttakdomyeon-v23-mirror-block-text.png`
 
 ### v2.2 검증 (참고)
@@ -337,6 +359,6 @@ v2.2 배포 뒤 현장 스크린샷에서 **거대한 회색 글자(큰 라벨 �
 | --- | --- | --- | --- | --- |
 | `sample_2000.dwg` (LibreDWG) | AC1015 (2000) | 6 (LINE·CIRCLE·TEXT·LWPOLYLINE) | ~90–110 ms | 렌더 OK, 텍스트 "Jen teksto simpla, cxu ne?" 추출 |
 | `leader_2007.dwg` (libredwg-web) | AC1021 (2007) | 3 (MTEXT·LINE·LWPOLYLINE) | ~30 ms | 로드 OK |
-| `example_2007.dwg` (LibreDWG) | AC1021 (2007) | 57 (블록 INSERT·DIMENSION·HATCH·SPLINE 등) | ~240–300 ms | 로드·렌더 OK |
+| `example_2007.dwg` (LibreDWG) | AC1021 (2007) | 58 (블록 INSERT·DIMENSION·HATCH·SPLINE 등 · ACAD_TABLE(`*T14` 표 포함 v2.4)) | ~240–300 ms | 로드·렌더 OK |
 
 > `example_2007.dwg`는 LibreDWG 프로젝트의 테스트 도면으로, 일부러 아스키 아트 형태의 텍스트/선이 들어 있습니다.

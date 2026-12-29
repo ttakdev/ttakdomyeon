@@ -487,6 +487,14 @@ export class DxfScene {
                     }
                 }
 
+            } else if (entity.type === "ACAD_TABLE") {
+                /* Table geometry lives in the anonymous block named by group 2; count it like an
+                 * INSERT so SetFlatten() and the unused-block pruning know it is drawn.
+                 */
+                const block = this.blocks.get(entity.blockName)
+                if (block) {
+                    block.RegisterInsert(entity)
+                }
             } else if (entity.type == "DIMENSION") {
                 if ((entity.block ?? null) !== null) {
                     const block = this.blocks.get(entity.block)
@@ -519,6 +527,8 @@ export class DxfScene {
             if ((entity.type === "TEXT" || entity.type === "MTEXT" || entity.type === "ATTRIB" ||
                  entity.type === "DIMENSION") && String(entity.text ?? "").trim() !== "") {
                 this.numTextEntities++
+            } else if (entity.type === "ACAD_TABLE") {
+                this.numTextEntities += this._AcadTableCellTexts(entity).length
             }
             this._ProcessDxfEntity(entity)
         }
@@ -558,11 +568,17 @@ export class DxfScene {
         function IsTextEntity(entity) {
             return entity.type === "TEXT" || entity.type === "MTEXT" ||
                    entity.type === "DIMENSION" || entity.type === "ATTDEF" ||
-                   entity.type === "ATTRIB"
+                   entity.type === "ATTRIB" || entity.type === "ACAD_TABLE"
         }
 
         /** @returns {string[]} The strings a text entity renders. */
         const GetTexts = (entity) => {
+            if (entity.type === "ACAD_TABLE") {
+                /* Cells of a table drawn from its anonymous block are scanned with that block;
+                 * the synthesized table draws its cell texts itself.
+                 */
+                return this._AcadTableCellTexts(entity)
+            }
             if (entity.type === "TEXT" || entity.type === "ATTRIB" || entity.type === "ATTDEF") {
                 return [ParseSpecialChars(entity.text)]
             }
@@ -709,6 +725,9 @@ export class DxfScene {
             break
         case "HATCH":
             renderEntities = this._DecomposeHatch(entity, blockCtx)
+            break
+        case "ACAD_TABLE":
+            renderEntities = this._DecomposeAcadTable(entity, blockCtx)
             break
         default:
             console.log("Unhandled entity type: " + entity.type)
@@ -1714,6 +1733,162 @@ export class DxfScene {
         }
     }
 
+
+    /** Cell texts of an ACAD_TABLE that its synthesized geometry draws (non-empty text cells).
+     * @param {object} entity Raw DXF ACAD_TABLE entity.
+     * @returns {string[]} Texts after DXF escape decoding, empty strings dropped.
+     */
+    _AcadTableCellTexts(entity) {
+        const cells = Array.isArray(entity?.cells) ? entity.cells : []
+        const texts = []
+        for (const cell of cells) {
+            if (!cell || (cell.type !== undefined && Number(cell.type) !== 1)) {
+                continue
+            }
+            const text = ParseSpecialChars(String(cell.text ?? ""))
+            if (text.trim() !== "") {
+                texts.push(text)
+            }
+        }
+        return texts
+    }
+
+    /** ACAD_TABLE (AutoCAD 표):
+     *  - DXF 가 표를 미리 그려 둔 익명 블록(그룹 2, 보통 "*T1")을 담고 있으면 그 블록을 INSERT 처럼
+     *    배치한다 — 테두리 선과 셀 문자가 블록 안에 정확히 들어 있어 병합 셀·정렬까지 그대로다.
+     *  - 블록이 없거나 비어 있는 DXF 는 행 높이(141)·열 너비(142)·셀 문자로 테두리와 글자를 합성한다.
+     * @param {object} entity Raw DXF ACAD_TABLE entity.
+     * @param {?BlockContext} blockCtx
+     * @returns {Generator<Entity>}
+     */
+    *_DecomposeAcadTable(entity, blockCtx) {
+        CheckFinitePoint(entity.position, "table insertion point")
+        const blockName = entity.blockName
+        const block = blockName ? this.blocks.get(blockName) : null
+        if (block && block.HasGeometry()) {
+            /* Direction vector (11/21): the table's horizontal axis. Tables carry no scale.
+             * The INSERT parser calls this field rotation (deg, CCW).
+             */
+            const dir = entity.direction
+            let rotation = 0
+            if (dir && Number.isFinite(dir.x) && Number.isFinite(dir.y) &&
+                Math.abs(dir.x) + Math.abs(dir.y) > 1e-12) {
+                rotation = Math.atan2(dir.y, dir.x) * 180 / Math.PI
+            }
+            this._ProcessInsert({
+                type: "INSERT",
+                name: blockName,
+                position: entity.position,
+                rotation,
+                xScale: 1,
+                yScale: 1,
+                extrusionDirection: entity.extrusionDirection,
+                layer: entity.layer,
+                color: entity.color,
+                trueColor: entity.trueColor,
+                colorIndex: entity.colorIndex,
+                lineType: entity.lineType,
+                lineTypeScale: entity.lineTypeScale
+            }, blockCtx)
+            return
+        }
+        yield* this._SynthesizeAcadTable(entity, blockCtx)
+    }
+
+    /** Draw an ACAD_TABLE whose anonymous block is missing or empty: grid lines from the column
+     * widths (142) and row heights (141), cell texts centred in their cells. The insertion point
+     * (10) is the top-left corner and rows grow downward along -Y of the table frame.
+     * @param {object} entity Raw DXF ACAD_TABLE entity.
+     * @param {?BlockContext} blockCtx
+     * @returns {Generator<Entity>}
+     */
+    *_SynthesizeAcadTable(entity, blockCtx) {
+        const pos = entity.position
+        let widths = Array.isArray(entity.columnWidths) ? entity.columnWidths.map(Number) : []
+        let heights = Array.isArray(entity.rowHeights) ? entity.rowHeights.map(Number) : []
+        const columnCount = Math.floor(Number(entity.columnCount))
+        const rowCount = Math.floor(Number(entity.rowCount))
+        if (widths.length === 0 && columnCount > 0) {
+            /* Widths missing: split the table into equal columns? Without any width the table has
+             * no known extent, so do not guess one.
+             */
+            return
+        }
+        if (heights.length === 0 && rowCount > 0) {
+            return
+        }
+        const cols = widths.length
+        const rows = heights.length
+        if (cols === 0 || rows === 0 ||
+            widths.some(v => !Number.isFinite(v) || v <= 0) ||
+            heights.some(v => !Number.isFinite(v) || v <= 0)) {
+            console.warn("ACAD_TABLE without usable column widths / row heights, skipped")
+            return
+        }
+        const layer = this._GetEntityLayer(entity, blockCtx)
+        const color = this._GetEntityColor(entity, blockCtx)
+        const dir = entity.direction
+        const angle = (dir && Number.isFinite(dir.x) && Number.isFinite(dir.y) &&
+            Math.abs(dir.x) + Math.abs(dir.y) > 1e-12) ? Math.atan2(dir.y, dir.x) : 0
+        const cos = Math.cos(angle)
+        const sin = Math.sin(angle)
+        /* Table frame: x to the right along the direction vector, y downward (negative). */
+        const ToWorld = (lx, ly) => ({x: pos.x + lx * cos - ly * sin, y: pos.y + lx * sin + ly * cos})
+        const xs = [0]
+        for (const w of widths) xs.push(xs[xs.length - 1] + w)
+        const ys = [0]
+        for (const h of heights) ys.push(ys[ys.length - 1] - h)
+
+        const vertices = []
+        for (let r = 0; r <= rows; r++) {
+            vertices.push(ToWorld(xs[0], ys[r]), ToWorld(xs[cols], ys[r]))
+        }
+        for (let c = 0; c <= cols; c++) {
+            vertices.push(ToWorld(xs[c], ys[0]), ToWorld(xs[c], ys[rows]))
+        }
+        yield new Entity({
+            type: Entity.Type.LINE_SEGMENTS,
+            vertices, layer, color
+        })
+
+        if (!this.textRenderer.canRender) {
+            return
+        }
+        const cells = Array.isArray(entity.cells) ? entity.cells : []
+        const rotation = angle * 180 / Math.PI
+        for (let i = 0; i < cells.length; i++) {
+            const cell = cells[i]
+            if (!cell || (cell.type !== undefined && Number(cell.type) !== 1)) {
+                continue
+            }
+            const text = ParseSpecialChars(String(cell.text ?? ""))
+            if (text.trim() === "") {
+                continue
+            }
+            const r = Math.floor(i / cols)
+            const c = i % cols
+            if (r >= rows) {
+                continue
+            }
+            const cellHeight = Number(cell.textHeight)
+            let fontSize = cellHeight > 0 ? cellHeight : heights[r] * 0.6
+            /* Keep the text inside its cell: shrink it when a narrow column cannot hold it. */
+            const unitWidth = this.textRenderer.GetLineWidth(text, 1)
+            if (unitWidth > 0) {
+                fontSize = Math.min(fontSize, (widths[c] * 0.9) / unitWidth)
+            }
+            const center = ToWorld((xs[c] + xs[c + 1]) / 2, (ys[r] + ys[r + 1]) / 2)
+            yield* this.textRenderer.Render({
+                text,
+                fontSize,
+                startPos: center,
+                rotation,
+                hAlign: HAlign.CENTER,
+                vAlign: VAlign.MIDDLE,
+                color, layer
+            })
+        }
+    }
 
     /**
      * @param {Vector2[]} loop Loop vertices.

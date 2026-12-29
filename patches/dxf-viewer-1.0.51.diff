@@ -1,6 +1,6 @@
 diff -ruN a/src/BatchingKey.js b/src/BatchingKey.js
---- a/src/BatchingKey.js	2026-12-29 17:49:00.493193013 +0900
-+++ b/src/BatchingKey.js	2026-12-29 17:49:00.509193014 +0900
+--- a/src/BatchingKey.js	2026-12-29 19:14:49.147412163 +0900
++++ b/src/BatchingKey.js	2026-12-29 19:14:49.167412163 +0900
 @@ -10,13 +10,17 @@
       * @param {number} color Color ARGB value.
       * @param {?number} lineType Line type ID, null for non-lines. Zero is default type (solid
@@ -35,8 +35,8 @@ diff -ruN a/src/BatchingKey.js b/src/BatchingKey.js
  
      IsIndexed() {
 diff -ruN a/src/DxfScene.js b/src/DxfScene.js
---- a/src/DxfScene.js	2026-12-29 17:49:00.493193013 +0900
-+++ b/src/DxfScene.js	2026-12-29 17:49:00.497193013 +0900
+--- a/src/DxfScene.js	2026-12-29 19:14:49.147412163 +0900
++++ b/src/DxfScene.js	2026-12-29 19:14:49.163412163 +0900
 @@ -88,6 +88,236 @@
      return vertices.map(v => new Vector2(v.x, v.y).applyMatrix3(transform))
  }
@@ -335,7 +335,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
  
          this.textRenderer = new TextRenderer(fontFetchers, this.options.textOptions)
          this.hasMissingChars = false
-@@ -212,7 +477,15 @@
+@@ -212,8 +477,24 @@
              if (entity.type === "INSERT") {
                  this.inserts.set(entity.handle, entity)
                  const block = this.blocks.get(entity.name)
@@ -350,20 +350,31 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
 +                    }
 +                }
  
++            } else if (entity.type === "ACAD_TABLE") {
++                /* Table geometry lives in the anonymous block named by group 2; count it like an
++                 * INSERT so SetFlatten() and the unused-block pruning know it is drawn.
++                 */
++                const block = this.blocks.get(entity.blockName)
++                if (block) {
++                    block.RegisterInsert(entity)
++                }
              } else if (entity.type == "DIMENSION") {
                  if ((entity.block ?? null) !== null) {
-@@ -243,6 +516,10 @@
+                     const block = this.blocks.get(entity.block)
+@@ -243,6 +524,12 @@
                  this.numEntitiesFiltered++
                  continue
              }
 +            if ((entity.type === "TEXT" || entity.type === "MTEXT" || entity.type === "ATTRIB" ||
 +                 entity.type === "DIMENSION") && String(entity.text ?? "").trim() !== "") {
 +                this.numTextEntities++
++            } else if (entity.type === "ACAD_TABLE") {
++                this.numTextEntities += this._AcadTableCellTexts(entity).length
 +            }
              this._ProcessDxfEntity(entity)
          }
          console.log(`${this.numEntitiesFiltered} entities filtered`)
-@@ -250,12 +527,15 @@
+@@ -250,12 +537,15 @@
              console.warn(`${this.numEntitiesSkipped} malformed entities skipped`)
          }
  
@@ -379,7 +390,36 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
      }
  
      /** @returns {boolean} False to suppress the specified entity, true to permit rendering. */
-@@ -480,15 +760,127 @@
+@@ -278,11 +568,17 @@
+         function IsTextEntity(entity) {
+             return entity.type === "TEXT" || entity.type === "MTEXT" ||
+                    entity.type === "DIMENSION" || entity.type === "ATTDEF" ||
+-                   entity.type === "ATTRIB"
++                   entity.type === "ATTRIB" || entity.type === "ACAD_TABLE"
+         }
+ 
+         /** @returns {string[]} The strings a text entity renders. */
+         const GetTexts = (entity) => {
++            if (entity.type === "ACAD_TABLE") {
++                /* Cells of a table drawn from its anonymous block are scanned with that block;
++                 * the synthesized table draws its cell texts itself.
++                 */
++                return this._AcadTableCellTexts(entity)
++            }
+             if (entity.type === "TEXT" || entity.type === "ATTRIB" || entity.type === "ATTDEF") {
+                 return [ParseSpecialChars(entity.text)]
+             }
+@@ -430,6 +726,9 @@
+         case "HATCH":
+             renderEntities = this._DecomposeHatch(entity, blockCtx)
+             break
++        case "ACAD_TABLE":
++            renderEntities = this._DecomposeAcadTable(entity, blockCtx)
++            break
+         default:
+             console.log("Unhandled entity type: " + entity.type)
+             return []
+@@ -480,15 +779,127 @@
       * @returns {number}
       */
      _GetLineType(entity, vertex = null, blockCtx = null) {
@@ -510,7 +550,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
      }
  
      *_DecomposeLine(entity, blockCtx) {
-@@ -498,6 +890,26 @@
+@@ -498,6 +909,26 @@
          }
          const layer = this._GetEntityLayer(entity, blockCtx)
          const color = this._GetEntityColor(entity, blockCtx)
@@ -537,7 +577,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
          yield new Entity({
              type: Entity.Type.LINE_SEGMENTS,
              vertices: entity.vertices,
-@@ -665,10 +1077,21 @@
+@@ -665,10 +1096,21 @@
          const vertices = []
          this._GenerateArcVertices({vertices, center: entity.center, radius: entity.radius,
                                     startAngle: entity.startAngle, endAngle: entity.endAngle})
@@ -560,7 +600,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
          })
      }
  
-@@ -678,6 +1101,16 @@
+@@ -678,6 +1120,16 @@
          const lineType = this._GetLineType(entity, null, blockCtx)
          const vertices = []
          this._GenerateArcVertices({vertices, center: entity.center, radius: entity.radius})
@@ -577,7 +617,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
          yield new Entity({
              type: Entity.Type.POLYLINE,
              vertices, layer, color, lineType,
-@@ -723,6 +1156,16 @@
+@@ -723,6 +1175,16 @@
                                     yRadius: yR,
                                     transform})
  
@@ -594,7 +634,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
          yield new Entity({
              type: Entity.Type.POLYLINE,
              vertices, layer, color, lineType,
-@@ -797,14 +1240,20 @@
+@@ -797,14 +1259,20 @@
  
          //XXX lookup font style attributes
  
@@ -616,7 +656,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
              color,
              layer
          })
-@@ -857,6 +1306,10 @@
+@@ -857,6 +1325,10 @@
              name: POINT_SHAPE_BLOCK_NAME,
              position: {x: 0, y: 0}
          })
@@ -627,7 +667,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
          /* Fix block origin at zero. */
          this.pointShapeBlock.offset = new Vector2(0, 0)
          const blockCtx = this.pointShapeBlock.DefinitionContext()
-@@ -995,15 +1448,25 @@
+@@ -995,15 +1467,25 @@
          const color = this._GetEntityColor(entity, blockCtx)
          const style = this._GetEntityTextStyle(entity)
          const fixedHeight = style?.fixedTextHeight === 0 ? null : style?.fixedTextHeight
@@ -655,7 +695,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
              color, layer
          })
      }
-@@ -1024,7 +1487,18 @@
+@@ -1024,7 +1506,18 @@
          let direction = entity.direction
          let transform = null
          const basis = OcsBasis(entity.extrusionDirection)
@@ -675,7 +715,170 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
              /* The text plane is tilted. The insertion point and direction are in WCS, while a
               * rotation angle is measured from the OCS X axis. The text is laid out unrotated at
               * zero, and that layout frame is projected onto WCS XY.
-@@ -1814,29 +2288,77 @@
+@@ -1241,6 +1734,162 @@
+     }
+ 
+ 
++    /** Cell texts of an ACAD_TABLE that its synthesized geometry draws (non-empty text cells).
++     * @param {object} entity Raw DXF ACAD_TABLE entity.
++     * @returns {string[]} Texts after DXF escape decoding, empty strings dropped.
++     */
++    _AcadTableCellTexts(entity) {
++        const cells = Array.isArray(entity?.cells) ? entity.cells : []
++        const texts = []
++        for (const cell of cells) {
++            if (!cell || (cell.type !== undefined && Number(cell.type) !== 1)) {
++                continue
++            }
++            const text = ParseSpecialChars(String(cell.text ?? ""))
++            if (text.trim() !== "") {
++                texts.push(text)
++            }
++        }
++        return texts
++    }
++
++    /** ACAD_TABLE (AutoCAD 표):
++     *  - DXF 가 표를 미리 그려 둔 익명 블록(그룹 2, 보통 "*T1")을 담고 있으면 그 블록을 INSERT 처럼
++     *    배치한다 — 테두리 선과 셀 문자가 블록 안에 정확히 들어 있어 병합 셀·정렬까지 그대로다.
++     *  - 블록이 없거나 비어 있는 DXF 는 행 높이(141)·열 너비(142)·셀 문자로 테두리와 글자를 합성한다.
++     * @param {object} entity Raw DXF ACAD_TABLE entity.
++     * @param {?BlockContext} blockCtx
++     * @returns {Generator<Entity>}
++     */
++    *_DecomposeAcadTable(entity, blockCtx) {
++        CheckFinitePoint(entity.position, "table insertion point")
++        const blockName = entity.blockName
++        const block = blockName ? this.blocks.get(blockName) : null
++        if (block && block.HasGeometry()) {
++            /* Direction vector (11/21): the table's horizontal axis. Tables carry no scale.
++             * The INSERT parser calls this field rotation (deg, CCW).
++             */
++            const dir = entity.direction
++            let rotation = 0
++            if (dir && Number.isFinite(dir.x) && Number.isFinite(dir.y) &&
++                Math.abs(dir.x) + Math.abs(dir.y) > 1e-12) {
++                rotation = Math.atan2(dir.y, dir.x) * 180 / Math.PI
++            }
++            this._ProcessInsert({
++                type: "INSERT",
++                name: blockName,
++                position: entity.position,
++                rotation,
++                xScale: 1,
++                yScale: 1,
++                extrusionDirection: entity.extrusionDirection,
++                layer: entity.layer,
++                color: entity.color,
++                trueColor: entity.trueColor,
++                colorIndex: entity.colorIndex,
++                lineType: entity.lineType,
++                lineTypeScale: entity.lineTypeScale
++            }, blockCtx)
++            return
++        }
++        yield* this._SynthesizeAcadTable(entity, blockCtx)
++    }
++
++    /** Draw an ACAD_TABLE whose anonymous block is missing or empty: grid lines from the column
++     * widths (142) and row heights (141), cell texts centred in their cells. The insertion point
++     * (10) is the top-left corner and rows grow downward along -Y of the table frame.
++     * @param {object} entity Raw DXF ACAD_TABLE entity.
++     * @param {?BlockContext} blockCtx
++     * @returns {Generator<Entity>}
++     */
++    *_SynthesizeAcadTable(entity, blockCtx) {
++        const pos = entity.position
++        let widths = Array.isArray(entity.columnWidths) ? entity.columnWidths.map(Number) : []
++        let heights = Array.isArray(entity.rowHeights) ? entity.rowHeights.map(Number) : []
++        const columnCount = Math.floor(Number(entity.columnCount))
++        const rowCount = Math.floor(Number(entity.rowCount))
++        if (widths.length === 0 && columnCount > 0) {
++            /* Widths missing: split the table into equal columns? Without any width the table has
++             * no known extent, so do not guess one.
++             */
++            return
++        }
++        if (heights.length === 0 && rowCount > 0) {
++            return
++        }
++        const cols = widths.length
++        const rows = heights.length
++        if (cols === 0 || rows === 0 ||
++            widths.some(v => !Number.isFinite(v) || v <= 0) ||
++            heights.some(v => !Number.isFinite(v) || v <= 0)) {
++            console.warn("ACAD_TABLE without usable column widths / row heights, skipped")
++            return
++        }
++        const layer = this._GetEntityLayer(entity, blockCtx)
++        const color = this._GetEntityColor(entity, blockCtx)
++        const dir = entity.direction
++        const angle = (dir && Number.isFinite(dir.x) && Number.isFinite(dir.y) &&
++            Math.abs(dir.x) + Math.abs(dir.y) > 1e-12) ? Math.atan2(dir.y, dir.x) : 0
++        const cos = Math.cos(angle)
++        const sin = Math.sin(angle)
++        /* Table frame: x to the right along the direction vector, y downward (negative). */
++        const ToWorld = (lx, ly) => ({x: pos.x + lx * cos - ly * sin, y: pos.y + lx * sin + ly * cos})
++        const xs = [0]
++        for (const w of widths) xs.push(xs[xs.length - 1] + w)
++        const ys = [0]
++        for (const h of heights) ys.push(ys[ys.length - 1] - h)
++
++        const vertices = []
++        for (let r = 0; r <= rows; r++) {
++            vertices.push(ToWorld(xs[0], ys[r]), ToWorld(xs[cols], ys[r]))
++        }
++        for (let c = 0; c <= cols; c++) {
++            vertices.push(ToWorld(xs[c], ys[0]), ToWorld(xs[c], ys[rows]))
++        }
++        yield new Entity({
++            type: Entity.Type.LINE_SEGMENTS,
++            vertices, layer, color
++        })
++
++        if (!this.textRenderer.canRender) {
++            return
++        }
++        const cells = Array.isArray(entity.cells) ? entity.cells : []
++        const rotation = angle * 180 / Math.PI
++        for (let i = 0; i < cells.length; i++) {
++            const cell = cells[i]
++            if (!cell || (cell.type !== undefined && Number(cell.type) !== 1)) {
++                continue
++            }
++            const text = ParseSpecialChars(String(cell.text ?? ""))
++            if (text.trim() === "") {
++                continue
++            }
++            const r = Math.floor(i / cols)
++            const c = i % cols
++            if (r >= rows) {
++                continue
++            }
++            const cellHeight = Number(cell.textHeight)
++            let fontSize = cellHeight > 0 ? cellHeight : heights[r] * 0.6
++            /* Keep the text inside its cell: shrink it when a narrow column cannot hold it. */
++            const unitWidth = this.textRenderer.GetLineWidth(text, 1)
++            if (unitWidth > 0) {
++                fontSize = Math.min(fontSize, (widths[c] * 0.9) / unitWidth)
++            }
++            const center = ToWorld((xs[c] + xs[c + 1]) / 2, (ys[r] + ys[r + 1]) / 2)
++            yield* this.textRenderer.Render({
++                text,
++                fontSize,
++                startPos: center,
++                rotation,
++                hAlign: HAlign.CENTER,
++                vAlign: VAlign.MIDDLE,
++                color, layer
++            })
++        }
++    }
++
+     /**
+      * @param {Vector2[]} loop Loop vertices.
+      * @param {number[] | null} result Resulting coordinates appended to this array.
+@@ -1814,29 +2463,77 @@
              return
          }
  
@@ -769,7 +972,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
          }
      }
  
-@@ -1856,11 +2378,369 @@
+@@ -1856,11 +2553,369 @@
              color = blockBatch.key.color
          }
          //XXX line type
@@ -1140,7 +1343,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
      /**
       * Generate entities for shaped polyline (e.g. line resulting in mesh). All segments are shaped
       * (have start/end width). Segments may be bulge.
-@@ -1883,6 +2763,203 @@
+@@ -1883,6 +2938,203 @@
          })
      }
  
@@ -1344,7 +1547,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
      *_DecomposePolyline(entity, blockCtx = null) {
  
          if (entity.isPolyfaceMesh) {
-@@ -1915,102 +2992,50 @@
+@@ -1915,102 +3167,50 @@
          }
          const color = this._GetEntityColor(entity, blockCtx)
          const layer = this._GetEntityLayer(entity, blockCtx)
@@ -1353,7 +1556,13 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
 -        let curPlainLine = this._IsPlainLine(entityVertices[0])
 -        let curLineType = this._GetLineType(entity, entityVertices[0], blockCtx)
 -        let curVertices = null
--
++        const closed = !!entity.shape
++        const path = this._BuildPolylinePath(entity, entityVertices, closed)
++        if (!path) {
++            return
++        }
++        const pattern = this._GetLineTypePattern(entity, layer, blockCtx)
+ 
 -        function *CommitSegment(endIdx) {
 -            if (endIdx === startIdx) {
 -                return
@@ -1372,13 +1581,6 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
 -                    const last = vertices[vertices.length - 1]
 -                    if (last.x === first.x && last.y === first.y) {
 -                        vertices.pop()
-+        const closed = !!entity.shape
-+        const path = this._BuildPolylinePath(entity, entityVertices, closed)
-+        if (!path) {
-+            return
-+        }
-+        const pattern = this._GetLineTypePattern(entity, layer, blockCtx)
-+
 +        if (!path.hasWidth) {
 +            if (pattern) {
 +                const pairs = this._DashThinPolyline(path.pts, closed, pattern)
@@ -1483,7 +1685,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
      }
  
      *_DecomposePolyfaceMesh(entity, blockCtx = null) {
-@@ -2395,7 +3420,7 @@
+@@ -2395,7 +3595,7 @@
          }
          const key = new BatchingKey(entity.layer, blockCtx?.name,
                                      BatchingKey.GeometryType.INDEXED_TRIANGLES,
@@ -1492,7 +1694,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
          const batch = this._GetBatch(key)
          /* A large solid hatch may exceed the chunk limit. */
          for (const triChunk of entity._IterateTriangleChunks()) {
-@@ -2418,14 +3443,22 @@
+@@ -2418,14 +3618,22 @@
       *  which are resolved on block instantiation.
       */
      _GetEntityColor(entity, blockCtx = null) {
@@ -1517,7 +1719,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
                  const layer = this.layers.get(entity.layer)
                  if (layer) {
                      return layer.color
-@@ -2463,6 +3496,12 @@
+@@ -2463,6 +3671,12 @@
      /** @returns {?string} Layer name, null for block entity. */
      _GetEntityLayer(entity, blockCtx = null) {
          if (entity.hasOwnProperty("layer") && entity.layer != null) {
@@ -1530,7 +1732,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
              return entity.layer
          }
          /* For block definition missing layer means taking layer from corresponding `INSERT` entity,
-@@ -2620,7 +3659,9 @@
+@@ -2620,7 +3834,9 @@
              origin: this.origin,
              bounds: this.bounds,
              hasMissingChars: this.hasMissingChars,
@@ -1541,7 +1743,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
          }
  
          const buffers = {
-@@ -3122,7 +4163,7 @@
+@@ -3122,7 +4338,7 @@
       * @param {Boolean} params.shape true if closed shape.
       */
      constructor({type, vertices, indices = null, layer = null, color, lineType = 0,
@@ -1550,7 +1752,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
          this.type = type
          this.vertices = vertices
          this.indices = indices
-@@ -3130,6 +4171,8 @@
+@@ -3130,6 +4346,8 @@
          this.color = color
          this.lineType = lineType
          this.shape = shape
@@ -1560,8 +1762,8 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
  
      /** Check the entity can be written to a batch. A non-finite vertex would otherwise poison the
 diff -ruN a/src/DxfViewer.js b/src/DxfViewer.js
---- a/src/DxfViewer.js	2026-12-29 17:49:00.493193013 +0900
-+++ b/src/DxfViewer.js	2026-12-29 17:49:00.497193013 +0900
+--- a/src/DxfViewer.js	2026-12-29 19:14:49.147412163 +0900
++++ b/src/DxfViewer.js	2026-12-29 19:14:49.163412163 +0900
 @@ -254,6 +254,13 @@
          this.origin = scene.origin
          this.bounds = scene.bounds
@@ -1710,8 +1912,8 @@ diff -ruN a/src/DxfViewer.js b/src/DxfViewer.js
          }
  
 diff -ruN a/src/TextRenderer.js b/src/TextRenderer.js
---- a/src/TextRenderer.js	2026-12-29 17:49:00.497193013 +0900
-+++ b/src/TextRenderer.js	2026-12-29 17:49:00.509193014 +0900
+--- a/src/TextRenderer.js	2026-12-29 19:14:49.147412163 +0900
++++ b/src/TextRenderer.js	2026-12-29 19:14:49.167412163 +0900
 @@ -231,11 +231,16 @@
       * @param {number} params.color
       * @param {?string} params.layer
@@ -1742,7 +1944,36 @@ diff -ruN a/src/TextRenderer.js b/src/TextRenderer.js
      }
  
      /**
-@@ -1253,12 +1261,36 @@
+@@ -731,16 +739,20 @@
+ 
+         const lineHeight = lineSpacing * 5 * this.fontSize / 3
+ 
+-        let height = 0
++        /* The attachment point names a point of the text itself: the cap-height band that runs
++         * from the top of the first line to the baseline of the last one. Only the gaps between
++         * lines take the line spacing, so a single line is exactly one text height tall. Counting
++         * every line as a full line spacing (5/3 of the height) left the band one third of a text
++         * height short of the box, which put middle/bottom attached text away from its insertion
++         * point. On rotated text that shows up as a shift across the text direction, off the
++         * dimension line it belongs to.
++         */
++        let lineCount = 0
+         for (const p of this.paragraphs) {
+-            if (p.lines === null) {
+-                /* Paragraph always occupies at least one line. */
+-                height++
+-            } else {
+-                height += p.lines.length
+-            }
++            /* Paragraph always occupies at least one line. */
++            lineCount += p.lines === null ? 1 : p.lines.length
+         }
+-        height *= lineHeight
++        const height = this.fontSize + Math.max(0, lineCount - 1) * lineHeight
+ 
+         /* TOP_LEFT is the box origin itself. It is also the default for group 71, so an attachment
+          * point which is absent or out of range gets it, as it gets left alignment above. ezdxf
+@@ -1253,12 +1265,36 @@
       * @returns {Generator<Entity>} Rendering entities. Currently just indexed triangles for each
       *  glyph.
       */
@@ -1780,7 +2011,20 @@ diff -ruN a/src/TextRenderer.js b/src/TextRenderer.js
          endPos = endPos ?? startPos
          if (rotation) {
              rotation *= -Math.PI / 180
-@@ -1377,7 +1409,8 @@
+@@ -1277,7 +1313,11 @@
+             new Vector2(startPos.x, startPos.y) : new Vector2(endPos.x, endPos.y)
+ 
+         const GetFitScale = () => {
+-            const width = endPos.x - startPos.x
++            /* The fitted string runs from startPos to endPos in the rotated text frame, so its
++             * target width is the distance between the two points, not the X span. A vertical or
++             * diagonal ALIGNED/FIT text has no X span at all.
++             */
++            const width = Math.hypot(endPos.x - startPos.x, endPos.y - startPos.y)
+             if (width < Number.MIN_VALUE * 2) {
+                 return widthFactor
+             }
+@@ -1377,7 +1417,8 @@
                     type: Entity.Type.TRIANGLES,
                     vertices: glyph.vertices,
                     indices: glyph.shape.indices,
@@ -1791,8 +2035,8 @@ diff -ruN a/src/TextRenderer.js b/src/TextRenderer.js
              }
          }
 diff -ruN a/src/index.d.ts b/src/index.d.ts
---- a/src/index.d.ts	2026-12-29 17:49:00.497193013 +0900
-+++ b/src/index.d.ts	2026-12-29 17:49:00.497193013 +0900
+--- a/src/index.d.ts	2026-12-29 19:14:49.147412163 +0900
++++ b/src/index.d.ts	2026-12-29 19:14:49.163412163 +0900
 @@ -94,6 +94,8 @@
      ShowLayer(name: string, show: boolean): void
      Subscribe(eventName: EventName, eventHandler: (event: any) => void): void
@@ -1803,9 +2047,25 @@ diff -ruN a/src/index.d.ts b/src/index.d.ts
      CanvasToSceneCoord(x: number, y: number): {x: number, y: number}
      /** Canvas coordinates of a point in the scene; may lie outside the canvas. */
 diff -ruN a/src/parser/DxfParser.js b/src/parser/DxfParser.js
---- a/src/parser/DxfParser.js	2026-12-29 17:49:00.485193013 +0900
-+++ b/src/parser/DxfParser.js	2026-12-29 17:49:00.501193013 +0900
-@@ -143,6 +143,10 @@
+--- a/src/parser/DxfParser.js	2026-12-29 19:14:49.135412162 +0900
++++ b/src/parser/DxfParser.js	2026-12-29 19:14:49.163412163 +0900
+@@ -18,6 +18,7 @@
+ import Spline from "./entities/spline.js"
+ import Text from "./entities/text.js"
+ import Hatch from "./entities/hatch.js"
++import Table from "./entities/table.js"
+ import dimStyleCodes from "./DimStyleCodes.js"
+ //import Vertex from "./entities/.js";
+ 
+@@ -49,6 +50,7 @@
+     dxfParser.registerEntityHandler(Spline)
+     dxfParser.registerEntityHandler(Text)
+     dxfParser.registerEntityHandler(Hatch)
++    dxfParser.registerEntityHandler(Table)
+     //dxfParser.registerEntityHandler(require('./entities/vertex'));
+ }
+ 
+@@ -143,6 +145,10 @@
                      log.debug("> TABLES")
                      dxf.tables = parseTables()
                      log.debug("<")
@@ -1816,7 +2076,7 @@ diff -ruN a/src/parser/DxfParser.js b/src/parser/DxfParser.js
                  } else if (curr.value === "EOF") {
                      log.debug("EOF")
                  } else {
-@@ -314,6 +318,117 @@
+@@ -314,6 +320,117 @@
      }
  
      /**
@@ -1935,8 +2195,8 @@ diff -ruN a/src/parser/DxfParser.js b/src/parser/DxfParser.js
       * @returns {Object} Object representing tables
       */
 diff -ruN a/src/parser/ParseHelpers.js b/src/parser/ParseHelpers.js
---- a/src/parser/ParseHelpers.js	2026-12-29 17:49:00.485193013 +0900
-+++ b/src/parser/ParseHelpers.js	2026-12-29 17:49:00.501193013 +0900
+--- a/src/parser/ParseHelpers.js	2026-12-29 19:14:49.135412162 +0900
++++ b/src/parser/ParseHelpers.js	2026-12-29 19:14:49.163412163 +0900
 @@ -107,6 +107,26 @@
      case 60:
          entity.hidden = !!curr.value
@@ -1976,8 +2236,8 @@ diff -ruN a/src/parser/ParseHelpers.js b/src/parser/ParseHelpers.js
      default:
          return false
 diff -ruN a/src/parser/entities/attribute.js b/src/parser/entities/attribute.js
---- a/src/parser/entities/attribute.js	2026-12-29 17:49:00.485193013 +0900
-+++ b/src/parser/entities/attribute.js	2026-12-29 17:49:00.505193013 +0900
+--- a/src/parser/entities/attribute.js	2026-12-29 19:14:49.135412162 +0900
++++ b/src/parser/entities/attribute.js	2026-12-29 19:14:49.167412163 +0900
 @@ -7,7 +7,7 @@
  EntityParser.prototype.parseEntity = function(scanner, curr) {
      var entity = {
@@ -2018,8 +2278,8 @@ diff -ruN a/src/parser/entities/attribute.js b/src/parser/entities/attribute.js
          case 74:
              entity.verticalJustification = curr.value
 diff -ruN a/src/parser/entities/mtext.js b/src/parser/entities/mtext.js
---- a/src/parser/entities/mtext.js	2026-12-29 17:49:00.485193013 +0900
-+++ b/src/parser/entities/mtext.js	2026-12-29 17:49:00.505193013 +0900
+--- a/src/parser/entities/mtext.js	2026-12-29 19:14:49.135412162 +0900
++++ b/src/parser/entities/mtext.js	2026-12-29 19:14:49.167412163 +0900
 @@ -34,6 +34,18 @@
          case 44:
              entity.lineSpacing = curr.value
@@ -2040,8 +2300,8 @@ diff -ruN a/src/parser/entities/mtext.js b/src/parser/entities/mtext.js
              entity.rotation = curr.value
              break
 diff -ruN a/src/parser/entities/polyline.js b/src/parser/entities/polyline.js
---- a/src/parser/entities/polyline.js	2026-12-29 17:49:00.485193013 +0900
-+++ b/src/parser/entities/polyline.js	2026-12-29 17:49:00.505193013 +0900
+--- a/src/parser/entities/polyline.js	2026-12-29 19:14:49.135412162 +0900
++++ b/src/parser/entities/polyline.js	2026-12-29 19:14:49.167412163 +0900
 @@ -25,9 +25,11 @@
          case 39: // thickness
              entity.thickness = curr.value
@@ -2056,9 +2316,153 @@ diff -ruN a/src/parser/entities/polyline.js b/src/parser/entities/polyline.js
              break
          case 70:
              entity.shape = (curr.value & 1) !== 0
+diff -ruN a/src/parser/entities/table.js b/src/parser/entities/table.js
+--- a/src/parser/entities/table.js	1970-01-01 09:00:00.000000000 +0900
++++ b/src/parser/entities/table.js	2026-12-29 19:14:49.163412163 +0900
+@@ -0,0 +1,140 @@
++
++import * as helpers from "../ParseHelpers.js"
++
++/** ACAD_TABLE — AutoCAD 표 엔티티.
++ *
++ * 표는 두 갈래로 그릴 수 있다:
++ *  - 그룹 2 의 익명 블록(*T1 …) 안에 표 테두리 선과 셀 문자(LINE · MTEXT/TEXT)가 미리 그려져
++ *    있는 경우 → 블록 참조처럼 배치한다(DxfScene._DecomposeAcadTable).
++ *  - 블록이 없거나 비어 있는 DXF 도 있다 → 헤더의 행/열 수(91/92), 행 높이(141), 열 너비(142)와
++ *    셀 문자(302 · 300 · 1/2/3)로 DxfScene 이 테두리와 글자를 합성한다.
++ *
++ * 셀 레코드는 그룹 171(셀 종류: 1=문자, 2=블록)로 시작해 304(ACVALUE_END)로 끝난다. LibreDWG 는
++ * 셀 문자열을 300(과 짧은 1)에, AutoCAD 2007+ DXF 는 302 에 쓴다(ezdxf 의 read_acad_table_content
++ * 와 같은 규칙: 302 → 300 → 1/2/3 순서로 비어 있지 않은 값을 쓴다).
++ */
++export default function EntityParser() {}
++
++EntityParser.ForEntityName = "ACAD_TABLE"
++
++EntityParser.prototype.parseEntity = function(scanner, curr) {
++    var entity = {type: curr.value, cells: []}
++    var cell = null
++    var chunks = []
++
++    var flushCell = function() {
++        if (cell !== null) {
++            cell.text = cell.text302 || cell.text300 || chunks.join("")
++            delete cell.text302
++            delete cell.text300
++            entity.cells.push(cell)
++        }
++        cell = null
++        chunks = []
++    }
++
++    curr = scanner.next()
++    while (curr !== "EOF") {
++        if (curr.code === 0) {
++            break
++        }
++        switch (curr.code) {
++        case 1:
++            if (cell !== null) {
++                /* 짧은 셀 문자열 또는 250자 청크의 마지막 조각. */
++                chunks.push(curr.value)
++            } else if (entity.text === undefined) {
++                /* AutoCAD 표 엔티티의 override 문자열(흔치 않다). */
++                entity.text = curr.value
++            }
++            break
++        case 2:
++            if (cell !== null) {
++                /* R2004 형식: 셀 문자열 250자 청크(또는 BricsCAD 의 3 그룹). */
++                chunks.push(curr.value)
++            } else if (entity.blockName === undefined) {
++                /* AcDbBlockReference: 표가 미리 그려진 익명 블록 이름 (*T1 …). */
++                entity.blockName = curr.value
++            }
++            break
++        case 3:
++            if (cell !== null) {
++                chunks.push(curr.value)
++            }
++            break
++        case 10:
++            entity.position = helpers.parsePoint(scanner)
++            break
++        case 11:
++            /* 표의 가로 방향 벡터 (AcDbTable). */
++            entity.direction = helpers.parsePoint(scanner)
++            break
++        case 210:
++            entity.extrusionDirection = helpers.parsePoint(scanner)
++            break
++        case 90:
++            if (entity.tableValue === undefined) {
++                entity.tableValue = curr.value
++            }
++            break
++        case 91:
++            /* 헤더의 첫 91 만 행 수다. 셀 레코드 안의 91 은 override 플래그. */
++            if (entity.rowCount === undefined) {
++                entity.rowCount = curr.value
++            }
++            break
++        case 92:
++            /* 헤더의 첫 92 만 열 수다. 셀 레코드 안의 92 는 extended cell flags. */
++            if (entity.columnCount === undefined) {
++                entity.columnCount = curr.value
++            }
++            break
++        case 141:
++            if (cell === null) {
++                if (entity.rowHeights === undefined) entity.rowHeights = []
++                entity.rowHeights.push(curr.value)
++            }
++            break
++        case 142:
++            if (cell === null) {
++                if (entity.columnWidths === undefined) entity.columnWidths = []
++                entity.columnWidths.push(curr.value)
++            }
++            break
++        case 140:
++            if (cell !== null) cell.textHeight = curr.value
++            break
++        case 170:
++            if (cell !== null) cell.alignment = curr.value
++            break
++        case 171:
++            /* 새 셀 레코드 시작 (셀 종류). */
++            flushCell()
++            cell = {type: curr.value}
++            break
++        case 300:
++            if (cell !== null) cell.text300 = curr.value
++            break
++        case 301:
++            /* CELL_VALUE 표식. 셀 구분이 없는 파일이면 여기서 셀을 연다. */
++            if (cell === null) cell = {type: 1}
++            break
++        case 302:
++            if (cell !== null) cell.text302 = curr.value
++            break
++        case 304:
++            /* ACVALUE_END — 셀 레코드 끝. */
++            flushCell()
++            break
++        default:
++            helpers.checkCommonEntityProperties(entity, curr, scanner)
++            break
++        }
++        curr = scanner.next()
++    }
++    flushCell()
++    if (entity.cells.length === 0) {
++        delete entity.cells
++    }
++    return entity
++}
 diff -ruN a/src/parser/entities/text.js b/src/parser/entities/text.js
---- a/src/parser/entities/text.js	2026-12-29 17:49:00.485193013 +0900
-+++ b/src/parser/entities/text.js	2026-12-29 17:49:00.505193013 +0900
+--- a/src/parser/entities/text.js	2026-12-29 19:14:49.135412162 +0900
++++ b/src/parser/entities/text.js	2026-12-29 19:14:49.163412163 +0900
 @@ -29,12 +29,18 @@
          case 50: // Rotation in degrees
              entity.rotation = curr.value
@@ -2079,8 +2483,8 @@ diff -ruN a/src/parser/entities/text.js b/src/parser/entities/text.js
          case 72: // Horizontal alignment
              entity.halign = curr.value
 diff -ruN a/src/parser/entities/vertex.js b/src/parser/entities/vertex.js
---- a/src/parser/entities/vertex.js	2026-12-29 17:49:00.485193013 +0900
-+++ b/src/parser/entities/vertex.js	2026-12-29 17:49:00.505193013 +0900
+--- a/src/parser/entities/vertex.js	2026-12-29 19:14:49.135412162 +0900
++++ b/src/parser/entities/vertex.js	2026-12-29 19:14:49.167412163 +0900
 @@ -24,8 +24,10 @@
              entity.z = curr.value
              break

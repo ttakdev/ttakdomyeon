@@ -739,16 +739,20 @@ class TextBox {
 
         const lineHeight = lineSpacing * 5 * this.fontSize / 3
 
-        let height = 0
+        /* The attachment point names a point of the text itself: the cap-height band that runs
+         * from the top of the first line to the baseline of the last one. Only the gaps between
+         * lines take the line spacing, so a single line is exactly one text height tall. Counting
+         * every line as a full line spacing (5/3 of the height) left the band one third of a text
+         * height short of the box, which put middle/bottom attached text away from its insertion
+         * point. On rotated text that shows up as a shift across the text direction, off the
+         * dimension line it belongs to.
+         */
+        let lineCount = 0
         for (const p of this.paragraphs) {
-            if (p.lines === null) {
-                /* Paragraph always occupies at least one line. */
-                height++
-            } else {
-                height += p.lines.length
-            }
+            /* Paragraph always occupies at least one line. */
+            lineCount += p.lines === null ? 1 : p.lines.length
         }
-        height *= lineHeight
+        const height = this.fontSize + Math.max(0, lineCount - 1) * lineHeight
 
         /* TOP_LEFT is the box origin itself. It is also the default for group 71, so an attachment
          * point which is absent or out of range gets it, as it gets left alignment above. ezdxf
@@ -1309,7 +1313,11 @@ class TextBlock {
             new Vector2(startPos.x, startPos.y) : new Vector2(endPos.x, endPos.y)
 
         const GetFitScale = () => {
-            const width = endPos.x - startPos.x
+            /* The fitted string runs from startPos to endPos in the rotated text frame, so its
+             * target width is the distance between the two points, not the X span. A vertical or
+             * diagonal ALIGNED/FIT text has no X span at all.
+             */
+            const width = Math.hypot(endPos.x - startPos.x, endPos.y - startPos.y)
             if (width < Number.MIN_VALUE * 2) {
                 return widthFactor
             }

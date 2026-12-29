@@ -18,7 +18,14 @@ export const TTAKGONGSU_SHORT = '딱공수 · 0.125 공수·실수령 계산기'
 
 // public/ 기준 상대 경로 (base: './' 이라 하위 경로·Capacitor에서도 그대로 동작)
 export const SAMPLE_DXF_PATH = 'samples/piping-sample.dxf'
-export const FONT_PATHS = ['fonts/NanumGothic-Bold.ttf', 'fonts/LiberationSans-Regular.ttf']
+// 글꼴 순서: 한글·라틴(NanumGothic Regular) → 기호 보완(Liberation Sans) → 한자 대체(Noto Sans CJK KR
+// 한자 부분집합, KS X 1001). 앞 글꼴에 없는 글자만 다음 글꼴에서 찾는다 — 한자(對外秘 등)는 마지막 글꼴
+// 에서 그려진다. 모두 앱에 들어 있는 로컬 파일이라 오프라인에서도 동작한다.
+export const FONT_PATHS = [
+  'fonts/NanumGothic-Regular.ttf',
+  'fonts/LiberationSans-Regular.ttf',
+  'fonts/NotoSansCJKkr-Hanja-Regular.ttf',
+]
 export const LIBREDWG_DIR = 'libredwg/'
 
 export function assetUrl(relativePath: string): string {

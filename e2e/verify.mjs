@@ -573,12 +573,13 @@ const bucket = { consoleErrors: [], consoleWarnings: [], pageErrors: [], failedR
     const metaDwg2 = await page.evaluate(() => window.__ttakdomyeon.getMeta())
     check('실제 DWG leader_2007.dwg → 로드', metaDwg2.kind === 'dwg' && metaDwg2.acadver === 'AC1021' && metaDwg2.entityCount === 3, JSON.stringify({ acadver: metaDwg2.acadver, ent: metaDwg2.entityCount, ms: metaDwg2.loadMs }))
 
-    // 실제 DWG 3: example_2007.dwg (블록·치수·해치 등 57개 엔티티)
+    // 실제 DWG 3: example_2007.dwg (블록·치수·해치·ACAD_TABLE 등 58개 엔티티)
     await page.locator('[data-testid="file-input"]').setInputFiles(path.join(FIX, 'example_2007.dwg'))
     await waitLoaded(page, 90000)
     const metaDwg3 = await page.evaluate(() => window.__ttakdomyeon.getMeta())
     const stDwg3 = await shotCanvas(page, 'dwg-example-canvas.png')
-    check('실제 DWG example_2007.dwg (블록·치수·해치 57 엔티티) → 로드·렌더', metaDwg3.kind === 'dwg' && metaDwg3.entityCount === 57 && stDwg3.dark_nonbg > 4000, JSON.stringify({ ent: metaDwg3.entityCount, nonbg: stDwg3.dark_nonbg, ms: metaDwg3.loadMs, dwgMs: metaDwg3.dwgToDxfMs }))
+    // v2.4: ACAD_TABLE 파싱 추가로 57 → 58. 글꼴을 정규 웨이트(NanumGothic Regular)로 바꿔 잉크 픽셀이 줄어 임계값을 3000 으로 보정.
+    check('실제 DWG example_2007.dwg (블록·치수·해치·표 58 엔티티) → 로드·렌더', metaDwg3.kind === 'dwg' && metaDwg3.entityCount === 58 && stDwg3.dark_nonbg > 3000, JSON.stringify({ ent: metaDwg3.entityCount, nonbg: stDwg3.dark_nonbg, ms: metaDwg3.loadMs, dwgMs: metaDwg3.dwgToDxfMs }))
     await page.screenshot({ path: path.join(OUT, 'desktop-dwg-example.png') })
 
 
@@ -1044,7 +1045,7 @@ const bucket = { consoleErrors: [], consoleWarnings: [], pageErrors: [], failedR
   const metaSwitched = await page.evaluate(() => window.__ttakdomyeon.getMeta())
   check(
     '보관함 시트에서 다른 저장 도면으로 바로 전환 (DWG 재변환 포함)',
-    !!metaSwitched && metaSwitched.fileName === 'example_2007.dwg' && metaSwitched.kind === 'dwg' && metaSwitched.entityCount === 57,
+    !!metaSwitched && metaSwitched.fileName === 'example_2007.dwg' && metaSwitched.kind === 'dwg' && metaSwitched.entityCount === 58,
     JSON.stringify({ f: metaSwitched?.fileName, k: metaSwitched?.kind, ent: metaSwitched?.entityCount })
   )
 
@@ -1526,22 +1527,29 @@ const bucket = { consoleErrors: [], consoleWarnings: [], pageErrors: [], failedR
     const norm = (arr) => {
       let minX = 1e18, minY = 1e18
       for (const [x, y] of arr) { if (x < minX) minX = x; if (y < minY) minY = y }
-      return arr.map(([x, y]) => `${Math.round((x - minX) * 10) / 10},${Math.round((y - minY) * 10) / 10}`)
+      return arr.map(([x, y]) => [x - minX, y - minY])
     }
+    /* v2.4: 글꼴 정규 웨이트 전환으로 거울 반사(float32) 반올림이 0.1단위 문자열 일치를 깨뜨려,
+     * 정렬한 뒤 짝지어 0.6 도면단위 이내인지로 본다. */
     const A = norm(refBatch.verts), B = norm(yelBatch.verts)
-    const setB = new Set(B)
-    let match = 0
-    for (const k of A) if (setB.has(k)) match++
-    let maxY = -1e18
-    for (const k of B) { const y = Number(k.split(',')[1]); if (y > maxY) maxY = y }
-    const setF = new Set(B.map((k) => { const [x, y] = k.split(','); return `${x},${Math.round((maxY - Number(y)) * 10) / 10}` }))
-    let matchFlip = 0
-    for (const k of A) if (setF.has(k)) matchFlip++
+    const sortPts = (arr) => [...arr].sort((p, q) => (p[0] - q[0]) || (p[1] - q[1]))
+    let match = 0, matchFlip = 0
+    if (A.length === B.length) {
+      const a = sortPts(A), b = sortPts(B)
+      const bMaxY = Math.max(...b.map((p) => p[1]))
+      const bFlip = sortPts(B.map(([x, y]) => [x, bMaxY - y]))
+      const close = (p, q) => Math.abs(p[0] - q[0]) <= 0.6 && Math.abs(p[1] - q[1]) <= 0.6
+      for (let i = 0; i < a.length; i++) {
+        if (close(a[i], b[i])) match++
+        if (close(a[i], bFlip[i])) matchFlip++
+      }
+    }
     return { n: A.length, match, matchFlip }
   })()
   check(
     'v2.2 미러 텍스트(TEXT+ATTRIB, OCS(0,0,-1)·회전180·71=4)가 일반 TEXT와 같은 바로 선 정점 분포 (뒤집힘 0)',
-    cloudSim && refBatch.count === 1530 && yelBatch.count === 1530 && cloudSim.match / cloudSim.n > 0.97 && cloudSim.matchFlip / cloudSim.n < 0.05,
+    // v2.4: 글꼴 정규 웨이트 전환으로 글리프 정점 수가 바뀌어 고정값(1530) 대신 두 배치의 정점 수가 같은지로 확인한다
+    cloudSim && refBatch.count === yelBatch.count && refBatch.count > 500 && cloudSim.match / cloudSim.n > 0.97 && cloudSim.matchFlip / cloudSim.n < 0.05,
     JSON.stringify(cloudSim)
   )
 
@@ -1893,12 +1901,12 @@ print(json.dumps(res))
   fs.copyFileSync(fileA, path.join(DL, 'ttakdomyeon-v23-layer-order.png'))
   check(
     'v2.3 픽셀: 회색 큰 글자(ZZ-GRAY, 늦은 레이어) 위에 흰 글자(PS-00-001)가 이긴다',
-    resA.white && resA.white.white > 11000 && resA.white.white > resA.white.grey,
+    resA.white && resA.white.white > 6000 && resA.white.white > resA.white.grey * 1.2,
     JSON.stringify(resA.white)
   )
   check(
     'v2.3 픽셀: 회색 큰 글자 위에 유채색 글자(노랑 TAG 7)가 이긴다',
-    resA.yel && resA.yel.yellow > 7000 && resA.yel.yellow > resA.yel.grey,
+    resA.yel && resA.yel.yellow > 4000 && resA.yel.yellow > resA.yel.grey * 1.2,
     JSON.stringify(resA.yel)
   )
   check(
@@ -1957,8 +1965,10 @@ print(json.dumps(res))
 
   // ---- (C) 미러 블록 내부 TEXT: 최상위 INSERT 음수 스케일·반전 OCS·중첩 미러 ------------------
   const cTexts = textObjs.filter((o) => o.layer === 'C-LBL')
-  const cRef = cTexts.find((o) => o.count === 711 && o.minX < 3000 && o.minY < 3000)
-  const cBig = cTexts.find((o) => o.count === 2844)
+  // v2.4: 글꼴 정규 웨이트 전환으로 글리프 정점 수가 바뀌어(711→) 고정값 대신 위치·최대 배치로 찾는다
+  const cRef = cTexts.find((o) => o.minX < 3000 && o.minY < 3000)
+  const cBig = [...cTexts].sort((a, b) => b.count - a.count)[0]
+  const cOne = cRef ? cRef.count : 0
   const normPts = (arr) => {
     let mx = 1e18, my = 1e18
     for (const [x, y] of arr) { if (x < mx) mx = x; if (y < my) my = y }
@@ -1991,12 +2001,12 @@ print(json.dumps(res))
     const [x0, x1, y0, y1] = c.box
     const sub = cBig.verts.filter(([x, y]) => x >= x0 && x <= x1 && y >= y0 && y <= y1)
     const A = normPts(cRef.verts), B = normPts(sub)
-    const match = sub.length === 711 ? matchRatio(A, B) : 0
+    const match = sub.length === cOne ? matchRatio(A, B) : 0
     let maxX = -1e18; for (const [x] of sub) if (x > maxX) maxX = x
     const flipped = normPts(sub.map(([x, y]) => [maxX - x, y]))
-    const flipMatch = sub.length === 711 ? matchRatio(A, flipped) : 0
+    const flipMatch = sub.length === cOne ? matchRatio(A, flipped) : 0
     cRes[key] = { n: sub.length, match: +match.toFixed(3), flip: +flipMatch.toFixed(3) }
-    if (!(sub.length === 711 && match > 0.97 && flipMatch < 0.05)) cAllOk = false
+    if (!(sub.length === cOne && match > 0.97 && flipMatch < 0.05)) cAllOk = false
   }
   check(
     'v2.3 미러 블록 내부 TEXT: X 미러 · Y 미러 · 중첩 미러 · 반전 OCS 4개 인스턴스 모두 기준 TEXT와 같은 바로 선 정점 분포 (뒤집힘 0)',
@@ -2022,6 +2032,293 @@ print(json.dumps(res))
   await setWorldView(page, 4800, 16200, 11000)
   const fileC = await shotViewerCanvas(page, 'v23-mirror-block-text.png')
   fs.copyFileSync(fileC, path.join(DL, 'ttakdomyeon-v23-mirror-block-text.png'))
+
+  await ctx.close()
+}
+
+// ===========================================================================
+// 4.8) v2.4 픽스처: ACAD_TABLE(블록 참조형 · 셀 합성형) · 한자 글꼴(對外秘) ·
+//      90°/270° 세로 글자 위치·폭·부착점
+// ===========================================================================
+{
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 })
+  const page = await ctx.newPage()
+  wire(page, bucket, 'v24-display')
+  const reqFrom = reqLog.length
+  await page.goto(BASE, { waitUntil: 'load' })
+  await page.waitForSelector('[data-testid="empty-state"]', { timeout: 20000 })
+  await page.locator('[data-testid="file-input"]').setInputFiles(path.join(FIX, 'v24-display.dxf'))
+  await waitLoaded(page)
+
+  const metaV24 = await page.evaluate(() => window.__ttakdomyeon.getMeta())
+  check(
+    'v2.4 픽스처 로드: 엔티티 42 · 문자 39(표 셀 17 포함) · 경고 없음',
+    metaV24 && metaV24.fileName === 'v24-display.dxf' && metaV24.entityCount === 42 && metaV24.textCount === 39 && (metaV24.warnings?.length ?? 0) === 0,
+    JSON.stringify({ ent: metaV24?.entityCount, txt: metaV24?.textCount, warn: metaV24?.warnings })
+  )
+
+  const sceneV24 = await page.evaluate(() => {
+    const v = window.__ttakdomyeon.getViewer()
+    const o = v.GetOrigin()
+    const out = {}
+    v.GetScene().traverse((obj) => {
+      const g = obj.geometry
+      if (!g || !g.attributes || !g.attributes.position) return
+      const pos = g.attributes.position
+      const key = `${obj._dxfViewerLayer?.name ?? ''}|${obj._dxfViewerText ? 'T' : 'G'}`
+      const arr = out[key] || (out[key] = [])
+      for (let k = 0; k < pos.count; k++) arr.push([pos.getX(k) + o.x, pos.getY(k) + o.y])
+    })
+    return { hasMissingChars: !!v.hasMissingChars, layers: out }
+  })
+  const L = sceneV24.layers
+  const bboxOf = (verts, x0, x1, y0, y1) => {
+    const sub = verts.filter(([x, y]) => x >= x0 && x <= x1 && y >= y0 && y <= y1)
+    if (!sub.length) return null
+    let mnX = 1e18, mxX = -1e18, mnY = 1e18, mxY = -1e18
+    for (const [x, y] of sub) { if (x < mnX) mnX = x; if (x > mxX) mxX = x; if (y < mnY) mnY = y; if (y > mxY) mxY = y }
+    return { n: sub.length, minX: mnX, maxX: mxX, minY: mnY, maxY: mxY, w: mxX - mnX, h: mxY - mnY }
+  }
+  const r1 = (v) => Math.round(v * 10) / 10
+
+  // ---- (A) ACAD_TABLE: *T1 블록 참조형 1개 + 블록 없는 직접 셀 정의형 1개 -----------------
+  const tblLines = L['T-TBL|G'] || []
+  const tblTexts = L['T-TBL|T'] || []
+  const t1Lines = bboxOf(tblLines, -1, 1501, 21500, 22001)
+  const t2Lines = bboxOf(tblLines, 2199, 3701, 21500, 22001)
+  check(
+    'v2.4 ACAD_TABLE(블록 참조형 *T1): 표 블록의 선 7개(정점 14)가 [0,1500]×[21620,22000]에 놓인다',
+    !!t1Lines && t1Lines.n === 14 && Math.abs(t1Lines.minX) < 0.01 && Math.abs(t1Lines.maxX - 1500) < 0.01 && Math.abs(t1Lines.minY - 21620) < 0.01 && Math.abs(t1Lines.maxY - 22000) < 0.01,
+    JSON.stringify(t1Lines && { n: t1Lines.n, x: [r1(t1Lines.minX), r1(t1Lines.maxX)], y: [r1(t1Lines.minY), r1(t1Lines.maxY)] })
+  )
+  check(
+    'v2.4 ACAD_TABLE(셀 합성형, 블록 없음): 테두리 9선(정점 18)이 [2200,3700]×[21520,22000]에 합성된다',
+    !!t2Lines && t2Lines.n === 18 && Math.abs(t2Lines.minX - 2200) < 0.01 && Math.abs(t2Lines.maxX - 3700) < 0.01 && Math.abs(t2Lines.minY - 21520) < 0.01 && Math.abs(t2Lines.maxY - 22000) < 0.01,
+    JSON.stringify(t2Lines && { n: t2Lines.n, x: [r1(t2Lines.minX), r1(t2Lines.maxX)], y: [r1(t2Lines.minY), r1(t2Lines.maxY)] })
+  )
+  // 셀마다 글자 정점 존재: 표1 6칸(MTEXT) + 표2 11칸(합성 글자), 빈 칸(표2 2행 4열)은 0
+  const cells1 = [[0, 500, 21800, 22000], [500, 1000, 21800, 22000], [1000, 1500, 21800, 22000], [0, 500, 21620, 21800], [500, 1000, 21620, 21800], [1000, 1500, 21620, 21800]]
+  const xs2 = [2200, 2500, 3000, 3400, 3700]
+  const ys2 = [22000, 21820, 21670, 21520]
+  const cells2 = []
+  for (let r = 0; r < 3; r++) for (let k = 0; k < 4; k++) cells2.push([xs2[k], xs2[k + 1], ys2[r + 1], ys2[r]])
+  const filled1 = cells1.filter(([a, b, c, d]) => !!bboxOf(tblTexts, a + 2, b - 2, c + 2, d - 2)).length
+  const filled2 = cells2.map(([a, b, c, d]) => !!bboxOf(tblTexts, a + 2, b - 2, c + 2, d - 2))
+  const lastEmpty = !filled2[11]
+  const filled2Count = filled2.filter(Boolean).length
+  check(
+    'v2.4 ACAD_TABLE 셀 문자: 블록형 6칸 모두 + 합성형 11칸 모두 글자 정점이 있고 빈 칸(표2 2행4열)은 0',
+    filled1 === 6 && filled2Count === 11 && lastEmpty,
+    JSON.stringify({ filled1, filled2Count, lastEmpty })
+  )
+
+  await setWorldView(page, 1850, 21700, 4800)
+  const ptsAcad = await page.evaluate(() => {
+    const v = window.__ttakdomyeon.getViewer()
+    const o = v.GetOrigin()
+    const P = (x, y) => v.SceneToCanvasCoord(x - o.x, y - o.y)
+    return { t1TL: P(0, 22000), t1BR: P(1500, 21820), t2TL: P(2200, 22000), t2BR: P(3700, 21520), gL: P(2200, 21820), gR: P(3700, 21820) }
+  })
+  const fileT = await shotViewerCanvas(page, 'v24-acad-table.png')
+  fs.copyFileSync(fileT, path.join(DL, 'ttakdomyeon-v24-acad-table.png'))
+  const pyT = `
+import json,sys
+import numpy as np
+from PIL import Image
+p=json.load(sys.stdin)
+im=np.asarray(Image.open(p['file']).convert('RGB')).astype(np.int32)
+H,W,_=im.shape
+white=(im[...,0]>200)&(im[...,1]>200)&(im[...,2]>200)
+def box(a,b):
+    x0,x1=sorted([int(round(a['x'])),int(round(b['x']))]); y0,y1=sorted([int(round(a['y'])),int(round(b['y']))])
+    return white[max(0,y0):min(H,y1),max(0,x0):min(W,x1)]
+r={'t1':int(box(p['A']['t1TL'],p['A']['t1BR']).sum()),'t2':int(box(p['A']['t2TL'],p['A']['t2BR']).sum())}
+# 합성 표의 첫 행 경계선(y=21820)이 가로로 끊김 없이 그어졌는지
+x0,x1=sorted([int(round(p['A']['gL']['x'])),int(round(p['A']['gR']['x']))])
+y=int(round(p['A']['gL']['y']))
+band=white[max(0,y-2):y+3,x0:x1]
+r['gridRowFrac']=round(float(band.any(axis=0).mean()),3)
+print(json.dumps(r))
+`
+  const resT = runPyJson(pyT, { file: fileT, A: ptsAcad })
+  check(
+    'v2.4 ACAD_TABLE 픽셀: 두 표 모두 캔버스에 선·글자 흰 픽셀이 그려지고 합성 표 행 경계선이 가로로 이어진다',
+    resT.t1 > 200 && resT.t2 > 2500 && resT.gridRowFrac > 0.9,
+    JSON.stringify(resT)
+  )
+
+  // ---- (B) 한자 글꼴: 對外秘 · 機密 圖面 · 給排水 — 대체 문자 '???' 가 아니다 -------------
+  const hHanja = L['H-HANJA|T'] || []
+  const hRef = L['H-REF|T'] || []
+  const h101 = bboxOf(hHanja, -10, 1200, 19150, 19600)
+  const hRefBox = bboxOf(hRef, -10, 1200, 18700, 19100)
+  check(
+    'v2.4 한자: 문자 누락 경고 없음(hasMissingChars=false)',
+    sceneV24.hasMissingChars === false,
+    JSON.stringify({ hasMissingChars: sceneV24.hasMissingChars })
+  )
+  check(
+    'v2.4 한자 對外秘(\U+5C0D\U+5916\U+79D8): 글리프가 그려져 폭 815·높이 256(글자높이 200)이고 대체 문자 ???(폭 403·정점 210)와 다르다',
+    !!h101 && !!hRefBox && h101.w > 700 && h101.w > hRefBox.w * 1.8 && h101.h > 220 && h101.n > 300 && hHanja.length > hRef.length * 5,
+    JSON.stringify({ hanja: h101 && { n: h101.n, w: r1(h101.w), h: r1(h101.h) }, ref: hRefBox && { n: hRefBox.n, w: r1(hRefBox.w) }, hHanja: hHanja.length, hRef: hRef.length })
+  )
+  const v24Reqs = reqLog.slice(reqFrom).map((r) => r.url)
+  const hasHanjaFont = v24Reqs.some((u) => /fonts\/NotoSansCJKkr-Hanja-Regular\.ttf/.test(u))
+  const hasNanumRegular = v24Reqs.some((u) => /fonts\/NanumGothic-Regular\.ttf/.test(u))
+  const hasNanumBold = v24Reqs.some((u) => /NanumGothic-Bold/.test(u))
+  check(
+    'v2.4 글꼴: 로컬 한자 글꼴(NotoSansCJKkr-Hanja-Regular.ttf)과 NanumGothic Regular 를 요청하고 Bold 는 더 이상 쓰지 않는다',
+    hasHanjaFont && hasNanumRegular && !hasNanumBold,
+    JSON.stringify({ hasHanjaFont, hasNanumRegular, hasNanumBold })
+  )
+
+  await setWorldView(page, 2450, 19050, 5600)
+  const ptsH = await page.evaluate(() => {
+    const v = window.__ttakdomyeon.getViewer()
+    const o = v.GetOrigin()
+    const P = (x, y) => v.SceneToCanvasCoord(x - o.x, y - o.y)
+    return { hTL: P(0, 19440), hBR: P(830, 19170), rTL: P(0, 19020), rBR: P(410, 18790) }
+  })
+  const fileH = await shotViewerCanvas(page, 'v24-hanja.png')
+  fs.copyFileSync(fileH, path.join(DL, 'ttakdomyeon-v24-hanja.png'))
+  const pyH = `
+import json,sys
+import numpy as np
+from PIL import Image
+p=json.load(sys.stdin)
+im=np.asarray(Image.open(p['file']).convert('RGB')).astype(np.int32)
+H,W,_=im.shape
+white=(im[...,0]>200)&(im[...,1]>200)&(im[...,2]>200)
+def box(a,b):
+    x0,x1=sorted([int(round(a['x'])),int(round(b['x']))]); y0,y1=sorted([int(round(a['y'])),int(round(b['y']))])
+    return white[max(0,y0):min(H,y1),max(0,x0):min(W,x1)]
+r={'hanja':int(box(p['A']['hTL'],p['A']['hBR']).sum()),'ref':int(box(p['A']['rTL'],p['A']['rBR']).sum())}
+print(json.dumps(r))
+`
+  const resH = runPyJson(pyH, { file: fileH, A: ptsH })
+  check(
+    'v2.4 한자 픽셀: 對外秘 영역에 흰 글자 픽셀이 대체 문자 ??? 영역보다 더 많다(빽빽한 한자 획)',
+    resH.hanja > 1500 && resH.hanja > resH.ref * 1.3,
+    JSON.stringify(resH)
+  )
+
+  // ---- (C) 90°/270° 세로 글자: 정렬 기준점 · widthFactor · MTEXT 부착점 · 치수선 침범 0 · 겹침 0 ---
+  const vTxt = L['V-TXT|T'] || []
+  const xsV = [...new Set(vTxt.map((p) => Math.round(p[0] * 100) / 100))].sort((a, b) => a - b)
+  const rawClusters = []
+  let curC = xsV.length ? [xsV[0]] : []
+  for (let i = 1; i < xsV.length; i++) {
+    if (xsV[i] - curC[curC.length - 1] > 15) { rawClusters.push(curC); curC = [xsV[i]] } else curC.push(xsV[i])
+  }
+  if (curC.length) rawClusters.push(curC)
+  const vCols = rawClusters.map((c) => bboxOf(vTxt, c[0] - 0.01, c[c.length - 1] + 0.01, -1e9, 1e9))
+  const dimLine = L['V-DIM|G'] || []
+  const dimY = 15000
+  check(
+    'v2.4 세로 글자: V-TXT 열 18개(90°·270° TEXT 12 + MTEXT 5[2행은 열 2개])로 나뉘고 모두 치수선(y=15000) 아래에 있다(침범 0)',
+    vCols.length === 18 && dimLine.length === 2 && vCols.every((c) => c.maxY <= dimY),
+    JSON.stringify({ cols: vCols.length, maxTop: r1(Math.max(...vCols.map((c) => c.maxY))) })
+  )
+  let minGap = 1e9
+  // 마지막 두 열(ml1·ml2)은 한 MTEXT 의 두 줄이라 열 사이 간격 계산에서 뺀다
+  for (let i = 0; i + 1 < vCols.length - 1; i++) minGap = Math.min(minGap, vCols[i + 1].minX - vCols[i].maxX)
+  check(
+    'v2.4 세로 글자: 이웃 열 사이 최소 간격 ≥ 40 (글자 겹침 0)',
+    minGap >= 40,
+    JSON.stringify({ minGap: r1(minGap) })
+  )
+  const [c1, c2, c3, c4, c5, c6, c7, c8, c9, c10, c11, c12, m1, m2, m3, m4, ml1, ml2] = vCols
+  const len1 = c1.h, len2 = c2.h, len3 = c3.h
+  const ratio08 = len2 / len1
+  const ratio07 = len3 / len1
+  const midC = Math.max(...vCols.slice(0, 12).map((c) => c.w))
+  const midM = Math.max(...vCols.slice(12).map((c) => c.w))
+  check(
+    'v2.4 widthFactor(41) 세로 90°: 1.0 대비 0.8 → 0.800 · 0.7 → 0.700 로 문자열 길이가 정확히 줄고, 글자 띠 폭은 높이(90)의 0.95~1.25배(95~112.5)',
+    Math.abs(ratio08 - 0.8) < 0.02 && Math.abs(ratio07 - 0.7) < 0.02 && midC > 85.5 && midC < 112.5,
+    JSON.stringify({ ratio08: +ratio08.toFixed(3), ratio07: +ratio07.toFixed(3), len1: r1(len1), len2: r1(len2), len3: r1(len3), maxBandW: r1(midC) })
+  )
+  check(
+    'v2.4 90° TEXT 정렬: 우정렬(2) 꼭대기 = 정렬점 y 14960 · 중앙(1) 중심 = 14320 · 좌정렬(0) 시작 = 13000',
+    Math.abs(c1.maxY - 14960) < 1 && Math.abs((c4.minY + c4.maxY) / 2 - 14320) < 8 && Math.abs(c5.minY - 13000) < 1,
+    JSON.stringify({ rightTop: r1(c1.maxY), centerMid: r1((c4.minY + c4.maxY) / 2), leftStart: r1(c5.minY) })
+  )
+  check(
+    'v2.4 90° vAlign: MIDDLE(2) 띠 중심 = 정렬점 x 6650 · TOP(3) 띠 왼끝 = 정렬점 x 6900 · BOTTOM(1) 띠 오른끝 = 정렬점 x 7150',
+    Math.abs((c6.minX + c6.maxX) / 2 - 6650) < 8 && Math.abs(c7.minX - 6900) < 1 && Math.abs(c8.maxX - 7150) < 1,
+    JSON.stringify({ mid2: r1((c6.minX + c6.maxX) / 2), top3: r1(c7.minX), bottom1: r1(c8.maxX) })
+  )
+  check(
+    'v2.4 270° TEXT: 중앙(1) 중심 = 14300 · 좌정렬(0) 꼭대기 = 14960 · 중앙 1.0 길이 = 90° 1.0 길이 · 우정렬(2)+MIDDLE 띠 중심 x = 8200',
+    Math.abs((c9.minY + c9.maxY) / 2 - 14300) < 8 && Math.abs(c10.maxY - 14960) < 1 && Math.abs(c11.h / c4.h - 1) < 0.02 && Math.abs((c12.minX + c12.maxX) / 2 - 8200) < 10,
+    JSON.stringify({ c9Mid: r1((c9.minY + c9.maxY) / 2), c10Top: r1(c10.maxY), lenRatio: +(c11.h / c4.h).toFixed(3), c12MidX: r1((c12.minX + c12.maxX) / 2) })
+  )
+  // MTEXT 부착점(71): 90°/270° 방향 벡터와 MIDDLE_CENTER(5)는 글자 띠 중심이 삽입점에 와야 한다.
+  // (예전에는 줄 전체 높이 5/3×글자높이를 상자로 써서 띠가 글자높이의 1/3 만큼 옆으로 밀렸다)
+  const m1cx = (m1.minX + m1.maxX) / 2
+  const m2cx = (m2.minX + m2.maxX) / 2
+  const m1cy = (m1.minY + m1.maxY) / 2
+  const m5cx = (ml1.minX + ml2.maxX) / 2
+  const m5gap = (ml2.minX + ml2.maxX) / 2 - (ml1.minX + ml1.maxX) / 2
+  check(
+    'v2.4 MTEXT 부착점 MIDDLE_CENTER(5) 90°/270°: 글자 띠 중심이 삽입점 x(8500/8900)에 ±12 안 — 띠가 옆으로 밀리지 않는다 · 문자열 중심 y 14100',
+    Math.abs(m1cx - 8500) < 12 && Math.abs(m2cx - 8900) < 12 && Math.abs(m1cy - 14100) < 40,
+    JSON.stringify({ m1cx: r1(m1cx), m2cx: r1(m2cx), m1cy: r1(m1cy), bandW: r1(m1.w) })
+  )
+  check(
+    'v2.4 MTEXT 부착점 BOTTOM_LEFT(7)·90° = (9300,13600) 에서 시작, TOP_LEFT(1)·270° = (9700,14960) 에서 시작, 2행(\P) 부착점 중심 x=10100 · 줄 간격 5/3×80=133',
+    Math.abs(m3.maxX - 9300) < 15 && Math.abs(m3.minY - 13600) < 10 && Math.abs(m4.maxX - 9700) < 15 && Math.abs(m4.maxY - 14960) < 10 && Math.abs(m5cx - 10100) < 12 && Math.abs(m5gap - 133.33) < 10,
+    JSON.stringify({ m3: [r1(m3.minX), r1(m3.maxX), r1(m3.minY), r1(m3.maxY)], m4: [r1(m4.minX), r1(m4.maxX), r1(m4.maxY)], m5cx: r1(m5cx), m5gap: r1(m5gap) })
+  )
+  check(
+    'v2.4 MTEXT 글자 띠 폭: 높이 80 대비 76~105 안(과도하게 넓지 않다)',
+    midM > 76 && midM < 105,
+    JSON.stringify({ maxBandW: r1(midM) })
+  )
+
+  await setWorldView(page, 7750, 14000, 5700)
+  const ptsV = await page.evaluate(() => {
+    const v = window.__ttakdomyeon.getViewer()
+    const o = v.GetOrigin()
+    const P = (x, y) => v.SceneToCanvasCoord(x - o.x, y - o.y)
+    return { dimL: P(5000, 15000), dimR: P(10400, 15000), top: P(5300, 15260), bot: P(5300, 12980) }
+  })
+  const fileV = await shotViewerCanvas(page, 'v24-vertical-text.png')
+  fs.copyFileSync(fileV, path.join(DL, 'ttakdomyeon-v24-vertical-text.png'))
+  const pyV = `
+import json,sys
+import numpy as np
+from PIL import Image
+p=json.load(sys.stdin)
+im=np.asarray(Image.open(p['file']).convert('RGB')).astype(np.int32)
+H,W,_=im.shape
+white=(im[...,0]>200)&(im[...,1]>200)&(im[...,2]>200)
+A=p['A']
+yDim=int(round(A['dimL']['y'])); xL=int(round(A['dimL']['x'])); xR=int(round(A['dimR']['x']))
+xL=max(0,xL); xR=min(W,xR)
+# 치수선 위쪽 띠(글자가 있으면 안 되는 곳) — 우측 상단 버튼 영역은 제외
+band=white[max(0,yDim-70):max(0,yDim-4), xL:xR].copy()
+band[:max(0,90-max(0,yDim-70)), max(0,W-260-xL):]=False
+above=int(band.sum())
+# 치수선 아래 영역의 흰 픽셀과 가로 획 두께(연속 흰 픽셀 길이 중앙값)
+below=white[yDim+4:H, xL:xR]
+ys,xs=np.where(below)
+runs=[]
+for y in range(below.shape[0]):
+    row=below[y]
+    if not row.any(): continue
+    d=np.diff(np.concatenate(([0], row.astype(np.int8), [0])))
+    st=np.where(d==1)[0]; en=np.where(d==-1)[0]
+    runs.extend((en-st).tolist())
+r={'above':above,'below':int(below.sum()),'medianRun':float(np.median(runs)) if runs else 0.0}
+print(json.dumps(r))
+`
+  const resV = runPyJson(pyV, { file: fileV, A: ptsV })
+  check(
+    'v2.4 세로 글자 픽셀: 치수선 위에 흰 글자 0 · 아래 영역에 글자 픽셀 다수 · 가로 획 중앙 두께 ≤ 4px(얇은 정규 웨이트)',
+    resV.above === 0 && resV.below > 8000 && resV.medianRun > 0 && resV.medianRun <= 4,
+    JSON.stringify(resV)
+  )
 
   await ctx.close()
 }

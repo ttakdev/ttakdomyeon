@@ -14,7 +14,8 @@
 | opentype.js | 1.3.4 | MIT | © Frederik De Bleser, opentype.js contributors | 글꼴(TTF) 글리프 파싱 (dxf-viewer 의존) |
 | earcut | 3.0.0 | ISC | © Mapbox | 해치 삼각분할 (dxf-viewer 의존) |
 | loglevel | 1.9.1 | MIT | © Tim Perry | 로깅 (dxf-viewer 의존) |
-| NanumGothic Bold (나눔고딕) | — | **SIL OFL 1.1** | © 2011 NHN Corporation, designed by Sandoll Communications Inc. | `public/fonts/NanumGothic-Bold.ttf` (전문: `public/licenses/OFL-NanumGothic.txt`) |
+| NanumGothic Regular (나눔고딕) | — | **SIL OFL 1.1** | © 2011 NHN Corporation, designed by Sandoll Communications Inc. | `public/fonts/NanumGothic-Regular.ttf` (전문: `public/licenses/OFL-NanumGothic.txt`) — v2.4에서 Bold → Regular |
+| Noto Sans CJK KR — 한자 부분집합 | 2.004 | **SIL OFL 1.1** | © 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source'. | `public/fonts/NotoSansCJKkr-Hanja-Regular.ttf` (전문: `public/licenses/OFL-NotoSansCJK.txt`) — `scripts/subset-hanja-font.py` 로 만든 수정본(KS X 1001 한자·부호 부분집합), 원본 Noto Sans CJK KR (https://github.com/notofonts/noto-cjk) |
 | Liberation Sans | — | **SIL OFL 1.1** | © 2010 Google Corporation (Arimo/Tinos/Cousine), © 2012 Red Hat, Inc. (Liberation) | `public/fonts/LiberationSans-Regular.ttf` (전문: `public/licenses/OFL-LiberationSans.txt`) |
 | 딱공수 아이콘·배너 이미지 | — | ttakdev 자체 제작물 | `public/promo/ttakgongsu-icon.png`, `ttakgongsu-banner.png` | 딱공수 홍보 카드 |
 
@@ -29,10 +30,10 @@
 
 ### MPL-2.0 (dxf-viewer)
 
-- dxf-viewer는 파일 단위 MPL-2.0입니다. 딱도면은 v2.1(2026-12-29)에서 `dxf-viewer@1.0.51`의 다음 파일을 수정해 사용합니다:
-  `src/parser/DxfParser.js`, `src/parser/ParseHelpers.js`, `src/DxfScene.js`, `src/DxfViewer.js`, `src/index.d.ts`.
+- dxf-viewer는 파일 단위 MPL-2.0입니다. 딱도면은 v2.1~v2.4에서 `dxf-viewer@1.0.51`의 다음 13개 파일을 수정해 사용합니다:
+  `src/parser/DxfParser.js`, `src/parser/ParseHelpers.js`, `src/parser/entities/{attribute,mtext,polyline,table,text,vertex}.js`, `src/BatchingKey.js`, `src/DxfScene.js`, `src/DxfViewer.js`, `src/TextRenderer.js`, `src/index.d.ts` (v2.4에서 `src/parser/entities/table.js` 신규: ACAD_TABLE 파서).
 - 수정한 원본 파일 전체가 저장소 `patches/dxf-viewer-1.0.51/` 에 그대로 공개되어 있고(MPL-2.0 소스 제공 의무 충족), 사람이 읽는 변경 내역은 `patches/dxf-viewer-1.0.51.diff` 에 있습니다. `scripts/apply-patches.mjs`(postinstall·빌드 전)가 `node_modules/dxf-viewer` 로 복사합니다.
-- 주요 수정: XCLIP(`SPATIAL_FILTER`) 파싱·클리핑, MINSERT 배열, TEXT/ATTRIB 높이 0 폴백, 장면 통계(`GetStats`), 미사용 블록 배치 정리.
+- 주요 수정: XCLIP(`SPATIAL_FILTER`) 파싱·클리핑, MINSERT 배열, TEXT/ATTRIB 높이 0 폴백, 장면 통계(`GetStats`), 미사용 블록 배치 정리, 그리기 계층·미러 텍스트 보정, 폴리라인 폭/LTYPE 대시, ACAD_TABLE 표, MTEXT 부착점 계산.
   dxf-viewer의 다른 부분과 라이선스 전문(MPL-2.0)은 수정하지 않았습니다. https://www.mozilla.org/MPL/2.0/
 
 ## 빌드 도구 (배포물에 포함되지 않음)
