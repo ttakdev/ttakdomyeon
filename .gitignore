@@ -1,0 +1,15 @@
+node_modules/
+dist/
+.e2e-out/
+*.local
+.DS_Store
+
+# 빌드/개발 시 scripts/prepare-assets.mjs 가 node_modules·resource 에서 자동 생성하는 자산
+public/libredwg/
+public/fonts/
+public/licenses/
+public/samples/piping-sample.dxf
+
+# E2E 전용 공개 테스트 DWG (용량·라이선스 — test-fixtures/README.md 참고)
+test-fixtures/*.dwg
+test-fixtures/*.dxf

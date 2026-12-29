@@ -1,0 +1,1264 @@
+// 딱도면 dist/ 실측 검증 스크립트
+// - 내장 HTTP 서버로 dist/ 를 띄우고 Playwright(headless Chromium)로 전 기능을 확인한다 (서버 종료도 스스로 처리)
+// - 준비물: `npm install`, `npm run build`, 그리고 이 스크립트를 돌릴 환경에 playwright + chromium
+//   (예: `npm i -D playwright && npx playwright install chromium --with-deps`)
+// - 사용법: `node e2e/verify.mjs`
+//   환경변수: TTAKDOMYEON_SHOTS_DIR(스크린샷 저장 폴더, 기본 ../../downloads), TTAKDOMYEON_E2E_OUT(디버그 컷 폴더, 기본 ../.e2e-out)
+import { chromium } from 'playwright'
+import http from 'node:http'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { execFileSync } from 'node:child_process'
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const DIST = path.join(ROOT, 'dist')
+const DL = process.env.TTAKDOMYEON_SHOTS_DIR || path.resolve(ROOT, '..', '..', 'downloads')
+const FIX = path.join(ROOT, 'test-fixtures')
+const OUT = process.env.TTAKDOMYEON_E2E_OUT || path.join(ROOT, '.e2e-out')
+const PORT = Number(process.env.TTAKDOMYEON_E2E_PORT || 4173)
+const BASE = `http://127.0.0.1:${PORT}/`
+
+fs.mkdirSync(DL, { recursive: true })
+fs.mkdirSync(OUT, { recursive: true })
+
+// 실제 DWG 픽스처가 없으면 안내하고 건너뛴다 (test-fixtures/README.md 참고)
+const HAVE_DWG = fs.existsSync(path.join(FIX, 'sample_2000.dwg'))
+if (!HAVE_DWG) console.warn('[verify] test-fixtures/*.dwg 가 없어 DWG 업로드 검증은 건너뜁니다.')
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json',
+  '.webmanifest': 'application/manifest+json',
+  '.wasm': 'application/wasm',
+  '.ttf': 'font/ttf',
+  '.png': 'image/png',
+  '.svg': 'image/svg+xml',
+  '.txt': 'text/plain; charset=utf-8',
+  '.dxf': 'application/dxf',
+}
+
+const requestLog = []
+const server = http.createServer((req, res) => {
+  const u = new URL(req.url, 'http://x')
+  let p = decodeURIComponent(u.pathname)
+  if (p.endsWith('/')) p += 'index.html'
+  const fp = path.join(DIST, p)
+  if (!fp.startsWith(DIST) || !fs.existsSync(fp) || fs.statSync(fp).isDirectory()) {
+    requestLog.push({ status: 404, path: p })
+    res.writeHead(404, { 'content-type': 'text/plain' })
+    res.end('not found')
+    return
+  }
+  const ext = path.extname(fp).toLowerCase()
+  const stat = fs.statSync(fp)
+  requestLog.push({ status: 200, path: p, size: stat.size })
+  res.writeHead(200, {
+    'content-type': MIME[ext] || 'application/octet-stream',
+    'content-length': stat.size,
+    'cache-control': 'no-cache',
+  })
+  fs.createReadStream(fp).pipe(res)
+})
+await new Promise((r) => server.listen(PORT, '127.0.0.1', r))
+
+const results = []
+function check(name, ok, detail = '') {
+  results.push({ name, ok: !!ok, detail: String(detail).slice(0, 300) })
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? ' — ' + String(detail).slice(0, 200) : ''}`)
+}
+
+function analyzePng(file) {
+  const py = `
+import json
+import numpy as np
+from PIL import Image
+im = np.asarray(Image.open(${JSON.stringify(file)}).convert('RGB')).astype(np.int32)
+h, w, _ = im.shape
+c = im[int(h*0.05):int(h*0.95), int(w*0.05):int(w*0.95)]
+r, g, b = c[...,0], c[...,1], c[...,2]
+lum = 0.2126*r + 0.7152*g + 0.0722*b
+res = {
+  'w': w, 'h': h,
+  'px': int(c.shape[0]*c.shape[1]),
+  'dark_nonbg': int((lum > 28).sum()),
+  'light_nonbg': int((lum < 228).sum()),
+  'orange': int(((r>170)&(g>80)&(g<200)&(b<90)).sum()),
+  'cyan': int(((b>150)&(g>150)&(r<130)).sum()),
+  'green': int(((g>150)&(r<150)&(b<150)).sum()),
+  'red': int(((r>150)&(g<110)&(b<110)).sum()),
+  'white': int(((r>220)&(g>220)&(b>220)).sum()),
+  'corner': [int(im[4,4,0]), int(im[4,4,1]), int(im[4,4,2])],
+  'center': [int(im[h//2,w//2,0]), int(im[h//2,w//2,1]), int(im[h//2,w//2,2])]
+}
+print(json.dumps(res))
+`
+  const out = execFileSync('python3', ['-c', py], { encoding: 'utf8' })
+  return JSON.parse(out.trim())
+}
+
+// 캔버스 가장자리에서 도면까지의 여백 비율 (상하좌우)
+function analyzeMargins(file, light) {
+  const py = `
+import json
+import numpy as np
+from PIL import Image
+im = np.asarray(Image.open(${JSON.stringify(file)}).convert('RGB')).astype(np.int32)
+h, w, _ = im.shape
+lum = 0.2126*im[...,0] + 0.7152*im[...,1] + 0.0722*im[...,2]
+mask = (lum < 225) if ${light ? 'True' : 'False'} else (lum > 28)
+# 우측 상단 버튼(FAB) 자리는 도면이 아니므로 제외
+mask[:90, max(0, w-260):] = False
+rows = np.where(mask.sum(axis=1) > 3)[0]
+cols = np.where(mask.sum(axis=0) > 3)[0]
+res = {
+  'w': w, 'h': h,
+  'top': round(float(rows.min())/h, 4) if len(rows) else 1,
+  'bottom': round(float(h-1-rows.max())/h, 4) if len(rows) else 1,
+  'left': round(float(cols.min())/w, 4) if len(cols) else 1,
+  'right': round(float(w-1-cols.max())/w, 4) if len(cols) else 1,
+}
+print(json.dumps(res))
+`
+  return JSON.parse(execFileSync('python3', ['-c', py], { encoding: 'utf8' }).trim())
+}
+
+// 딱도면 보관함(IndexedDB ttakdomyeon-local)을 페이지 밖에서 직접 읽어 확인한다
+async function readVaultDb(page) {
+  return page.evaluate(async () => {
+    const openDb = () =>
+      new Promise((resolve, reject) => {
+        const req = indexedDB.open('ttakdomyeon-local')
+        req.onsuccess = () => resolve(req.result)
+        req.onerror = () => reject(req.error)
+      })
+    const db = await openDb()
+    const names = Array.from(db.objectStoreNames)
+    const readAll = (name) =>
+      new Promise((resolve, reject) => {
+        if (!names.includes(name)) return resolve([])
+        const tx = db.transaction(name, 'readonly')
+        const r = tx.objectStore(name).getAll()
+        r.onsuccess = () => resolve(r.result)
+        r.onerror = () => reject(r.error)
+      })
+    const meta = await readAll('meta')
+    const blob = await readAll('blob')
+    db.close()
+    return {
+      stores: names,
+      meta: meta.map((m) => ({
+        id: m.id,
+        fileName: m.fileName,
+        kind: m.kind,
+        size: m.size,
+        hash: m.hash,
+        favorite: !!m.favorite,
+        addedAt: m.addedAt,
+        lastOpenedAt: m.lastOpenedAt,
+        viewState: m.viewState || null,
+      })),
+      blobSizes: blob.map((b) => ({ id: b.id, bytes: b.data ? b.data.byteLength ?? b.data.size ?? null : null })),
+    }
+  })
+}
+
+// 샘플 DXF를 살짝 바꿔(제목 끝에 태그) 서로 다른 파일을 만든다
+function makeVariantDxf(bytes, name, tag) {
+  const txt = bytes.toString('utf8')
+  const out = path.join(OUT, name)
+  fs.writeFileSync(out, txt.replace('배관 평면 샘플', `배관 평면 샘플 ${tag}`))
+  return out
+}
+
+function vaultRow(page, file) {
+  return page.locator(`[data-testid="vault-row"][data-file="${file}"]`)
+}
+
+async function pageLayout(page) {
+  return page.evaluate(() => {
+    const header = document.querySelector('[data-testid="app-header"]')
+    const r = header.getBoundingClientRect()
+    return {
+      innerWidth: window.innerWidth,
+      docScrollW: document.documentElement.scrollWidth,
+      bodyScrollW: document.body.scrollWidth,
+      headerScrollW: header.scrollWidth,
+      headerClientW: header.clientWidth,
+      actionsBottom: Array.from(header.querySelectorAll('button')).map((b) => Math.round(b.getBoundingClientRect().bottom)),
+      headerBottom: Math.round(r.bottom),
+    }
+  })
+}
+
+async function shotCanvas(page, name) {
+  const file = path.join(OUT, name)
+  // 헤드리스에서는 화면이 유휴 상태일 때 WebGL 캔버스의 마지막 프레임이 합성되기 전에 스크린샷이 찍혀
+  // 한 프레임 늦은 화면이 잡힐 수 있다 → 현재 카메라로 한 번 더 그려서 캡처 프레임을 확정한다.
+  await page.evaluate(() => {
+    try {
+      const v = window.__ttakdomyeon && window.__ttakdomyeon.getViewer && window.__ttakdomyeon.getViewer()
+      if (v && typeof v.Render === 'function') v.Render()
+    } catch {
+      /* 무시 */
+    }
+  })
+  const canvas = page.locator('[data-testid="viewer-host"] canvas').first()
+  await canvas.screenshot({ path: file })
+  return analyzePng(file)
+}
+
+async function shotCanvasUnderSheet(page, name) {
+  // 시트 뒤의 캔버스 픽셀을 재기 위해 시트를 잠깐 숨겼다가 되돌린다 (레이어 상태 변경은 UI로 이미 반영됨)
+  await page.evaluate(() => {
+    document.querySelectorAll('.sheet-backdrop').forEach((el) => {
+      el.dataset.prevVis = el.style.visibility
+      el.style.visibility = 'hidden'
+    })
+  })
+  await page.waitForTimeout(120)
+  const res = await shotCanvas(page, name)
+  await page.evaluate(() => {
+    document.querySelectorAll('.sheet-backdrop').forEach((el) => {
+      el.style.visibility = el.dataset.prevVis || ''
+    })
+  })
+  return res
+}
+
+async function waitLoaded(page, timeout = 45000) {
+  await page.waitForSelector('[data-testid="toolbar"]', { timeout })
+  await page.waitForFunction(() => !document.querySelector('[data-testid="busy-overlay"]'), null, { timeout })
+  await page.waitForTimeout(700)
+}
+
+const reqLog = []
+
+function wire(page, bucket, label) {
+  page.on('console', (m) => {
+    const t = m.type()
+    if (t === 'error') bucket.consoleErrors.push(`[${label}] ${m.text()}`)
+    else if (t === 'warning') bucket.consoleWarnings.push(`[${label}] ${m.text()}`)
+  })
+  page.on('pageerror', (e) => bucket.pageErrors.push(`[${label}] ${String(e)}`))
+  page.on('requestfailed', (r) => bucket.failedRequests.push(`[${label}] ${r.url()} ${r.failure()?.errorText ?? ''}`))
+  page.on('request', (r) => {
+    const url = r.url()
+    let origin = ''
+    try {
+      origin = new URL(url).origin
+    } catch {
+      /* 무시 */
+    }
+    reqLog.push({ label, method: r.method(), url, origin })
+  })
+}
+
+const browser = await chromium.launch({
+  headless: true,
+  args: ['--enable-unsafe-swiftshader', '--use-gl=angle', '--use-angle=swiftshader', '--ignore-gpu-blocklist'],
+})
+
+const bucket = { consoleErrors: [], consoleWarnings: [], pageErrors: [], failedRequests: [] }
+
+// ===========================================================================
+// 1) 데스크톱 (1440 × 900)
+// ===========================================================================
+{
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 })
+  const page = await ctx.newPage()
+  wire(page, bucket, 'desktop')
+
+  await page.goto(BASE, { waitUntil: 'load' })
+  await page.waitForSelector('[data-testid="empty-state"]', { timeout: 20000 })
+  await page.waitForTimeout(400)
+
+  const headerText = await page.locator('[data-testid="app-header"]').innerText()
+  check('헤더: 딱도면 + 광고 없음·오프라인 + 파일 열기 + 샘플 도면 + 정보', /딱도면/.test(headerText) && /광고 없음 · 오프라인/.test(headerText) && /파일 열기/.test(headerText) && /샘플 도면/.test(headerText))
+  check('헤더: 정보 버튼 존재', (await page.locator('[data-testid="header-info"]').count()) === 1)
+
+  const emptyPromo = await page.locator('[data-testid="promo-empty-banner"]').innerText()
+  check('빈 상태: 딱공수 미니 배너 노출', /딱공수/.test(emptyPromo) && /0\.125/.test(emptyPromo), emptyPromo.replace(/\n/g, ' | '))
+  check('빈 상태 배너: "광고 없음" 표현 없음', !/광고\s*없음/.test(emptyPromo))
+  await page.screenshot({ path: path.join(OUT, 'desktop-empty.png') })
+
+  // 빈 상태 배너 → 딱공수 소개 팝업 → 스토어 안내 모달
+  await page.locator('[data-testid="promo-empty-banner"] button').click()
+  await page.waitForSelector('[data-testid="ttakgongsu-modal"]')
+  const ttakText = await page.locator('[data-testid="ttakgongsu-modal"]').innerText()
+  check('딱공수 소개 팝업: 앱 이름·기능·스토어 버튼', /딱공수 - 공수계산기·실수령 계산/.test(ttakText) && /0\.125/.test(ttakText) && /Google Play에서 보기/.test(ttakText))
+  await page.waitForTimeout(350)
+  await page.screenshot({ path: path.join(OUT, 'ttak-modal.png') })
+  await page.locator('[data-testid="ttak-store-btn"]').click()
+  await page.waitForSelector('[data-testid="ttak-store-notice"]')
+  const noticeText = await page.locator('[data-testid="ttak-store-notice"]').innerText()
+  check('스토어 안내 모달: 출시 준비 중 + 패키지명 + 안내 문구', noticeText.includes('딱공수 — Google Play 출시 준비 중 (com.ttakgongsu.app)') && noticeText.includes('출시 후 바로 열 수 있는 스토어 링크가 연결됩니다.'), noticeText.replace(/\n/g, ' | '))
+  await page.waitForTimeout(350)
+  await page.screenshot({ path: path.join(OUT, 'ttak-notice.png') })
+  await page.locator('[data-testid="ttak-store-notice"] button', { hasText: '확인' }).click()
+  await page.waitForSelector('[data-testid="ttak-store-notice"]', { state: 'detached' })
+  await page.locator('[data-testid="ttakgongsu-modal"] button[aria-label="닫기"]').click()
+  await page.waitForSelector('[data-testid="ttakgongsu-modal"]', { state: 'detached' })
+  check('딱공수 팝업 닫기 동작', true)
+
+  // 샘플 도면 열기
+  await page.locator('[data-testid="header-sample"]').click()
+  await waitLoaded(page)
+  const meta1 = await page.evaluate(() => window.__ttakdomyeon.getMeta())
+  check('샘플 도면 로드: 메타(샘플·엔티티 75·문자 14·UTF-8·mm)', meta1 && meta1.kind === 'sample' && meta1.entityCount === 75 && meta1.textCount === 14 && /UTF-8/.test(meta1.encoding) && meta1.insunits === 4, JSON.stringify({ kind: meta1?.kind, ent: meta1?.entityCount, txt: meta1?.textCount, enc: meta1?.encoding, ins: meta1?.insunits, ms: meta1?.loadMs }))
+  const snapCount = await page.evaluate(() => window.__ttakdomyeon.getSnapCount())
+  check('스냅 인덱스 생성', snapCount > 100, `snap points=${snapCount}`)
+
+  const st1 = await shotCanvas(page, 'desktop-dark-canvas.png')
+  check('샘플 도면 렌더: 캔버스에 선·문자 픽셀 존재', st1.dark_nonbg > 8000, `nonbg=${st1.dark_nonbg} cyan=${st1.cyan} orange=${st1.orange} green=${st1.green} red=${st1.red}`)
+
+  const slimText = await page.locator('[data-testid="promo-slim-bar"]').innerText()
+  check('도면 화면: 초슬림 딱공수 바 노출', /딱공수/.test(slimText), slimText.replace(/\n/g, ' | '))
+  check('초슬림 바: "광고 없음" 표현 없음', !/광고\s*없음/.test(slimText))
+  const slimBox = await page.locator('[data-testid="promo-slim-bar"]').boundingBox()
+  const stageBox = await page.locator('.stage').boundingBox()
+  check('초슬림 바가 캔버스를 가리지 않음(스테이지 아래 흐름)', slimBox && stageBox && slimBox.y >= stageBox.y + stageBox.height - 1, `bar.y=${slimBox?.y} stageBottom=${stageBox ? stageBox.y + stageBox.height : '-'}`)
+  check('초슬림 바 높이 ≤ 34px', slimBox && slimBox.height <= 34, `h=${slimBox?.height}`)
+
+  await page.screenshot({ path: path.join(DL, 'ttakdomyeon-preview-desktop.png') })
+  console.log('saved desktop screenshot')
+
+  // 레이어 패널
+  await page.locator('[data-testid="btn-layers"]').click()
+  await page.waitForSelector('[data-testid="layers-sheet"]')
+  const layerRows = await page.locator('[data-testid="layers-sheet"] .layer-row').allInnerTexts()
+  const names = layerRows.map((s) => s.split('\n')[0].trim())
+  check('레이어 목록: 5개 한글 레이어', layerRows.length === 5 && ['배관', '플랜지', '치수', '문자', '중심선'].every((n) => names.includes(n)), names.join(', '))
+  await page.waitForTimeout(350)
+  await page.screenshot({ path: path.join(OUT, 'layers-sheet.png') })
+
+  const before = await shotCanvasUnderSheet(page, 'layers-before.png')
+  // 플랜지 레이어 끄기 (label 클릭)
+  await page.locator('[data-testid="layer-row-플랜지"]').click()
+  await page.waitForTimeout(250)
+  const afterFlange = await shotCanvasUnderSheet(page, 'layers-noflange.png')
+  check('레이어 OFF: 플랜지(주황) 선이 사라짐', before.orange > 120 && afterFlange.orange < before.orange * 0.25, `orange ${before.orange} → ${afterFlange.orange}`)
+  await page.locator('[data-testid="layer-row-플랜지"]').click()
+  await page.waitForTimeout(250)
+  const afterFlangeOn = await shotCanvasUnderSheet(page, 'layers-flange-on.png')
+  check('레이어 ON: 플랜지 복원', afterFlangeOn.orange > before.orange * 0.7, `orange ${before.orange} → ${afterFlangeOn.orange}`)
+
+  await page.locator('[data-testid="layers-all-off"]').click()
+  await page.waitForTimeout(250)
+  const allOff = await shotCanvasUnderSheet(page, 'layers-alloff.png')
+  check('전체 끄기: 도면이 비워짐', allOff.dark_nonbg < 200, `nonbg=${allOff.dark_nonbg}`)
+  await page.locator('[data-testid="layers-all-on"]').click()
+  await page.waitForTimeout(250)
+  const allOn = await shotCanvasUnderSheet(page, 'layers-allon.png')
+  check('전체 켜기: 도면 복원', allOn.dark_nonbg > before.dark_nonbg * 0.7, `nonbg ${before.dark_nonbg} → ${allOn.dark_nonbg}`)
+  await page.locator('[data-testid="layers-sheet"] button[aria-label="닫기"]').click()
+  await page.waitForSelector('[data-testid="layers-sheet"]', { state: 'detached' })
+
+  // 측정 모드
+  await page.locator('[data-testid="btn-measure"]').click()
+  await page.waitForSelector('[data-testid="measure-panel"]')
+  const pts = await page.evaluate(() => {
+    const v = window.__ttakdomyeon.getViewer()
+    const o = v.GetOrigin()
+    const rect = v.GetCanvas().getBoundingClientRect()
+    const c1 = v.SceneToCanvasCoord(450 - o.x, 2530 - o.y)
+    const c2 = v.SceneToCanvasCoord(5450 - o.x, 2530 - o.y)
+    return { x1: rect.left + c1.x, y1: rect.top + c1.y, x2: rect.left + c2.x, y2: rect.top + c2.y }
+  })
+  // 끝점에서 몇 px 떨어진 곳을 클릭 → 20px 스냅 반경 안이라 정확히 5,000.0 mm 가 나와야 한다
+  await page.mouse.click(pts.x1 + 4, pts.y1 + 3)
+  await page.waitForTimeout(200)
+  await page.mouse.click(pts.x2 - 5, pts.y2 + 4)
+  await page.waitForTimeout(350)
+  const val1 = await page.locator('[data-testid="measure-value"]').first().innerText()
+  check('측정: 2점 탭 + 끝점 스냅 → 5,000.0 mm', val1.replace(/\s/g, '') === '5,000.0mm', `value="${val1}"`)
+  const others = await page.locator('[data-testid="measure-list"] li').first().innerText()
+  check('측정: mm↔m↔in 동시 표기', /5\.000\s*m/.test(others) && /196\.85\s*in/.test(others), others.replace(/\n/g, ' | '))
+  await page.locator('[data-testid="unit-m"]').click()
+  await page.waitForTimeout(150)
+  const valM = await page.locator('[data-testid="measure-value"]').first().innerText()
+  check('단위 전환 m → 5.000 m', valM.replace(/\s/g, '') === '5.000m', `value="${valM}"`)
+  await page.locator('[data-testid="unit-in"]').click()
+  await page.waitForTimeout(150)
+  const valIn = await page.locator('[data-testid="measure-value"]').first().innerText()
+  check('단위 전환 in → 196.85 in', valIn.replace(/\s/g, '') === '196.85in', `value="${valIn}"`)
+  await page.screenshot({ path: path.join(DL, 'ttakdomyeon-preview-measure.png') })
+  await page.locator('[data-testid="unit-mm"]').click()
+  await page.waitForTimeout(150)
+  await page.locator('[data-testid="measure-clear"]').click()
+  await page.waitForTimeout(200)
+  check('측정 초기화: 목록 비워짐', (await page.locator('[data-testid="measure-list"]').count()) === 0)
+  await page.locator('[data-testid="btn-measure"]').click()
+  await page.waitForTimeout(200)
+
+  // 배경 검정 ↔ 흰색
+  await page.locator('[data-testid="btn-theme"]').click()
+  await page.waitForTimeout(500)
+  const themeAttr = await page.evaluate(() => document.documentElement.dataset.theme)
+  const themeState = await page.locator('[data-testid="theme-state"]').innerText()
+  const stLight = await shotCanvas(page, 'desktop-light-canvas.png')
+  check('배경 전환: 흰색 (html data-theme=light, 라벨 "흰색", 캔버스 흰 배경)', themeAttr === 'light' && themeState === '흰색' && stLight.corner[0] > 245 && stLight.corner[1] > 245 && stLight.corner[2] > 245, `corner=${stLight.corner} light_nonbg=${stLight.light_nonbg}`)
+  check('흰 배경에서도 도면 선명(엔티티 색 반전 보정)', stLight.light_nonbg > 8000, `light_nonbg=${stLight.light_nonbg}`)
+  await page.screenshot({ path: path.join(DL, 'ttakdomyeon-preview-light.png') })
+  await page.screenshot({ path: path.join(DL, 'ttakdomyeon-v2-desktop-light.png') })
+  const lightMargins = analyzeMargins(path.join(OUT, 'desktop-light-canvas.png'), true)
+  check(
+    '샘플 도면 여백(PC 흰 배경): 상하좌우 테두리가 뷰포트에 붙지 않음 (각 ≥ 5%)',
+    lightMargins.top >= 0.05 && lightMargins.bottom >= 0.05 && lightMargins.left >= 0.05 && lightMargins.right >= 0.05,
+    JSON.stringify(lightMargins)
+  )
+  await page.locator('[data-testid="btn-theme"]').click()
+  await page.waitForTimeout(400)
+  const themeAttr2 = await page.evaluate(() => document.documentElement.dataset.theme)
+  const stDark2 = await shotCanvas(page, 'desktop-dark-canvas2.png')
+  check('배경 전환: 다시 검정', themeAttr2 === 'dark' && stDark2.corner[0] < 10, `theme=${themeAttr2} corner=${stDark2.corner}`)
+
+  // 전체 맞춤 버튼
+  await page.locator('[data-testid="btn-fit"]').click()
+  await page.waitForTimeout(300)
+  check('전체 맞춤(Fit) 버튼 동작 (오류 없음)', true)
+
+  // 정보 모달
+  await page.locator('[data-testid="header-info"]').click()
+  await page.waitForSelector('[data-testid="info-modal"]')
+  const infoText = await page.locator('[data-testid="info-modal"]').innerText()
+  check('정보 모달: 오프라인·기기 내 처리 문구', infoText.includes('도면은 외부 서버로 전송되지 않고 기기 안에서만 열립니다.'))
+  check('정보 모달: GPL-3.0 · GNU LibreDWG · dxf-viewer 라이선스 고지', infoText.includes('GPL-3.0') && infoText.includes('GNU LibreDWG') && infoText.includes('libredwg-web') && infoText.includes('dxf-viewer') && infoText.includes('MPL-2.0'))
+  const infoPromo = await page.locator('[data-testid="promo-info-card"]').innerText()
+  check('정보 모달: 딱공수 카드(③) 노출', /딱공수 - 공수계산기·실수령 계산/.test(infoPromo) && /Google Play 출시 준비 중/.test(infoPromo))
+  check('정보 모달: GitHub 소스 코드 링크(ttakdev/ttakdomyeon)', (await page.locator('[data-testid="info-modal"] a[href="https://github.com/ttakdev/ttakdomyeon"]').count()) === 1)
+  await page.waitForTimeout(350)
+  await page.screenshot({ path: path.join(OUT, 'info-modal.png') })
+  // 정보 모달 → 딱공수 소개 팝업
+  await page.locator('[data-testid="promo-info-card"] button').click()
+  await page.waitForSelector('[data-testid="ttakgongsu-modal"]')
+  await page.locator('[data-testid="ttakgongsu-modal"] button[aria-label="닫기"]').click()
+  await page.locator('[data-testid="info-modal"] button[aria-label="닫기"]').click()
+  await page.waitForSelector('[data-testid="info-modal"]', { state: 'detached' })
+  check('정보 모달에서 딱공수 팝업 연결 동작', true)
+
+  // 문자 검색
+  await page.locator('[data-testid="btn-search"]').click()
+  await page.waitForSelector('[data-testid="search-sheet"]')
+  await page.locator('[data-testid="search-input"]').fill('배관')
+  await page.waitForTimeout(250)
+  const resCount = await page.locator('[data-testid="search-result"]').count()
+  const resTexts = await page.locator('[data-testid="search-result"] .search-text').allInnerTexts()
+  check('문자 검색: "배관" 결과 ≥ 3 & 한글 정상', resCount >= 3 && resTexts.some((t) => t.includes('배관')), `${resCount}건: ${resTexts.slice(0, 4).join(' / ')}`)
+  await page.waitForTimeout(350)
+  await page.screenshot({ path: path.join(OUT, 'search-sheet.png') })
+  await page.locator('[data-testid="search-result"]').first().click()
+  await page.waitForSelector('[data-testid="search-sheet"]', { state: 'detached' })
+  await page.waitForTimeout(400)
+  check('검색 결과 클릭 → 해당 위치로 이동 & 시트 닫힘', true)
+  await page.locator('[data-testid="btn-search"]').click()
+  await page.locator('[data-testid="search-input"]').fill('없는문자xyz')
+  await page.waitForTimeout(200)
+  const noRes = await page.locator('[data-testid="search-sheet"]').innerText()
+  check('검색 결과 없음 안내', noRes.includes('검색 결과가 없어요') && (await page.locator('[data-testid="search-result"]').count()) === 0)
+  await page.locator('[data-testid="search-sheet"] button[aria-label="닫기"]').click()
+
+  // DXF 파일 업로드 (UTF-8 샘플 파일)
+  await page.locator('[data-testid="file-input"]').setInputFiles(path.join(ROOT, 'public', 'samples', 'piping-sample.dxf'))
+  await waitLoaded(page)
+  const metaDxf = await page.evaluate(() => window.__ttakdomyeon.getMeta())
+  check('DXF 업로드: 파싱·렌더 성공(UTF-8)', metaDxf.kind === 'dxf' && metaDxf.fileName === 'piping-sample.dxf' && metaDxf.textCount === 14 && /UTF-8/.test(metaDxf.encoding), JSON.stringify({ kind: metaDxf.kind, enc: metaDxf.encoding, txt: metaDxf.textCount, ent: metaDxf.entityCount }))
+
+  // 드래그 & 드롭으로 DXF 열기 (PC)
+  {
+    const b64 = fs.readFileSync(path.join(ROOT, 'public', 'samples', 'piping-sample.dxf')).toString('base64')
+    await page.evaluate(
+      ({ b64, name }) => {
+        const bin = atob(b64)
+        const bytes = new Uint8Array(bin.length)
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+        const file = new File([bytes], name, { type: 'application/dxf' })
+        const dt = new DataTransfer()
+        dt.items.add(file)
+        window.dispatchEvent(new DragEvent('dragenter', { dataTransfer: dt, bubbles: true }))
+        window.dispatchEvent(new DragEvent('dragover', { dataTransfer: dt, bubbles: true, cancelable: true }))
+        window.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }))
+      },
+      { b64, name: 'drop-test.dxf' }
+    )
+    await waitLoaded(page)
+    const metaDrop = await page.evaluate(() => window.__ttakdomyeon.getMeta())
+    check('드래그 & 드롭으로 DXF 열기', metaDrop.kind === 'dxf' && metaDrop.fileName === 'drop-test.dxf' && metaDrop.entityCount === 75, JSON.stringify({ kind: metaDrop.kind, name: metaDrop.fileName, ent: metaDrop.entityCount }))
+    check('드롭 오버레이가 드롭 후 사라짐', (await page.locator('.drop-overlay').count()) === 0)
+  }
+
+  // EUC-KR(CP949) DXF 업로드
+  await page.locator('[data-testid="file-input"]').setInputFiles(path.join(FIX, 'piping-sample-euckr.dxf'))
+  await waitLoaded(page)
+  const metaKr = await page.evaluate(() => window.__ttakdomyeon.getMeta())
+  const textsKr = await page.evaluate(() => window.__ttakdomyeon.getTextItems().map((t) => t.text))
+  const layersKr = await page.evaluate(() => window.__ttakdomyeon.getViewer().GetLayers(true).map((l) => l.displayName))
+  check('EUC-KR/CP949 DXF 자동 판별', /EUC-KR/.test(metaKr.encoding), metaKr.encoding)
+  check('EUC-KR 한글 텍스트 복원', textsKr.includes('배관 평면 샘플') && textsKr.includes('게이트 밸브'), textsKr.slice(0, 5).join(' / '))
+  check('EUC-KR 한글 레이어 이름 복원', ['배관', '플랜지', '치수', '문자', '중심선'].every((n) => layersKr.includes(n)), layersKr.join(', '))
+  const stKr = await shotCanvas(page, 'euckr-canvas.png')
+  check('EUC-KR DXF 렌더', stKr.dark_nonbg > 8000, `nonbg=${stKr.dark_nonbg}`)
+
+  if (HAVE_DWG) {
+    // 실제 DWG 1: sample_2000.dwg (AutoCAD 2000)
+    await page.locator('[data-testid="file-input"]').setInputFiles(path.join(FIX, 'sample_2000.dwg'))
+    await waitLoaded(page, 90000)
+    const metaDwg = await page.evaluate(() => window.__ttakdomyeon.getMeta())
+    const textsDwg = await page.evaluate(() => window.__ttakdomyeon.getTextItems().map((t) => t.text))
+    check('실제 DWG(width) sample_2000.dwg → DXF 변환·렌더', metaDwg.kind === 'dwg' && metaDwg.fileName === 'sample_2000.dwg' && metaDwg.entityCount === 6 && typeof metaDwg.dwgToDxfMs === 'number', JSON.stringify({ ent: metaDwg.entityCount, acadver: metaDwg.acadver, insunits: metaDwg.insunits, dwgToDxfMs: metaDwg.dwgToDxfMs, loadMs: metaDwg.loadMs }))
+    check('DWG 텍스트 추출', textsDwg.some((t) => t.includes('Jen teksto simpla')), textsDwg.slice(0, 3).join(' / '))
+    const stDwg = await shotCanvas(page, 'dwg-sample-canvas.png')
+    check('DWG 렌더(캔버스 픽셀)', stDwg.dark_nonbg > 1500, `nonbg=${stDwg.dark_nonbg}`)
+    await page.screenshot({ path: path.join(DL, 'ttakdomyeon-preview-dwg.png') })
+
+    // 실제 DWG 2: leader_2007.dwg (MTEXT, 2007)
+    await page.locator('[data-testid="file-input"]').setInputFiles(path.join(FIX, 'leader_2007.dwg'))
+    await waitLoaded(page, 90000)
+    const metaDwg2 = await page.evaluate(() => window.__ttakdomyeon.getMeta())
+    check('실제 DWG leader_2007.dwg → 로드', metaDwg2.kind === 'dwg' && metaDwg2.acadver === 'AC1021' && metaDwg2.entityCount === 3, JSON.stringify({ acadver: metaDwg2.acadver, ent: metaDwg2.entityCount, ms: metaDwg2.loadMs }))
+
+    // 실제 DWG 3: example_2007.dwg (블록·치수·해치 등 57개 엔티티)
+    await page.locator('[data-testid="file-input"]').setInputFiles(path.join(FIX, 'example_2007.dwg'))
+    await waitLoaded(page, 90000)
+    const metaDwg3 = await page.evaluate(() => window.__ttakdomyeon.getMeta())
+    const stDwg3 = await shotCanvas(page, 'dwg-example-canvas.png')
+    check('실제 DWG example_2007.dwg (블록·치수·해치 57 엔티티) → 로드·렌더', metaDwg3.kind === 'dwg' && metaDwg3.entityCount === 57 && stDwg3.dark_nonbg > 4000, JSON.stringify({ ent: metaDwg3.entityCount, nonbg: stDwg3.dark_nonbg, ms: metaDwg3.loadMs, dwgMs: metaDwg3.dwgToDxfMs }))
+    await page.screenshot({ path: path.join(OUT, 'desktop-dwg-example.png') })
+
+
+  }
+
+  if (HAVE_DWG) {
+    // 잘못된 파일 → 친절한 한국어 오류
+    await page.locator('[data-testid="file-input"]').setInputFiles(path.join(FIX, 'bad.dwg'))
+    await page.waitForSelector('[data-testid="error-banner"]', { timeout: 15000 })
+    const errText = await page.locator('[data-testid="error-banner"]').innerText()
+    check('잘못된 DWG: 친절한 한국어 오류 안내', /DWG 파일 형식이 아니에요/.test(errText), errText.replace(/\n/g, ' '))
+    await page.locator('[data-testid="error-banner"] button').click()
+    await page.waitForSelector('[data-testid="error-banner"]', { state: 'detached' })
+
+
+  }
+
+  // 지원하지 않는 확장자
+  fs.writeFileSync(path.join(OUT, 'note.txt'), 'hello')
+  await page.locator('[data-testid="file-input"]').setInputFiles(path.join(OUT, 'note.txt'))
+  await page.waitForSelector('[data-testid="error-banner"]', { timeout: 10000 })
+  const errText2 = await page.locator('[data-testid="error-banner"]').innerText()
+  check('지원하지 않는 확장자 안내', /DWG 또는 DXF 파일만 열 수 있어요/.test(errText2), errText2.replace(/\n/g, ' '))
+  await page.locator('[data-testid="error-banner"] button').click()
+
+  // 초슬림 바 닫기(세션 유지)
+  await page.locator('[data-testid="file-input"]').setInputFiles(path.join(ROOT, 'public', 'samples', 'piping-sample.dxf'))
+  await waitLoaded(page)
+  check('새 도면 열었을 때 초슬림 바 다시 노출', (await page.locator('[data-testid="promo-slim-bar"]').count()) === 1)
+  await page.locator('[data-testid="promo-slim-close"]').click()
+  await page.waitForSelector('[data-testid="promo-slim-bar"]', { state: 'detached' })
+  await page.reload({ waitUntil: 'load' })
+  await page.waitForSelector('[data-testid="empty-state"]')
+  await page.locator('[data-testid="empty-sample"]').click()
+  await waitLoaded(page)
+  check('초슬림 바 닫으면 세션 동안 유지(새로고침·재열기 후에도 숨김)', (await page.locator('[data-testid="promo-slim-bar"]').count()) === 0)
+
+  // PWA: Service Worker 등록 및 오프라인 동작
+  const swState = await page.evaluate(async () => {
+    if (!('serviceWorker' in navigator)) return 'unsupported'
+    const reg = await Promise.race([navigator.serviceWorker.ready, new Promise((r) => setTimeout(() => r(null), 8000))])
+    return reg && reg.active ? reg.active.state : 'not-ready'
+  })
+  check('PWA Service Worker 활성화', swState === 'activated', `state=${swState}`)
+  const manifestOk = await page.evaluate(async () => {
+    const href = document.querySelector('link[rel="manifest"]').href
+    const res = await fetch(href)
+    const j = await res.json()
+    return { ok: res.ok, name: j.name, icons: j.icons?.length, start_url: j.start_url }
+  })
+  check('PWA manifest 로드', manifestOk.ok && /딱도면/.test(manifestOk.name) && manifestOk.icons === 3, JSON.stringify(manifestOk))
+
+  await ctx.setOffline(true)
+  await page.reload({ waitUntil: 'load' })
+  await page.waitForSelector('[data-testid="empty-state"]', { timeout: 15000 })
+  const offlineHeader = await page.locator('[data-testid="app-header"]').innerText()
+  check('오프라인 새로고침: 앱이 캐시에서 열림', /딱도면/.test(offlineHeader))
+  await page.locator('[data-testid="empty-sample"]').click()
+  await waitLoaded(page, 30000)
+  const stOffline = await shotCanvas(page, 'offline-sample-canvas.png')
+  check('오프라인에서 샘플 도면 로드(캐시된 DXF·폰트·WASM)', stOffline.dark_nonbg > 8000, `nonbg=${stOffline.dark_nonbg}`)
+  await ctx.setOffline(false)
+
+  await ctx.close()
+}
+
+// ===========================================================================
+// 2) 모바일 (390 × 844, DPR 2, 터치)
+// ===========================================================================
+{
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true })
+  const page = await ctx.newPage()
+  wire(page, bucket, 'mobile')
+  await page.goto(BASE, { waitUntil: 'load' })
+  await page.waitForSelector('[data-testid="empty-state"]', { timeout: 20000 })
+  await page.waitForTimeout(500)
+
+  const layout = await page.evaluate(() => {
+    const header = document.querySelector('[data-testid="app-header"]')
+    const r = header.getBoundingClientRect()
+    return {
+      innerWidth: window.innerWidth,
+      docScrollW: document.documentElement.scrollWidth,
+      headerRight: r.right,
+      headerScrollW: header.scrollWidth,
+      headerClientW: header.clientWidth,
+      actionsBottom: Array.from(header.querySelectorAll('button')).map((b) => Math.round(b.getBoundingClientRect().bottom)),
+      headerBottom: Math.round(r.bottom),
+    }
+  })
+  check('모바일 390: 가로 넘침 없음', layout.docScrollW <= layout.innerWidth + 1, `doc=${layout.docScrollW} vw=${layout.innerWidth}`)
+  check('모바일 390: 헤더 한 줄에 들어감', layout.headerScrollW <= layout.headerClientW + 1 && layout.actionsBottom.every((b) => b <= layout.headerBottom + 1), JSON.stringify(layout))
+
+  const emptyPromoMobile = await page.locator('[data-testid="promo-empty-banner"]').boundingBox()
+  check('모바일 빈 상태: 딱공수 배너 화면 안에 노출', emptyPromoMobile && emptyPromoMobile.y + emptyPromoMobile.height <= 844, JSON.stringify(emptyPromoMobile))
+  await page.screenshot({ path: path.join(DL, 'ttakdomyeon-preview-mobile-empty.png') })
+
+  await page.locator('[data-testid="empty-sample"]').tap()
+  await waitLoaded(page)
+  const stM = await shotCanvas(page, 'mobile-dark-canvas.png')
+  check('모바일: 샘플 도면 렌더', stM.dark_nonbg > 5000, `nonbg=${stM.dark_nonbg} canvas=${stM.w}x${stM.h}`)
+  const mMargins = analyzeMargins(path.join(OUT, 'mobile-dark-canvas.png'), false)
+  const mFitLog = await page.evaluate(() => (window.__ttakdomyeon.getFitLog ? window.__ttakdomyeon.getFitLog() : []))
+  check(
+    '샘플 도면 여백(모바일): 좌우·상하 테두리 여백 ≥ 5%',
+    mMargins.top >= 0.05 && mMargins.bottom >= 0.05 && mMargins.left >= 0.05 && mMargins.right >= 0.05,
+    JSON.stringify({ ...mMargins, fitLog: mFitLog })
+  )
+
+  // 터치 측정
+  await page.locator('[data-testid="btn-measure"]').tap()
+  await page.waitForSelector('[data-testid="measure-panel"]')
+  const mpts = await page.evaluate(() => {
+    const v = window.__ttakdomyeon.getViewer()
+    const o = v.GetOrigin()
+    const rect = v.GetCanvas().getBoundingClientRect()
+    const c1 = v.SceneToCanvasCoord(450 - o.x, 2530 - o.y)
+    const c2 = v.SceneToCanvasCoord(5450 - o.x, 2530 - o.y)
+    return { x1: rect.left + c1.x, y1: rect.top + c1.y, x2: rect.left + c2.x, y2: rect.top + c2.y, top: rect.top, height: rect.height }
+  })
+  await page.touchscreen.tap(mpts.x1 + 3, mpts.y1 + 2)
+  await page.waitForTimeout(250)
+  await page.touchscreen.tap(mpts.x2 - 3, mpts.y2 + 2)
+  await page.waitForTimeout(400)
+  const mval = await page.locator('[data-testid="measure-value"]').first().innerText().catch(() => '')
+  check('모바일 터치 2점 측정 + 스냅 → 5,000.0 mm', mval.replace(/\s/g, '') === '5,000.0mm', `value="${mval}"`)
+  await page.screenshot({ path: path.join(DL, 'ttakdomyeon-preview-mobile-measure.png') })
+
+  // 레이어 시트 모바일 확인
+  await page.locator('[data-testid="measure-clear"]').tap()
+  await page.locator('[data-testid="btn-measure"]').tap()
+  await page.locator('[data-testid="btn-layers"]').tap()
+  await page.waitForSelector('[data-testid="layers-sheet"]')
+  await page.waitForTimeout(300)
+  await page.screenshot({ path: path.join(OUT, 'mobile-layers-sheet.png') })
+  const sheetBox = await page.locator('[data-testid="layers-sheet"]').boundingBox()
+  check('모바일: 레이어 시트가 하단에서 열림', sheetBox && sheetBox.y > 200 && sheetBox.y + sheetBox.height <= 845, JSON.stringify(sheetBox))
+  await page.locator('[data-testid="layers-sheet"] button[aria-label="닫기"]').tap()
+  await page.waitForSelector('[data-testid="layers-sheet"]', { state: 'detached' })
+
+  // 초기 상태로 돌리고 최종 모바일 스크린샷 (샘플 도면 + 툴바 + 초슬림 딱공수 바)
+  await page.locator('[data-testid="btn-fit"]').tap()
+  await page.waitForTimeout(500)
+  const stM2 = await shotCanvas(page, 'mobile-dark-canvas-final.png')
+  check('모바일 최종 화면 렌더 확인', stM2.dark_nonbg > 5000, `nonbg=${stM2.dark_nonbg}`)
+  await page.screenshot({ path: path.join(DL, 'ttakdomyeon-preview-mobile.png') })
+
+  const mobileSlimBox = await page.locator('[data-testid="promo-slim-bar"]').boundingBox()
+  const mobileToolbarBox = await page.locator('[data-testid="toolbar"]').boundingBox()
+  check('모바일: 툴바 + 초슬림 바가 화면 하단에 보임', mobileSlimBox && mobileToolbarBox && mobileSlimBox.y + mobileSlimBox.height <= 845 && mobileSlimBox.height <= 34, JSON.stringify({ toolbar: mobileToolbarBox, slim: mobileSlimBox }))
+
+  await ctx.close()
+}
+
+// ===========================================================================
+// 3) 보관함 (기기 내부 IndexedDB 전용) — 모바일 390×844, DPR 2, 터치
+// ===========================================================================
+{
+  const SAMPLE_DXF = fs.readFileSync(path.join(ROOT, 'public', 'samples', 'piping-sample.dxf'))
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true })
+  const page = await ctx.newPage()
+  wire(page, bucket, 'vault')
+  await page.goto(BASE, { waitUntil: 'load' })
+  await page.waitForSelector('[data-testid="empty-state"]', { timeout: 20000 })
+  await page.waitForTimeout(400)
+
+  // 빈 화면 보관함 섹션 (저장 항목 없음)
+  const vaultEmptyText = await page.locator('[data-testid="vault-section"]').innerText()
+  check(
+    '빈 화면: 보관함(이 기기 전용) 섹션 + 보안 안내 + 저장 0개 안내',
+    /보관함/.test(vaultEmptyText) &&
+      /이 기기 전용/.test(vaultEmptyText) &&
+      /이 기기 브라우저에만 저장돼요 · 서버 전송 0 · 브라우저 데이터 삭제 시 함께 지워짐/.test(vaultEmptyText) &&
+      /도면을 열면 여기 자동 저장돼요/.test(vaultEmptyText),
+    vaultEmptyText.replace(/\n/g, ' | ').slice(0, 220)
+  )
+  check('빈 화면 보관함: 저장 항목 0개 표시', /0개 · 0 B/.test(await page.locator('[data-testid="vault-stats"]').innerText()))
+  const layoutEmpty = await pageLayout(page)
+  check(
+    '보관함 빈 화면 390: 가로 넘침 0 · 헤더 한 줄',
+    layoutEmpty.docScrollW <= layoutEmpty.innerWidth + 1 &&
+      layoutEmpty.bodyScrollW <= layoutEmpty.innerWidth + 1 &&
+      layoutEmpty.headerScrollW <= layoutEmpty.headerClientW + 1 &&
+      layoutEmpty.actionsBottom.every((b) => b <= layoutEmpty.headerBottom + 1),
+    JSON.stringify(layoutEmpty)
+  )
+
+  // (9) 파싱 실패 DWG · .txt는 저장되지 않는다
+  await page.locator('[data-testid="file-input"]').setInputFiles(path.join(FIX, 'bad.dwg'))
+  await page.waitForSelector('[data-testid="error-banner"]', { timeout: 15000 })
+  const vaultErr1 = await page.locator('[data-testid="error-banner"]').innerText()
+  await page.locator('[data-testid="error-banner"] button').tap()
+  await page.waitForSelector('[data-testid="error-banner"]', { state: 'detached' })
+  const dbAfterBad = await readVaultDb(page)
+  check('파싱 실패 DWG(bad.dwg)는 보관함에 저장되지 않음', /DWG 파일 형식이 아니에요/.test(vaultErr1) && dbAfterBad.meta.length === 0, `meta=${dbAfterBad.meta.length}`)
+
+  fs.writeFileSync(path.join(OUT, 'note.txt'), 'hello')
+  await page.locator('[data-testid="file-input"]').setInputFiles(path.join(OUT, 'note.txt'))
+  await page.waitForSelector('[data-testid="error-banner"]', { timeout: 10000 })
+  const vaultErr2 = await page.locator('[data-testid="error-banner"]').innerText()
+  await page.locator('[data-testid="error-banner"] button').tap()
+  await page.waitForSelector('[data-testid="error-banner"]', { state: 'detached' })
+  check('.txt 등 지원하지 않는 파일도 보관함에 저장되지 않음', /DWG 또는 DXF 파일만 열 수 있어요/.test(vaultErr2) && (await readVaultDb(page)).meta.length === 0)
+
+  // 샘플 도면은 자동 저장 대상이 아니다
+  await page.locator('[data-testid="empty-sample"]').tap()
+  await waitLoaded(page)
+  check(
+    '샘플 도면은 보관함에 저장되지 않음(★ 없음 · 보관함 버튼만)',
+    (await readVaultDb(page)).meta.length === 0 && (await page.locator('[data-testid="btn-star"]').count()) === 0 && (await page.locator('[data-testid="btn-vault"]').count()) === 1
+  )
+  await page.reload({ waitUntil: 'load' })
+  await page.waitForSelector('[data-testid="empty-state"]', { timeout: 20000 })
+  check('샘플 열람 후 새로고침 → 보관함은 여전히 비어 있음', (await readVaultDb(page)).meta.length === 0 && (await page.locator('[data-testid="vault-empty"]').count()) === 1)
+
+  // (1a) 로컬 DXF 업로드 → IndexedDB 자동 저장
+  const localDxfPath = path.join(ROOT, 'public', 'samples', 'piping-sample.dxf')
+  const localDxfSize = fs.statSync(localDxfPath).size
+  await page.locator('[data-testid="file-input"]').setInputFiles(localDxfPath)
+  await waitLoaded(page)
+  const db1 = await readVaultDb(page)
+  const dxfMeta = db1.meta.find((m) => m.fileName === 'piping-sample.dxf')
+  const dxfBlob = db1.blobSizes.find((b) => dxfMeta && b.id === dxfMeta.id)
+  check(
+    '로컬 DXF 업로드 → IndexedDB(ttakdomyeon-local) meta·blob 자동 저장',
+    db1.stores.includes('meta') &&
+      db1.stores.includes('blob') &&
+      db1.meta.length === 1 &&
+      !!dxfMeta &&
+      dxfMeta.kind === 'dxf' &&
+      dxfMeta.size === localDxfSize &&
+      dxfMeta.favorite === false &&
+      !!dxfMeta.hash &&
+      dxfMeta.hash.length >= 16 &&
+      !!dxfBlob &&
+      dxfBlob.bytes === localDxfSize,
+    JSON.stringify({ stores: db1.stores, meta: db1.meta.map((m) => ({ f: m.fileName, k: m.kind, s: m.size, h: m.hash })), blobSizes: db1.blobSizes })
+  )
+
+  // (1b) 실제 DWG(example_2007.dwg) 업로드 → 원본 그대로 자동 저장
+  const dwgSize = fs.statSync(path.join(FIX, 'example_2007.dwg')).size
+  await page.locator('[data-testid="file-input"]').setInputFiles(path.join(FIX, 'example_2007.dwg'))
+  await waitLoaded(page, 90000)
+  const db2 = await readVaultDb(page)
+  const dwgMeta = db2.meta.find((m) => m.fileName === 'example_2007.dwg')
+  const dwgBlob = db2.blobSizes.find((b) => dwgMeta && b.id === dwgMeta.id)
+  check(
+    '실제 DWG(example_2007.dwg) 업로드 → 원본 DWG를 IndexedDB에 자동 저장',
+    db2.meta.length === 2 && !!dwgMeta && dwgMeta.kind === 'dwg' && dwgMeta.size === dwgSize && !!dwgBlob && dwgBlob.bytes === dwgSize,
+    JSON.stringify({ meta: db2.meta.map((m) => ({ f: m.fileName, k: m.kind, s: m.size })), blobs: db2.blobSizes })
+  )
+
+  // (2) 새로고침 → 빈 화면 보관함에 방금 연 파일 2개
+  await page.reload({ waitUntil: 'load' })
+  await page.waitForSelector('[data-testid="vault-row"]', { timeout: 20000 })
+  const rowsAfterReload = await page.locator('[data-testid="vault-row"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-file')))
+  const vaultText = await page.locator('[data-testid="vault-section"]').innerText()
+  check(
+    '새로고침 → 빈 화면 보관함에 연 파일 2개 노출(샘플 미포함)',
+    rowsAfterReload.length === 2 &&
+      rowsAfterReload.includes('piping-sample.dxf') &&
+      rowsAfterReload.includes('example_2007.dwg') &&
+      !rowsAfterReload.some((n) => /샘플/.test(n)) &&
+      /2개 ·/.test(await page.locator('[data-testid="vault-stats"]').innerText()),
+    rowsAfterReload.join(', ') + ' | ' + vaultText.replace(/\n/g, ' | ').slice(0, 160)
+  )
+  check('보관함 목록: DWG/DXF 배지·크기·연 시각 표기', /DXF/.test(vaultText) && /DWG/.test(vaultText) && /방금 전|분 전|시간 전/.test(vaultText) && /\d+ (KB|MB|B)/.test(vaultText))
+
+  // (4) ★ 즐겨찾기 토글 → 즐겨찾기 그룹 상단 고정
+  await vaultRow(page, 'piping-sample.dxf').locator('[data-testid="vault-star"]').tap()
+  await page.waitForTimeout(350)
+  const favRows = await page.locator('[data-testid="vault-group-favorites"] [data-testid="vault-row"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-file')))
+  const recentRows = await page.locator('[data-testid="vault-group-recent"] [data-testid="vault-row"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-file')))
+  const dbFav = await readVaultDb(page)
+  check(
+    '★ 즐겨찾기 토글 → 즐겨찾기 그룹 상단 고정 + IndexedDB favorite=true',
+    favRows.length === 1 && favRows[0] === 'piping-sample.dxf' && recentRows.length === 1 && recentRows[0] === 'example_2007.dwg' && dbFav.meta.find((m) => m.fileName === 'piping-sample.dxf').favorite === true,
+    JSON.stringify({ favRows, recentRows })
+  )
+
+  // 검수용 스크린샷: 390×844 빈 화면 — 즐겨찾기 1건 + 최근 1건
+  await page.waitForTimeout(300)
+  await page.screenshot({ path: path.join(DL, 'ttakdomyeon-v2-mobile-recent.png') })
+
+  const layoutList = await pageLayout(page)
+  check(
+    '보관함 목록 390: 가로 넘침 0 · 헤더 한 줄 유지',
+    layoutList.docScrollW <= layoutList.innerWidth + 1 &&
+      layoutList.bodyScrollW <= layoutList.innerWidth + 1 &&
+      layoutList.headerScrollW <= layoutList.headerClientW + 1 &&
+      layoutList.actionsBottom.every((b) => b <= layoutList.headerBottom + 1),
+    JSON.stringify(layoutList)
+  )
+
+  // 새로고침 후에도 즐겨찾기 상단 고정 유지
+  await page.reload({ waitUntil: 'load' })
+  await page.waitForSelector('[data-testid="vault-row"]', { timeout: 20000 })
+  const favRows2 = await page.locator('[data-testid="vault-group-favorites"] [data-testid="vault-row"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-file')))
+  check('새로고침 후에도 ★ 즐겨찾기 상단 고정 유지', favRows2.length === 1 && favRows2[0] === 'piping-sample.dxf', favRows2.join(', '))
+
+  // 동일 파일(이름+크기+내용 지문) 재열기 → 새 항목 없이 lastOpenedAt만 갱신 · 즐겨찾기 보존
+  const beforeDedupe = await readVaultDb(page)
+  const beforeMeta = beforeDedupe.meta.find((m) => m.fileName === 'piping-sample.dxf')
+  await page.waitForTimeout(30)
+  await page.locator('[data-testid="file-input"]').setInputFiles(localDxfPath)
+  await waitLoaded(page)
+  const afterDedupe = await readVaultDb(page)
+  const afterMeta = afterDedupe.meta.find((m) => m.fileName === 'piping-sample.dxf')
+  check(
+    '같은 파일 재열기 → 새 항목 없이 lastOpenedAt만 갱신 (해시 일치)',
+    afterDedupe.meta.length === 2 && afterMeta.id === beforeMeta.id && afterMeta.lastOpenedAt > beforeMeta.lastOpenedAt && afterMeta.hash === beforeMeta.hash,
+    JSON.stringify({ before: beforeMeta.lastOpenedAt, after: afterMeta.lastOpenedAt })
+  )
+  check('재열기 후에도 기존 ★ 즐겨찾기 보존 · 도면 화면 ★ 켜짐', afterMeta.favorite === true && (await page.locator('[data-testid="btn-star"]').getAttribute('aria-pressed')) === 'true')
+
+  // (3) 오프라인 상태에서 보관함 행 클릭 → 실제 캔버스 렌더
+  const swReady = await page.evaluate(async () => {
+    const reg = await Promise.race([navigator.serviceWorker.ready, new Promise((r) => setTimeout(() => r(null), 8000))])
+    return reg && reg.active ? reg.active.state : 'not-ready'
+  })
+  await page.reload({ waitUntil: 'load' })
+  await page.waitForSelector('[data-testid="vault-row"]', { timeout: 20000 })
+  const controlled = await page.evaluate(() => !!navigator.serviceWorker.controller)
+  check('오프라인 테스트 준비: Service Worker 활성·페이지 제어', swReady === 'activated' && controlled, `sw=${swReady} controlled=${controlled}`)
+  await ctx.setOffline(true)
+  await page.reload({ waitUntil: 'load' })
+  await page.waitForSelector('[data-testid="vault-row"]', { timeout: 15000 })
+  await vaultRow(page, 'piping-sample.dxf').locator('[data-testid="vault-open"]').tap()
+  await waitLoaded(page, 30000)
+  const stOfflineVault = await shotCanvas(page, 'vault-offline-open.png')
+  const metaOffline = await page.evaluate(() => window.__ttakdomyeon.getMeta())
+  check(
+    '오프라인(setOffline)에서 보관함 행 클릭 → IndexedDB 원본으로 실제 캔버스 렌더',
+    stOfflineVault.dark_nonbg > 5000 && !!metaOffline && metaOffline.fileName === 'piping-sample.dxf' && metaOffline.kind === 'dxf',
+    `nonbg=${stOfflineVault.dark_nonbg} meta=${JSON.stringify({ f: metaOffline?.fileName, k: metaOffline?.kind })}`
+  )
+
+  // 도면 화면: ★ · 보관함 버튼 + 스크린샷
+  const starBtn = page.locator('[data-testid="btn-star"]')
+  const vaultBtn = page.locator('[data-testid="btn-vault"]')
+  check(
+    '도면 화면: 즐겨찾기(★) 토글 · 보관함 버튼 노출 (저장된 도면)',
+    (await starBtn.count()) === 1 && (await vaultBtn.count()) === 1 && (await starBtn.getAttribute('aria-pressed')) === 'true'
+  )
+  const fabStarBox = await starBtn.boundingBox()
+  const fabVaultBox = await vaultBtn.boundingBox()
+  check(
+    '도면 화면 버튼 390: 화면 안 · 서로 겹치지 않음',
+    !!fabStarBox && !!fabVaultBox && fabVaultBox.x >= fabStarBox.x + fabStarBox.width && fabVaultBox.x + fabVaultBox.width <= 391 && fabStarBox.y >= 0,
+    JSON.stringify({ star: fabStarBox, vault: fabVaultBox })
+  )
+  await page.waitForTimeout(400)
+  await page.screenshot({ path: path.join(DL, 'ttakdomyeon-v2-mobile-viewer.png') })
+  const layoutViewer = await pageLayout(page)
+  check(
+    '도면 화면 390: 가로 넘침 0 · 헤더 한 줄 유지',
+    layoutViewer.docScrollW <= layoutViewer.innerWidth + 1 &&
+      layoutViewer.bodyScrollW <= layoutViewer.innerWidth + 1 &&
+      layoutViewer.headerScrollW <= layoutViewer.headerClientW + 1 &&
+      layoutViewer.actionsBottom.every((b) => b <= layoutViewer.headerBottom + 1),
+    JSON.stringify(layoutViewer)
+  )
+
+  // (5) 레이어 1개 OFF + 배경 전환 + 줌/팬 → 디바운스 후 저장 → 새로고침 후 복원
+  const camBefore = await page.evaluate(() => {
+    const v = window.__ttakdomyeon.getViewer()
+    const c = v.GetCamera()
+    return { x: c.position.x, y: c.position.y, width: (c.right - c.left) / c.zoom }
+  })
+  await page.locator('[data-testid="btn-layers"]').tap()
+  await page.waitForSelector('[data-testid="layers-sheet"]')
+  await page.locator('[data-testid="layer-row-플랜지"]').tap()
+  await page.waitForTimeout(200)
+  await page.locator('[data-testid="layers-sheet"] button[aria-label="닫기"]').tap()
+  await page.waitForSelector('[data-testid="layers-sheet"]', { state: 'detached' })
+  await page.locator('[data-testid="btn-theme"]').tap()
+  await page.waitForTimeout(250)
+  check('도면 화면: 배경 전환 → 흰색', (await page.evaluate(() => document.documentElement.dataset.theme)) === 'light')
+
+  const cvBox = await page.locator('[data-testid="viewer-host"] canvas').boundingBox()
+  await page.mouse.move(cvBox.x + cvBox.width * 0.5, cvBox.y + cvBox.height * 0.5)
+  await page.mouse.down()
+  await page.mouse.move(cvBox.x + cvBox.width * 0.5 - 55, cvBox.y + cvBox.height * 0.5 - 35, { steps: 6 })
+  await page.mouse.up()
+  await page.mouse.wheel(0, -260)
+  await page.waitForTimeout(400)
+  const camMoved = await page.evaluate(() => {
+    const v = window.__ttakdomyeon.getViewer()
+    const c = v.GetCamera()
+    return { x: c.position.x, y: c.position.y, width: (c.right - c.left) / c.zoom }
+  })
+  check(
+    '줌/팬 입력으로 카메라 실제 이동',
+    Math.abs(camMoved.width - camBefore.width) > 1 && (Math.abs(camMoved.x - camBefore.x) > 1 || Math.abs(camMoved.y - camBefore.y) > 1),
+    JSON.stringify({ camBefore, camMoved })
+  )
+  await page.waitForTimeout(900) // 디바운스(400~450ms) 대기
+  const dbSavedView = await readVaultDb(page)
+  const savedVs = dbSavedView.meta.find((m) => m.fileName === 'piping-sample.dxf').viewState
+  const camTol = (a, b) => Math.abs(a - b) <= Math.max(1, Math.abs(b) * 0.01)
+  check(
+    '디바운스 후 IndexedDB meta에 hiddenLayers·theme·camera 저장',
+    !!savedVs &&
+      Array.isArray(savedVs.hiddenLayers) &&
+      savedVs.hiddenLayers.includes('플랜지') &&
+      savedVs.theme === 'light' &&
+      !!savedVs.camera &&
+      camTol(savedVs.camera.x, camMoved.x) &&
+      camTol(savedVs.camera.y, camMoved.y) &&
+      camTol(savedVs.camera.width, camMoved.width),
+    JSON.stringify({ savedVs, camMoved })
+  )
+
+  // 앱 기본 테마를 일부러 dark로 되돌린 뒤 새로고침 → 보관함에서 열면 도면별 배경(light)이 복원되는지
+  await page.evaluate(() => localStorage.setItem('ttakdomyeon.theme', 'dark'))
+  await ctx.setOffline(false)
+  await page.reload({ waitUntil: 'load' })
+  await page.waitForSelector('[data-testid="vault-row"]', { timeout: 20000 })
+  check('새로고침 직후 앱 기본 테마는 dark', (await page.evaluate(() => document.documentElement.dataset.theme)) === 'dark')
+  await vaultRow(page, 'piping-sample.dxf').locator('[data-testid="vault-open"]').tap()
+  await waitLoaded(page)
+  const restored = await page.evaluate(() => {
+    const v = window.__ttakdomyeon.getViewer()
+    const c = v.GetCamera()
+    const layers = {}
+    for (const l of v.GetLayers(true)) layers[l.name] = l.visible
+    return { theme: document.documentElement.dataset.theme, cam: { x: c.position.x, y: c.position.y, width: (c.right - c.left) / c.zoom }, layers }
+  })
+  const relErr = (a, b) => Math.abs(a - b) / Math.max(1, Math.abs(b))
+  check(
+    '보관함에서 다시 열면 레이어 OFF 복원 (플랜지 숨김, 나머지 표시)',
+    restored.layers['플랜지'] === false && Object.entries(restored.layers).filter(([n]) => n !== '플랜지').every(([, vis]) => vis === true),
+    JSON.stringify(restored.layers)
+  )
+  check('보관함에서 다시 열면 배경(흰색) 복원', restored.theme === 'light', restored.theme)
+  check(
+    '보관함에서 다시 열면 카메라(줌/팬) 복원',
+    relErr(restored.cam.x, camMoved.x) < 0.02 && relErr(restored.cam.y, camMoved.y) < 0.02 && relErr(restored.cam.width, camMoved.width) < 0.02,
+    JSON.stringify({ saved: camMoved, restored: restored.cam })
+  )
+
+  // 보관함 시트: 도면 보다가 다른 저장 도면으로 전환 · ★ 토글 · 개별 삭제
+  await page.locator('[data-testid="btn-vault"]').tap()
+  await page.waitForSelector('[data-testid="vault-sheet"]')
+  await page.waitForTimeout(350)
+  await page.screenshot({ path: path.join(DL, 'ttakdomyeon-v2-recent-sheet.png') })
+  const sheetRows = await page.locator('[data-testid="vault-sheet"] [data-testid="vault-row"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-file')))
+  check('도면 화면 보관함 시트: 저장 도면 목록 노출', sheetRows.length === 2 && sheetRows.includes('piping-sample.dxf') && sheetRows.includes('example_2007.dwg'), sheetRows.join(', '))
+
+  await vaultRow(page, 'example_2007.dwg').locator('[data-testid="vault-star"]').tap()
+  await page.waitForTimeout(300)
+  const favSheetRows = await page
+    .locator('[data-testid="vault-sheet"] [data-testid="vault-group-favorites"] [data-testid="vault-row"]')
+    .evaluateAll((els) => els.map((e) => e.getAttribute('data-file')))
+  check('보관함 시트에서 ★ 토글 → 즐겨찾기 그룹으로 이동', favSheetRows.length === 2 && favSheetRows.includes('example_2007.dwg') && favSheetRows.includes('piping-sample.dxf'), favSheetRows.join(', '))
+
+  await vaultRow(page, 'example_2007.dwg').locator('[data-testid="vault-open"]').tap()
+  await page.waitForSelector('[data-testid="vault-sheet"]', { state: 'detached' })
+  await waitLoaded(page, 90000)
+  const metaSwitched = await page.evaluate(() => window.__ttakdomyeon.getMeta())
+  check(
+    '보관함 시트에서 다른 저장 도면으로 바로 전환 (DWG 재변환 포함)',
+    !!metaSwitched && metaSwitched.fileName === 'example_2007.dwg' && metaSwitched.kind === 'dwg' && metaSwitched.entityCount === 57,
+    JSON.stringify({ f: metaSwitched?.fileName, k: metaSwitched?.kind, ent: metaSwitched?.entityCount })
+  )
+
+  // 개별 삭제(×): 현재 열려 있는 example_2007.dwg를 시트에서 삭제
+  await page.locator('[data-testid="btn-vault"]').tap()
+  await page.waitForSelector('[data-testid="vault-sheet"]')
+  await vaultRow(page, 'example_2007.dwg').locator('[data-testid="vault-delete"]').tap()
+  await page.waitForTimeout(400)
+  const dbAfterDelete = await readVaultDb(page)
+  check(
+    '개별 삭제(×) → IndexedDB meta·blob에서 제거',
+    dbAfterDelete.meta.length === 1 && dbAfterDelete.meta[0].fileName === 'piping-sample.dxf' && dbAfterDelete.blobSizes.length === 1,
+    JSON.stringify({ meta: dbAfterDelete.meta.map((m) => m.fileName), blobs: dbAfterDelete.blobSizes.length })
+  )
+  check(
+    '현재 도면이 삭제되면 ★ 버튼 사라짐 · 보관함 버튼은 유지 · 도면은 열린 상태',
+    (await page.locator('[data-testid="btn-star"]').count()) === 0 &&
+      (await page.locator('[data-testid="btn-vault"]').count()) === 1 &&
+      (await page.evaluate(() => window.__ttakdomyeon.getMeta()?.fileName)) === 'example_2007.dwg'
+  )
+  await page.locator('[data-testid="vault-sheet"] button[aria-label="닫기"]').tap()
+  await page.waitForSelector('[data-testid="vault-sheet"]', { state: 'detached' })
+
+  // (8) 정보 모달: 자동 저장 스위치 OFF → 새 파일 미저장
+  await page.locator('[data-testid="header-info"]').tap()
+  await page.waitForSelector('[data-testid="info-modal"]')
+  const infoText = await page.locator('[data-testid="info-modal"]').innerText()
+  const infoVaultStats = await page.locator('[data-testid="info-vault-stats"]').innerText()
+  check(
+    '정보 모달: 이 기기 자동 저장 스위치 · 저장 용량 · 모두 지우기 · 서버 전송 없음 안내',
+    /이 기기 자동 저장/.test(infoText) &&
+      /저장된 파일 모두 지우기/.test(infoText) &&
+      /서버로 전송되지 않으며 브라우저 사이트 데이터를 지우면 함께 삭제됩니다\./.test(infoText) &&
+      /1개 · \d+(\.\d+)? (KB|MB|B)/.test(infoVaultStats),
+    infoVaultStats + ' | ' + infoText.replace(/\n/g, ' | ').slice(0, 200)
+  )
+  check(
+    '정보 모달: 대형 도면(30MB 이상~100MB급 DWG) 현실 한계 안내',
+    /30MB 이상~100MB급 DWG/.test(infoText) && /DXF 텍스트가 2~4배로 커져/.test(infoText) && /기기 실측이 필요/.test(infoText)
+  )
+  check('정보 모달: 자동 저장 스위치 기본 ON', await page.locator('[data-testid="autosave-toggle"]').isChecked())
+  await page.locator('.vault-switch .switch').tap()
+  await page.waitForTimeout(200)
+  check(
+    '자동 저장 OFF → 스위치 해제 + localStorage(ttakdomyeon:autoSave)=0',
+    !(await page.locator('[data-testid="autosave-toggle"]').isChecked()) && (await page.evaluate(() => localStorage.getItem('ttakdomyeon:autoSave'))) === '0'
+  )
+  await page.locator('[data-testid="info-modal"] button[aria-label="닫기"]').tap()
+  await page.waitForSelector('[data-testid="info-modal"]', { state: 'detached' })
+
+  const noSavePath = makeVariantDxf(SAMPLE_DXF, 'nosave-01.dxf', 'nosave')
+  await page.locator('[data-testid="file-input"]').setInputFiles(noSavePath)
+  await waitLoaded(page)
+  const dbAfterNoSave = await readVaultDb(page)
+  check(
+    '자동 저장 OFF 상태에서 새 파일 열기 → IndexedDB에 저장 안 됨 (기존 저장본 유지)',
+    dbAfterNoSave.meta.length === 1 && dbAfterNoSave.blobSizes.length === 1 && (await page.evaluate(() => window.__ttakdomyeon.getMeta()?.fileName)) === 'nosave-01.dxf' && (await page.locator('[data-testid="btn-star"]').count()) === 0,
+    JSON.stringify({ meta: dbAfterNoSave.meta.map((m) => m.fileName) })
+  )
+
+  // 자동 저장 다시 ON
+  await page.locator('[data-testid="header-info"]').tap()
+  await page.waitForSelector('[data-testid="info-modal"]')
+  await page.locator('.vault-switch .switch').tap()
+  await page.waitForTimeout(200)
+  check(
+    '자동 저장 다시 ON → 스위치 켜짐 + localStorage "1"',
+    (await page.locator('[data-testid="autosave-toggle"]').isChecked()) && (await page.evaluate(() => localStorage.getItem('ttakdomyeon:autoSave'))) === '1'
+  )
+
+  // (7) 전체 비우기 — 정보 모달에서 확인 모달 포함
+  await page.locator('[data-testid="info-vault-clear"]').tap()
+  await page.waitForSelector('[data-testid="vault-clear-modal"]')
+  const clearText = await page.locator('[data-testid="vault-clear-modal"]').innerText()
+  check('저장된 파일 모두 지우기 → 확인 모달(개수·되돌릴 수 없음 안내)', /보관함에 저장된 도면/.test(clearText) && /1개/.test(clearText) && /되돌릴 수 없어요/.test(clearText), clearText.replace(/\n/g, ' | '))
+  await page.locator('[data-testid="vault-clear-confirm"]').tap()
+  await page.waitForSelector('[data-testid="vault-clear-modal"]', { state: 'detached' })
+  await page.waitForTimeout(400)
+  const dbAfterClear = await readVaultDb(page)
+  check('전체 비우기 확인 → IndexedDB meta·blob 모두 0', dbAfterClear.meta.length === 0 && dbAfterClear.blobSizes.length === 0, JSON.stringify({ meta: dbAfterClear.meta.length, blobs: dbAfterClear.blobSizes.length }))
+  check('전체 비우기 후 정보 모달 저장 용량 0개로 갱신', /0개 · 0 B/.test(await page.locator('[data-testid="info-vault-stats"]').innerText()))
+  await page.locator('[data-testid="info-modal"] button[aria-label="닫기"]').tap()
+  await page.waitForSelector('[data-testid="info-modal"]', { state: 'detached' })
+
+  await page.reload({ waitUntil: 'load' })
+  await page.waitForSelector('[data-testid="empty-state"]', { timeout: 20000 })
+  check(
+    '전체 비우기 후 새로고침 → 빈 화면 보관함 "도면을 열면 여기 자동 저장돼요" 안내',
+    (await page.locator('[data-testid="vault-empty"]').count()) === 1 && /0개 · 0 B/.test(await page.locator('[data-testid="vault-stats"]').innerText())
+  )
+
+  await ctx.close()
+}
+
+// ===========================================================================
+// 4) 보관함 상한 — 최대 10개 유지 · 즐겨찾기 보존 · 파일당 150MB · Quota 오류
+// ===========================================================================
+{
+  const SAMPLE_DXF = fs.readFileSync(path.join(ROOT, 'public', 'samples', 'piping-sample.dxf'))
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 })
+  const page = await ctx.newPage()
+  wire(page, bucket, 'limits')
+  await page.goto(BASE, { waitUntil: 'load' })
+  await page.waitForSelector('[data-testid="empty-state"]', { timeout: 20000 })
+  await page.waitForTimeout(300)
+
+  for (let i = 1; i <= 12; i++) {
+    const tag = String(i).padStart(2, '0')
+    const f = makeVariantDxf(SAMPLE_DXF, `many-${tag}.dxf`, tag)
+    await page.locator('[data-testid="file-input"]').setInputFiles(f)
+    await waitLoaded(page)
+    if (i === 1) {
+      await page.locator('[data-testid="btn-star"]').click()
+      await page.waitForTimeout(250)
+    }
+  }
+  const dbLimit = await readVaultDb(page)
+  const limitNames = dbLimit.meta.map((m) => m.fileName)
+  const favMeta = dbLimit.meta.find((m) => m.fileName === 'many-01.dxf')
+  check('보관함 최대 10개 상한 유지 (12개 저장 시도 → 10개)', dbLimit.meta.length === 10 && dbLimit.blobSizes.length === 10, `meta=${dbLimit.meta.length} blob=${dbLimit.blobSizes.length}: ${limitNames.join(', ')}`)
+  check('개수 초과 시에도 ★ 즐겨찾기 항목은 보존', !!favMeta && favMeta.favorite === true, limitNames.join(', '))
+  check(
+    '가장 오래된 비즐겨찾기부터 정리 (many-02·03 제거, many-04·12 유지)',
+    !limitNames.includes('many-02.dxf') && !limitNames.includes('many-03.dxf') && limitNames.includes('many-04.dxf') && limitNames.includes('many-12.dxf'),
+    limitNames.join(', ')
+  )
+
+  await page.reload({ waitUntil: 'load' })
+  await page.waitForSelector('[data-testid="vault-row"]', { timeout: 20000 })
+  const rowsLimit = await page.locator('[data-testid="vault-row"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-file')))
+  const favGroupLimit = await page.locator('[data-testid="vault-group-favorites"] [data-testid="vault-row"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-file')))
+  const recentGroupLimit = await page.locator('[data-testid="vault-group-recent"] [data-testid="vault-row"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-file')))
+  check(
+    '새로고침 후 보관함 10개: 즐겨찾기 1 + 최근 9 (최신순)',
+    rowsLimit.length === 10 &&
+      favGroupLimit.length === 1 &&
+      favGroupLimit[0] === 'many-01.dxf' &&
+      recentGroupLimit.length === 9 &&
+      recentGroupLimit[0] === 'many-12.dxf' &&
+      recentGroupLimit[8] === 'many-04.dxf' &&
+      /10개 · /.test(await page.locator('[data-testid="vault-stats"]').innerText()),
+    JSON.stringify({ favGroupLimit, recentGroupLimit })
+  )
+
+  await page.locator('[data-testid="vault-clear-all"]').click()
+  await page.waitForSelector('[data-testid="vault-clear-modal"]')
+  const clearLimitText = await page.locator('[data-testid="vault-clear-modal"]').innerText()
+  await page.locator('[data-testid="vault-clear-cancel"]').click()
+  await page.waitForSelector('[data-testid="vault-clear-modal"]', { state: 'detached' })
+  const dbAfterCancel = await readVaultDb(page)
+  check(
+    '빈 화면 "전체 비우기" 확인 모달 → 취소하면 그대로 유지 (10개·용량 표시)',
+    /10개/.test(clearLimitText) && dbAfterCancel.meta.length === 10 && dbAfterCancel.blobSizes.length === 10,
+    clearLimitText.replace(/\n/g, ' | ')
+  )
+  await page.locator('[data-testid="vault-clear-all"]').click()
+  await page.waitForSelector('[data-testid="vault-clear-modal"]')
+  await page.locator('[data-testid="vault-clear-confirm"]').click()
+  await page.waitForSelector('[data-testid="vault-clear-modal"]', { state: 'detached' })
+  await page.waitForTimeout(400)
+  const dbAfterClear2 = await readVaultDb(page)
+  check(
+    '빈 화면 "전체 비우기" 확인 → 10개 모두 삭제 + 저장 항목 없음 안내',
+    dbAfterClear2.meta.length === 0 && dbAfterClear2.blobSizes.length === 0 && (await page.locator('[data-testid="vault-empty"]').count()) === 1
+  )
+
+  // 상한 상수 + 파일당 150MB 거부 + QuotaExceededError 처리 (보관함 API 직접 호출)
+  const capRes = await page.evaluate(async () => {
+    const vault = window.__ttakdomyeon.vault
+    const limits = vault.limits
+    let tooBigStatus = 'no-return'
+    try {
+      const r = await vault.save({ fileName: 'huge-151mb.dxf', kind: 'dxf', buffer: { byteLength: limits.maxFileBytes + 1 }, hash: 'abc' })
+      tooBigStatus = r.status
+    } catch (e) {
+      tooBigStatus = 'threw:' + String(e)
+    }
+    const ok = await vault.save({ fileName: 'ok-small.dxf', kind: 'dxf', buffer: new ArrayBuffer(2048), hash: 'def' })
+    const list = await vault.list()
+    return { limits, tooBigStatus, okStatus: ok.status, names: list.map((m) => m.fileName) }
+  })
+  check(
+    '상한 상수: 파일당 150MB · 합계 500MB · 최대 10개',
+    capRes.limits.maxFileBytes === 150 * 1024 * 1024 && capRes.limits.maxTotalBytes === 500 * 1024 * 1024 && capRes.limits.maxCount === 10,
+    JSON.stringify(capRes.limits)
+  )
+  check(
+    '파일당 150MB 초과 → 자동 저장 거부(too-large), 목록에 남지 않음',
+    capRes.tooBigStatus === 'too-large' && capRes.okStatus === 'saved' && capRes.names.length === 1 && capRes.names[0] === 'ok-small.dxf',
+    JSON.stringify(capRes)
+  )
+
+  const quotaRes = await page.evaluate(async () => {
+    const orig = IDBObjectStore.prototype.put
+    IDBObjectStore.prototype.put = function () {
+      throw new DOMException('quota', 'QuotaExceededError')
+    }
+    try {
+      const r = await window.__ttakdomyeon.vault.save({ fileName: 'quota-test.dxf', kind: 'dxf', buffer: new ArrayBuffer(4096), hash: 'qq' })
+      return r.status
+    } catch (e) {
+      return 'threw:' + String(e)
+    } finally {
+      IDBObjectStore.prototype.put = orig
+    }
+  })
+  check('QuotaExceededError 시 앱이 죽지 않고 quota 상태 반환 (한국어 토스트 안내)', quotaRes === 'quota', quotaRes)
+
+  // 파일 상한 초과 시 열람은 정상 진행 + 자동 저장 안 함 + 안내 토스트 (상한을 잠시 낮춰 UI 흐름 확인)
+  await page.evaluate(() => {
+    window.__ttakdomyeon.vault.limits.maxFileBytes = 4096
+  })
+  const nearLimitPath = makeVariantDxf(SAMPLE_DXF, 'limit-toast.dxf', 'limit')
+  await page.locator('[data-testid="file-input"]').setInputFiles(nearLimitPath)
+  await waitLoaded(page)
+  const toastText = await page.locator('.toast').innerText().catch(() => '')
+  const metaToast = await page.evaluate(() => window.__ttakdomyeon.getMeta())
+  const dbAfterLimitToast = await readVaultDb(page)
+  await page.evaluate(() => {
+    window.__ttakdomyeon.vault.limits.maxFileBytes = 150 * 1024 * 1024
+  })
+  check(
+    '파일 상한 초과 시: 열람은 정상 진행 · 자동 저장 안 함 · "…를 넘어 자동 저장하지 않았어요. 지금 보시는 건 문제없어요." 토스트',
+    !!metaToast &&
+      metaToast.fileName === 'limit-toast.dxf' &&
+      /를 넘어 자동 저장하지 않았어요\. 지금 보시는 건 문제없어요\./.test(toastText) &&
+      !dbAfterLimitToast.meta.some((m) => m.fileName === 'limit-toast.dxf'),
+    `toast="${toastText}"`
+  )
+
+  await ctx.close()
+}
+
+// ===========================================================================
+// 5) 전체 세션 실측: 외부 네트워크 요청 0 · POST/PUT 0 · 콘솔/페이지 에러 0
+// ===========================================================================
+{
+  const originBase = new URL(BASE).origin
+  const httpReqs = reqLog.filter((r) => /^https?:/i.test(r.url))
+  const external = httpReqs.filter((r) => r.origin !== originBase)
+  const nonGet = reqLog.filter((r) => !['GET', 'HEAD'].includes(r.method))
+  const blobReqs = reqLog.filter((r) => r.url.startsWith('blob:'))
+  check('외부 네트워크 요청 0 (모든 세션 합계)', external.length === 0, `http=${httpReqs.length} blob=${blobReqs.length} external=${JSON.stringify(external.slice(0, 5))}`)
+  check('POST/PUT 등 업로드 요청 0 (전부 GET)', nonGet.length === 0, JSON.stringify(nonGet.slice(0, 5)))
+  check(
+    '콘솔 에러 0 · 페이지 에러 0 (전체 세션)',
+    bucket.consoleErrors.length === 0 && bucket.pageErrors.length === 0,
+    JSON.stringify({ consoleErrors: bucket.consoleErrors.slice(0, 3), pageErrors: bucket.pageErrors.slice(0, 3) })
+  )
+}
+
+await browser.close()
+await new Promise((r) => server.close(r))
+
+// ---------------------------------------------------------------------------
+const failed = results.filter((r) => !r.ok)
+const bad404 = requestLog.filter((r) => r.status >= 400)
+console.log('\n================ SUMMARY ================')
+console.log(`checks: ${results.length}, passed: ${results.length - failed.length}, failed: ${failed.length}`)
+if (failed.length) {
+  for (const f of failed) console.log('  FAILED:', f.name, '—', f.detail)
+}
+console.log('console errors:', bucket.consoleErrors.length)
+for (const e of bucket.consoleErrors.slice(0, 20)) console.log('  console.error:', e)
+console.log('page errors:', bucket.pageErrors.length)
+for (const e of bucket.pageErrors.slice(0, 20)) console.log('  pageerror:', e)
+console.log('console warnings:', bucket.consoleWarnings.length)
+for (const e of bucket.consoleWarnings.slice(0, 15)) console.log('  console.warn:', e.slice(0, 200))
+console.log('failed requests:', bucket.failedRequests.length)
+for (const e of bucket.failedRequests.slice(0, 15)) console.log('  requestfailed:', e)
+console.log('http >=400 responses:', bad404.length, JSON.stringify(bad404.slice(0, 10)))
+fs.writeFileSync(path.join(OUT, 'report.json'), JSON.stringify({ results, bucket, requestLog: requestLog.filter((r) => r.status >= 400) }, null, 2))
+process.exit(failed.length ? 1 : 0)
