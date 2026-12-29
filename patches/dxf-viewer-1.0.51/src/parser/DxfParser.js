@@ -348,6 +348,7 @@ DxfParser.prototype._parse = function(dxfString) {
                     handle: obj.handle,
                     boundary: obj.boundary,
                     enabled: obj.enabled,
+                    inverted: obj.inverted === true,
                     matrix: m.length === 24 ? m : null,
                     extrusion: obj.extrusion
                 }
@@ -360,7 +361,7 @@ DxfParser.prototype._parse = function(dxfString) {
                 finalize()
                 objectType = curr.value
                 obj = {handle: null, entries: {}, boundary: [], values40: [], enabled: true,
-                       extrusion: null}
+                       inverted: false, extrusion: null}
                 lastName = null
             } else if (objectType === "DICTIONARY" || objectType === "ACDBDICTIONARYWDFLT") {
                 if (curr.code === 5) {
@@ -388,6 +389,14 @@ DxfParser.prototype._parse = function(dxfString) {
                     break
                 case 71:
                     obj.enabled = curr.value !== 0
+                    break
+                case 290:
+                    /* Inverted clip (show what is OUTSIDE the boundary). AutoCAD does not write
+                     * it in DXF files (it uses an XRECORD roundtrip instead), but tools such as
+                     * ezdxf's entget dump carry it; keep it so the viewer does not clip the
+                     * wrong side of an inverted boundary.
+                     */
+                    obj.inverted = curr.value !== 0
                     break
                 case 40:
                     obj.values40.push(curr.value)

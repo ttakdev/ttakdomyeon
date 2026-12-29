@@ -1,6 +1,6 @@
 diff -ruN a/src/DxfScene.js b/src/DxfScene.js
 --- a/src/DxfScene.js	2026-12-29 11:33:05.514076172 +0900
-+++ b/src/DxfScene.js	2026-12-29 11:35:46.218082950 +0900
++++ b/src/DxfScene.js	2026-12-29 11:59:07.174142040 +0900
 @@ -88,6 +88,173 @@
      return vertices.map(v => new Vector2(v.x, v.y).applyMatrix3(transform))
  }
@@ -365,7 +365,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
          }
      }
  
-@@ -1861,6 +2102,259 @@
+@@ -1861,6 +2102,265 @@
          batch.Merge(blockBatch, transform)
      }
  
@@ -434,6 +434,12 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
 +     */
 +    _CreateClip(filter) {
 +        if (filter.enabled === false || !Array.isArray(filter.matrix) || filter.matrix.length < 24) {
++            return null
++        }
++        if (filter.inverted) {
++            /* An inverted clip keeps what is outside the boundary. Clipping only supports the
++             * inside, so leave the reference whole rather than hiding the wrong part.
++             */
 +            return null
 +        }
 +        const ext = filter.extrusion
@@ -625,7 +631,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
      /**
       * Generate entities for shaped polyline (e.g. line resulting in mesh). All segments are shaped
       * (have start/end width). Segments may be bulge.
-@@ -2620,7 +3114,9 @@
+@@ -2620,7 +3120,9 @@
              origin: this.origin,
              bounds: this.bounds,
              hasMissingChars: this.hasMissingChars,
@@ -681,7 +687,7 @@ diff -ruN a/src/index.d.ts b/src/index.d.ts
      /** Canvas coordinates of a point in the scene; may lie outside the canvas. */
 diff -ruN a/src/parser/DxfParser.js b/src/parser/DxfParser.js
 --- a/src/parser/DxfParser.js	2026-12-29 11:33:05.346076165 +0900
-+++ b/src/parser/DxfParser.js	2026-12-29 11:33:17.014076657 +0900
++++ b/src/parser/DxfParser.js	2026-12-29 11:59:07.174142040 +0900
 @@ -143,6 +143,10 @@
                      log.debug("> TABLES")
                      dxf.tables = parseTables()
@@ -693,7 +699,7 @@ diff -ruN a/src/parser/DxfParser.js b/src/parser/DxfParser.js
                  } else if (curr.value === "EOF") {
                      log.debug("EOF")
                  } else {
-@@ -314,6 +318,108 @@
+@@ -314,6 +318,117 @@
      }
  
      /**
@@ -727,6 +733,7 @@ diff -ruN a/src/parser/DxfParser.js b/src/parser/DxfParser.js
 +                    handle: obj.handle,
 +                    boundary: obj.boundary,
 +                    enabled: obj.enabled,
++                    inverted: obj.inverted === true,
 +                    matrix: m.length === 24 ? m : null,
 +                    extrusion: obj.extrusion
 +                }
@@ -739,7 +746,7 @@ diff -ruN a/src/parser/DxfParser.js b/src/parser/DxfParser.js
 +                finalize()
 +                objectType = curr.value
 +                obj = {handle: null, entries: {}, boundary: [], values40: [], enabled: true,
-+                       extrusion: null}
++                       inverted: false, extrusion: null}
 +                lastName = null
 +            } else if (objectType === "DICTIONARY" || objectType === "ACDBDICTIONARYWDFLT") {
 +                if (curr.code === 5) {
@@ -767,6 +774,14 @@ diff -ruN a/src/parser/DxfParser.js b/src/parser/DxfParser.js
 +                    break
 +                case 71:
 +                    obj.enabled = curr.value !== 0
++                    break
++                case 290:
++                    /* Inverted clip (show what is OUTSIDE the boundary). AutoCAD does not write
++                     * it in DXF files (it uses an XRECORD roundtrip instead), but tools such as
++                     * ezdxf's entget dump carry it; keep it so the viewer does not clip the
++                     * wrong side of an inverted boundary.
++                     */
++                    obj.inverted = curr.value !== 0
 +                    break
 +                case 40:
 +                    obj.values40.push(curr.value)

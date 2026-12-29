@@ -2169,6 +2169,12 @@ export class DxfScene {
         if (filter.enabled === false || !Array.isArray(filter.matrix) || filter.matrix.length < 24) {
             return null
         }
+        if (filter.inverted) {
+            /* An inverted clip keeps what is outside the boundary. Clipping only supports the
+             * inside, so leave the reference whole rather than hiding the wrong part.
+             */
+            return null
+        }
         const ext = filter.extrusion
         if (ext && (Math.abs(ext.x ?? 0) > 1e-9 || Math.abs(ext.y ?? 0) > 1e-9 || (ext.z ?? 1) <= 0)) {
             /* Clip planes other than the drawing XY plane are not supported; leave the reference
