@@ -2,9 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
 import type { DxfViewer } from 'dxf-viewer'
 import { assetUrl, FONT_PATHS, SAMPLE_DXF_PATH, TTAKGONGSU_STORE_URL } from './config'
-import type { DrawingMeta, LayerInfo, Measurement, MeasurePoint, Point2, SnapIndex, TextHit, Theme, Unit } from './types'
-import { useDxfViewer } from './lib/useDxfViewer'
-import { buildIndices, convertDwgToDxf, createDxfWorker, drawingUnitToMm } from './lib/dwg'
+import type { DrawingMeta, LayerInfo, Measurement, MeasurePoint, Point2, SnapIndex, TextHit, TextIndex, Theme, Unit } from './types'
+import { setViewerPixelRatio, useDxfViewer } from './lib/useDxfViewer'
+import { convertDwgToDxf, createDxfWorker, drawingUnitToMm } from './lib/dwg'
+import { buildSnapIndexFromDxf, buildTextIndexFromDxf, readDxfHeaderQuick } from './lib/dxfScan'
 import { detectDxfEncoding, looksLikeAsciiDxf, looksLikeDwg } from './lib/encoding'
 import {
   VAULT_LIMITS,
@@ -103,6 +104,9 @@ export function App() {
   const [layers, setLayers] = useState<LayerInfo[]>([])
   const [hiddenLayers, setHiddenLayers] = useState<Set<string>>(new Set())
   const [textItems, setTextItems] = useState<TextHit[]>([])
+  const [textIndexState, setTextIndexState] = useState<'idle' | 'loading' | 'ready'>('idle')
+  const [textProgress, setTextProgress] = useState(0)
+  const [snapProgress, setSnapProgress] = useState<number | null>(null)
   const [drawer, setDrawer] = useState<'layers' | 'search' | 'vault' | null>(null)
 
   // ---- 보관함(기기 내부 IndexedDB 전용) 상태 ----
@@ -146,6 +150,12 @@ export function App() {
 
   const [dragOver, setDragOver] = useState(false)
   const snapRef = useRef<SnapIndex | null>(null)
+  /** 지연 인덱스(스냅·문자)를 만들 원본 DXF 바이트. 새 도면을 열면 바뀌고, 이전 스캔은 취소된다. */
+  const dxfSourceRef = useRef<{ bytes: Uint8Array; encoding: string } | null>(null)
+  const scanTokenRef = useRef(0)
+  const snapBuildingRef = useRef<Promise<SnapIndex | null> | null>(null)
+  const textBuildingRef = useRef<Promise<TextIndex | null> | null>(null)
+  const textIndexRef = useRef<TextIndex | null>(null)
   const drawingRef = useRef<DrawingMeta | null>(null)
   drawingRef.current = drawing
   const textItemsRef = useRef<TextHit[]>([])
@@ -165,14 +175,84 @@ export function App() {
   /** 초기 시점/맞춤 적용 기록 (테스트·진단용) */
   const fitLogRef = useRef<string[]>([])
 
+  // ---------------------------------------------------------------------------
+  // 스냅·문자 인덱스 — 처음 필요할 때만 만든다 (열 때 수십만 엔티티를 훑지 않는다)
+  // ---------------------------------------------------------------------------
+  const ensureSnapIndex = useCallback(async (): Promise<SnapIndex | null> => {
+    if (snapRef.current) return snapRef.current
+    if (snapBuildingRef.current) return snapBuildingRef.current
+    const src = dxfSourceRef.current
+    if (!src) return null
+    const token = scanTokenRef.current
+    setSnapProgress(0)
+    const p = (async () => {
+      try {
+        const snap = await buildSnapIndexFromDxf(src.bytes, src.encoding, {
+          onProgress: (f) => {
+            if (scanTokenRef.current === token) setSnapProgress(f)
+          },
+          isCancelled: () => scanTokenRef.current !== token,
+        })
+        if (scanTokenRef.current !== token) return null
+        snapRef.current = snap
+        return snap
+      } finally {
+        if (scanTokenRef.current === token) {
+          setSnapProgress(null)
+          snapBuildingRef.current = null
+        }
+      }
+    })()
+    snapBuildingRef.current = p
+    return p
+  }, [])
+
+  const ensureTextIndex = useCallback(async (): Promise<TextIndex | null> => {
+    if (textIndexRef.current) return textIndexRef.current
+    if (textBuildingRef.current) return textBuildingRef.current
+    const src = dxfSourceRef.current
+    if (!src) return null
+    const token = scanTokenRef.current
+    setTextIndexState('loading')
+    setTextProgress(0)
+    const p = (async () => {
+      try {
+        const idx = await buildTextIndexFromDxf(src.bytes, src.encoding, {
+          onProgress: (f) => {
+            if (scanTokenRef.current === token) setTextProgress(f)
+          },
+          isCancelled: () => scanTokenRef.current !== token,
+        })
+        if (scanTokenRef.current !== token) return null
+        textIndexRef.current = idx
+        textItemsRef.current = idx.items
+        setTextItems(idx.items)
+        setTextIndexState('ready')
+        // 메타의 문자 수도 실제 색인 결과로 맞춘다
+        setDrawing((prev) => (prev && prev.textCount !== idx.items.length ? { ...prev, textCount: idx.items.length } : prev))
+        return idx
+      } finally {
+        if (scanTokenRef.current === token) textBuildingRef.current = null
+      }
+    })()
+    textBuildingRef.current = p
+    return p
+  }, [])
+
   // 테스트·디버깅용 핸들 (모든 처리는 기기 안에서 실행)
   useEffect(() => {
     const w = window as unknown as { __ttakdomyeon?: Record<string, unknown> }
     w.__ttakdomyeon = {
       getViewer: () => viewerRef.current,
       getMeta: () => drawingRef.current,
-      getSnapCount: () => snapRef.current?.xs.length ?? 0,
-      getTextItems: () => textItemsRef.current,
+      getSnapCount: async () => (await ensureSnapIndex())?.xs.length ?? 0,
+      getTextItems: async () => (await ensureTextIndex())?.items ?? [],
+      getIndexState: () => ({
+        snap: snapRef.current !== null,
+        text: textIndexRef.current !== null ? 'ready' : textBuildingRef.current !== null ? 'loading' : 'idle',
+        snapBuilding: snapBuildingRef.current !== null,
+        textBuilding: textBuildingRef.current !== null,
+      }),
       getVaultId: () => currentVaultIdRef.current,
       getFitLog: () => fitLogRef.current.slice(-30),
       vault: {
@@ -183,7 +263,7 @@ export function App() {
         updateView: updateViewState,
       },
     }
-  }, [viewerRef])
+  }, [viewerRef, ensureSnapIndex, ensureTextIndex])
 
   const showToast = useCallback((msg: string) => {
     setToast(msg)
@@ -419,6 +499,20 @@ export function App() {
       const vAny = viewer as unknown as { options: { fileEncoding: string } }
       vAny.options.fileEncoding = enc.encoding
       messagesRef.current = []
+      /* 새 도면: 이전 도면의 스냅·문자 인덱스를 버리고 원본 바이트만 들고 있는다.
+       * 인덱스는 측정·검색을 처음 쓸 때 scanTokenRef 가 같을 때만 지연 생성된다.
+       */
+      scanTokenRef.current += 1
+      dxfSourceRef.current = { bytes: dxfBytes, encoding: enc.encoding }
+      snapRef.current = null
+      snapBuildingRef.current = null
+      textBuildingRef.current = null
+      textIndexRef.current = null
+      textItemsRef.current = []
+      setTextItems([])
+      setTextIndexState('idle')
+      setTextProgress(0)
+      setSnapProgress(null)
 
       const blobUrl = URL.createObjectURL(new Blob([dxfBytes as unknown as BlobPart], { type: 'application/dxf' }))
       try {
@@ -439,10 +533,13 @@ export function App() {
         URL.revokeObjectURL(blobUrl)
       }
 
-      const dxf = viewer.GetDxf() as { header?: Record<string, unknown>; entities?: unknown[] } | null
-      const { snap, texts } = buildIndices(dxf)
-      snapRef.current = snap
-      setTextItems(texts.items)
+      /* parsedDxf 는 워커에서 복사해 오지 않는다(retainParsedDxf: false).
+       * 엔티티/문자 수는 씬을 만들며 센 값(GetStats)을 쓰고, 헤더 값은 DXF 앞부분에서 읽는다.
+       */
+      const stats = viewer.GetStats()
+      const quickHeader = readDxfHeaderQuick(dxfBytes)
+      /* 대형 도면(수만 엔티티+)은 모바일 DPR 3에서 WebGL 셰이더 부하가 크므로 픽셀 비율을 낮춘다 */
+      setViewerPixelRatio(viewer, stats.entityCount > 60000 ? 1.25 : 2)
 
       // 레이어 — 보관함에서 연 도면이면 저장된 숨김 레이어를 복원한다
       const layerList = Array.from(viewer.GetLayers(true)) as LayerInfo[]
@@ -463,10 +560,8 @@ export function App() {
       setHighlight(null)
 
       const bounds = viewer.GetBounds()
-      const header = dxf?.header ?? {}
-      const insRaw = header['$INSUNITS']
-      const insunits = typeof insRaw === 'number' && insRaw > 0 ? insRaw : null
-      const acadver = typeof header['$ACADVER'] === 'string' ? (header['$ACADVER'] as string) : null
+      const insunits = quickHeader.insunits
+      const acadver = quickHeader.acadver
       const meta: DrawingMeta = {
         fileName: name,
         kind,
@@ -474,8 +569,8 @@ export function App() {
         encoding: enc.label,
         insunits,
         acadver,
-        entityCount: Array.isArray(dxf?.entities) ? dxf!.entities!.length : 0,
-        textCount: texts.items.length,
+        entityCount: stats.entityCount,
+        textCount: stats.textCount,
         bounds: bounds ?? null,
         dwgToDxfMs,
         loadMs: Math.round(performance.now() - t0),
@@ -787,6 +882,30 @@ export function App() {
     scheduleStateSave()
   }
 
+  const handleBulkLayers = (names: string[], show: boolean) => {
+    const v = viewerRef.current
+    if (!v) return
+    const set = new Set(names)
+    for (const l of layers) {
+      if (set.has(l.name) && l.visible !== show) v.ShowLayer(l.name, show)
+    }
+    setLayers((prev) => prev.map((l) => (set.has(l.name) ? { ...l, visible: show } : l)))
+    setHiddenLayers((prev) => {
+      const next = new Set(prev)
+      for (const n of names) {
+        if (show) next.delete(n)
+        else next.add(n)
+      }
+      return next
+    })
+    scheduleStateSave()
+  }
+
+  const handleOpenSearch = () => {
+    setDrawer('search')
+    if (!textIndexRef.current) void ensureTextIndex()
+  }
+
   const handleTapPoint = (p: MeasurePoint) => {
     if (pendingRef.current === null) {
       pendingRef.current = p
@@ -804,6 +923,9 @@ export function App() {
       if (m) {
         pendingRef.current = null
         setPending(null)
+      } else if (!snapRef.current) {
+        /* 스냅 포인트는 측정을 처음 켤 때만 만든다 */
+        void ensureSnapIndex()
       }
       return !m
     })
@@ -933,6 +1055,7 @@ export function App() {
               measurements={measurements}
               pending={pending !== null}
               measureMode={measureMode}
+              snapProgress={snapProgress}
               onClear={handleClearMeasure}
             />
           )}
@@ -981,7 +1104,7 @@ export function App() {
               onToggleTheme={handleToggleTheme}
               onLayers={() => setDrawer('layers')}
               onToggleMeasure={handleToggleMeasure}
-              onSearch={() => setDrawer('search')}
+              onSearch={handleOpenSearch}
             />
             {!promoSlimDismissed && <PromoSlimBar onOpen={() => setShowTtak(true)} onDismiss={dismissPromoSlim} />}
           </>
@@ -1004,9 +1127,11 @@ export function App() {
       />
 
       {drawer === 'layers' && (
-        <LayersSheet layers={layers} onToggle={handleToggleLayer} onAll={handleAllLayers} onClose={() => setDrawer(null)} />
+        <LayersSheet layers={layers} onToggle={handleToggleLayer} onAll={handleAllLayers} onBulkToggle={handleBulkLayers} onClose={() => setDrawer(null)} />
       )}
-      {drawer === 'search' && <SearchSheet items={textItems} onJump={handleSearchJump} onClose={() => setDrawer(null)} />}
+      {drawer === 'search' && (
+        <SearchSheet items={textItems} loading={textIndexState === 'loading'} progress={textProgress} onJump={handleSearchJump} onClose={() => setDrawer(null)} />
+      )}
       {drawer === 'vault' && (
         <RecentSheet
           items={vaultItems}

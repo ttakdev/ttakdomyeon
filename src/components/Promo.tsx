@@ -18,7 +18,7 @@ export function PromoMiniBanner({ onOpen }: PromoClickProps) {
         <img className="promo-icon" src={PROMO_ICON} alt="" width={42} height={42} />
         <span className="promo-mini-text">
           <span className="promo-mini-title">{TTAKGONGSU_SHORT}</span>
-          <span className="promo-mini-sub">퇴근 알림 1탭 기록 · 세율 역계산 · 연간 달력</span>
+          <span className="promo-mini-sub">쓰던 어플 공수 옮기기 · 1초 컷 공수 등록 · 예상 실수령액</span>
         </span>
         <span className="promo-mini-cta">
           보기
@@ -68,14 +68,13 @@ export function PromoInfoCard({ onOpen }: PromoInfoCardProps) {
         </div>
       </div>
       <p className="promo-card-desc">
-        현장 공수·일당·실수령액을 달력에 딱. 0.125 공수 입력, 세율 역계산, 퇴근 알림 1탭 기록, 캡처 OCR, 연간 달력, 백업까지.
+        쓰던 어플 공수 그대로 옮기기, 1초 컷 공수 등록, 예상 실수령액 미리 계산, 0.125 공수까지 오차 없이.
       </p>
       <div className="promo-chips">
+        <span>공수 옮기기</span>
+        <span>1초 컷 등록</span>
+        <span>예상 실수령액</span>
         <span>0.125 공수</span>
-        <span>실수령 계산</span>
-        <span>세율 역계산</span>
-        <span>퇴근 알림</span>
-        <span>OCR</span>
       </div>
       <button type="button" className="btn btn-accent btn-block" onClick={onOpen}>
         딱공수 소개 보기
@@ -101,11 +100,10 @@ export function TtakGongsuModal({ open, onClose, onStoreClick }: TtakGongsuModal
         <div className="ttak-modal-title">{TTAKGONGSU_NAME}</div>
         <p className="ttak-modal-tag">현장 공수·일당·실수령액을 달력에 딱.</p>
         <ul className="ttak-features">
-          <li>0.125, 0.25, 1.125 같은 3자리 공수까지 정확하게 기록</li>
-          <li>이번 달 총 공수 · 세전 합계 · 공제 예상 · 예상 실수령액 한눈에</li>
-          <li>세율 역계산 — 3개월 가중 평균 공제율과 다음 달 예측</li>
-          <li>퇴근 알림에서 한 번 탭으로 기록 (예 / 아니오 / 결근)</li>
-          <li>달력 캡처 OCR 가져오기 · 연간 달력 · 로컬 백업</li>
+          <li>쓰던 어플 공수 그대로 옮기기 — 캡처 한 장이면 기존 달력 기록이 한 번에 쏙</li>
+          <li>1초 컷 공수 등록 — 앱 안 켜고 퇴근 알림에서 탭 한 번으로 끝</li>
+          <li>예상 실수령액 미리 계산 — 내 실제 공제율을 반영해 다음 달 통장 금액 예측</li>
+          <li>0.125 공수까지 오차 없이 — 조퇴·잔업 반의반 공수까지 정확하게 기록</li>
         </ul>
         <button type="button" className="btn btn-accent btn-block" onClick={onStoreClick} data-testid="ttak-store-btn">
           <IconExternal width={16} height={16} />

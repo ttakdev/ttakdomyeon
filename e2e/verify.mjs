@@ -23,6 +23,9 @@ const BASE = `http://127.0.0.1:${PORT}/`
 fs.mkdirSync(DL, { recursive: true })
 fs.mkdirSync(OUT, { recursive: true })
 
+// 재현용 대형 픽스처(135레이어·XCLIP·MINSERT…)를 매번 새로 만든다 (test-fixtures/*.dxf 는 gitignored)
+execFileSync(process.execPath, [path.join(ROOT, 'scripts', 'gen-stress-dxf.mjs')], { stdio: 'inherit' })
+
 // 실제 DWG 픽스처가 없으면 안내하고 건너뛴다 (test-fixtures/README.md 참고)
 const HAVE_DWG = fs.existsSync(path.join(FIX, 'sample_2000.dwg'))
 if (!HAVE_DWG) console.warn('[verify] test-fixtures/*.dwg 가 없어 DWG 업로드 검증은 건너뜁니다.')
@@ -290,6 +293,15 @@ const bucket = { consoleErrors: [], consoleWarnings: [], pageErrors: [], failedR
   await page.waitForSelector('[data-testid="ttakgongsu-modal"]')
   const ttakText = await page.locator('[data-testid="ttakgongsu-modal"]').innerText()
   check('딱공수 소개 팝업: 앱 이름·기능·스토어 버튼', /딱공수 - 공수계산기·실수령 계산/.test(ttakText) && /0\.125/.test(ttakText) && /Google Play에서 보기/.test(ttakText))
+  check(
+    '딱공수 소개 팝업: 사용자 확정 무기 4줄(공수 옮기기·1초 컷 등록·예상 실수령액·0.125 공수) + “연간 달력·로컬 백업” 없음',
+    ttakText.includes('쓰던 어플 공수 그대로 옮기기 — 캡처 한 장이면 기존 달력 기록이 한 번에 쏙') &&
+      ttakText.includes('1초 컷 공수 등록 — 앱 안 켜고 퇴근 알림에서 탭 한 번으로 끝') &&
+      ttakText.includes('예상 실수령액 미리 계산 — 내 실제 공제율을 반영해 다음 달 통장 금액 예측') &&
+      ttakText.includes('0.125 공수까지 오차 없이 — 조퇴·잔업 반의반 공수까지 정확하게 기록') &&
+      !/연간 달력|로컬 백업|광고\s*없음/.test(ttakText),
+    ttakText.replace(/\n/g, ' | ').slice(0, 260)
+  )
   await page.waitForTimeout(350)
   await page.screenshot({ path: path.join(OUT, 'ttak-modal.png') })
   await page.locator('[data-testid="ttak-store-btn"]').click()
@@ -309,8 +321,12 @@ const bucket = { consoleErrors: [], consoleWarnings: [], pageErrors: [], failedR
   await waitLoaded(page)
   const meta1 = await page.evaluate(() => window.__ttakdomyeon.getMeta())
   check('샘플 도면 로드: 메타(샘플·엔티티 75·문자 14·UTF-8·mm)', meta1 && meta1.kind === 'sample' && meta1.entityCount === 75 && meta1.textCount === 14 && /UTF-8/.test(meta1.encoding) && meta1.insunits === 4, JSON.stringify({ kind: meta1?.kind, ent: meta1?.entityCount, txt: meta1?.textCount, enc: meta1?.encoding, ins: meta1?.insunits, ms: meta1?.loadMs }))
+  const idxAfterLoad = await page.evaluate(() => window.__ttakdomyeon.getIndexState())
+  check('지연 인덱스: 도면을 열 때는 스냅·문자 인덱스를 만들지 않는다', idxAfterLoad.snap === false && idxAfterLoad.text === 'idle' && idxAfterLoad.snapBuilding === false && idxAfterLoad.textBuilding === false, JSON.stringify(idxAfterLoad))
   const snapCount = await page.evaluate(() => window.__ttakdomyeon.getSnapCount())
-  check('스냅 인덱스 생성', snapCount > 100, `snap points=${snapCount}`)
+  check('지연 스냅 인덱스 생성(요청 시)', snapCount > 100, `snap points=${snapCount}`)
+  const idxAfterSnap = await page.evaluate(() => window.__ttakdomyeon.getIndexState())
+  check('지연 인덱스: 스냅만 만들고 문자는 아직 안 만듦', idxAfterSnap.snap === true && idxAfterSnap.text === 'idle', JSON.stringify(idxAfterSnap))
 
   const st1 = await shotCanvas(page, 'desktop-dark-canvas.png')
   check('샘플 도면 렌더: 캔버스에 선·문자 픽셀 존재', st1.dark_nonbg > 8000, `nonbg=${st1.dark_nonbg} cyan=${st1.cyan} orange=${st1.orange} green=${st1.green} red=${st1.red}`)
@@ -357,9 +373,10 @@ const bucket = { consoleErrors: [], consoleWarnings: [], pageErrors: [], failedR
   await page.locator('[data-testid="layers-sheet"] button[aria-label="닫기"]').click()
   await page.waitForSelector('[data-testid="layers-sheet"]', { state: 'detached' })
 
-  // 측정 모드
+  // 측정 모드 (이 도면은 위에서 스냅을 이미 만들어 둠)
   await page.locator('[data-testid="btn-measure"]').click()
   await page.waitForSelector('[data-testid="measure-panel"]')
+  await page.waitForFunction(() => window.__ttakdomyeon.getIndexState().snap === true, null, { timeout: 60000 })
   const pts = await page.evaluate(() => {
     const v = window.__ttakdomyeon.getViewer()
     const o = v.GetOrigin()
@@ -440,9 +457,12 @@ const bucket = { consoleErrors: [], consoleWarnings: [], pageErrors: [], failedR
   await page.waitForSelector('[data-testid="info-modal"]', { state: 'detached' })
   check('정보 모달에서 딱공수 팝업 연결 동작', true)
 
-  // 문자 검색
+  // 문자 검색 (문자 인덱스는 검색 시트를 처음 열 때 지연 생성된다)
+  const textStateBefore = await page.evaluate(() => window.__ttakdomyeon.getIndexState().text)
   await page.locator('[data-testid="btn-search"]').click()
   await page.waitForSelector('[data-testid="search-sheet"]')
+  await page.waitForFunction(() => window.__ttakdomyeon.getIndexState().text === 'ready', null, { timeout: 60000 })
+  check('지연 문자 인덱스: 검색을 처음 열기 전 idle → 연 뒤 ready', textStateBefore === 'idle', `before=${textStateBefore}`)
   await page.locator('[data-testid="search-input"]').fill('배관')
   await page.waitForTimeout(250)
   const resCount = await page.locator('[data-testid="search-result"]').count()
@@ -494,7 +514,7 @@ const bucket = { consoleErrors: [], consoleWarnings: [], pageErrors: [], failedR
   await page.locator('[data-testid="file-input"]').setInputFiles(path.join(FIX, 'piping-sample-euckr.dxf'))
   await waitLoaded(page)
   const metaKr = await page.evaluate(() => window.__ttakdomyeon.getMeta())
-  const textsKr = await page.evaluate(() => window.__ttakdomyeon.getTextItems().map((t) => t.text))
+  const textsKr = await page.evaluate(async () => (await window.__ttakdomyeon.getTextItems()).map((t) => t.text))
   const layersKr = await page.evaluate(() => window.__ttakdomyeon.getViewer().GetLayers(true).map((l) => l.displayName))
   check('EUC-KR/CP949 DXF 자동 판별', /EUC-KR/.test(metaKr.encoding), metaKr.encoding)
   check('EUC-KR 한글 텍스트 복원', textsKr.includes('배관 평면 샘플') && textsKr.includes('게이트 밸브'), textsKr.slice(0, 5).join(' / '))
@@ -507,7 +527,7 @@ const bucket = { consoleErrors: [], consoleWarnings: [], pageErrors: [], failedR
     await page.locator('[data-testid="file-input"]').setInputFiles(path.join(FIX, 'sample_2000.dwg'))
     await waitLoaded(page, 90000)
     const metaDwg = await page.evaluate(() => window.__ttakdomyeon.getMeta())
-    const textsDwg = await page.evaluate(() => window.__ttakdomyeon.getTextItems().map((t) => t.text))
+    const textsDwg = await page.evaluate(async () => (await window.__ttakdomyeon.getTextItems()).map((t) => t.text))
     check('실제 DWG(width) sample_2000.dwg → DXF 변환·렌더', metaDwg.kind === 'dwg' && metaDwg.fileName === 'sample_2000.dwg' && metaDwg.entityCount === 6 && typeof metaDwg.dwgToDxfMs === 'number', JSON.stringify({ ent: metaDwg.entityCount, acadver: metaDwg.acadver, insunits: metaDwg.insunits, dwgToDxfMs: metaDwg.dwgToDxfMs, loadMs: metaDwg.loadMs }))
     check('DWG 텍스트 추출', textsDwg.some((t) => t.includes('Jen teksto simpla')), textsDwg.slice(0, 3).join(' / '))
     const stDwg = await shotCanvas(page, 'dwg-sample-canvas.png')
@@ -635,9 +655,12 @@ const bucket = { consoleErrors: [], consoleWarnings: [], pageErrors: [], failedR
     JSON.stringify({ ...mMargins, fitLog: mFitLog })
   )
 
-  // 터치 측정
+  // 터치 측정 (스냅 인덱스는 측정을 처음 켤 때 지연 생성된다)
+  const idxMobileBefore = await page.evaluate(() => window.__ttakdomyeon.getIndexState())
   await page.locator('[data-testid="btn-measure"]').tap()
   await page.waitForSelector('[data-testid="measure-panel"]')
+  await page.waitForFunction(() => window.__ttakdomyeon.getIndexState().snap === true, null, { timeout: 60000 })
+  check('모바일 지연 스냅: 측정 전 idle → 측정 켠 뒤 생성', idxMobileBefore.snap === false, JSON.stringify(idxMobileBefore))
   const mpts = await page.evaluate(() => {
     const v = window.__ttakdomyeon.getViewer()
     const o = v.GetOrigin()
@@ -1218,6 +1241,189 @@ const bucket = { consoleErrors: [], consoleWarnings: [], pageErrors: [], failedR
       !dbAfterLimitToast.meta.some((m) => m.fileName === 'limit-toast.dxf'),
     `toast="${toastText}"`
   )
+
+  await ctx.close()
+}
+
+// ===========================================================================
+// 4.5) 재현 픽스처: XCLIP(SPATIAL_FILTER)·MINSERT·basePoint·스케일·hidden·frozen·135레이어·지연 인덱스
+// ===========================================================================
+{
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 })
+  const page = await ctx.newPage()
+  wire(page, bucket, 'fixtures')
+  await page.goto(BASE, { waitUntil: 'load' })
+  await page.waitForSelector('[data-testid="empty-state"]', { timeout: 20000 })
+
+  // (1) xclip-basic.dxf — 블록/클립/스케일이 결정적인 수치로 검증되는 픽스처
+  await page.locator('[data-testid="file-input"]').setInputFiles(path.join(FIX, 'xclip-basic.dxf'))
+  await waitLoaded(page)
+  const metaX = await page.evaluate(() => window.__ttakdomyeon.getMeta())
+  const boundsX = await page.evaluate(() => window.__ttakdomyeon.getViewer().GetBounds())
+  check(
+    'XCLIP 픽스처 로드: 엔티티 16 · 문자 2 · mm · AC1021',
+    metaX && metaX.fileName === 'xclip-basic.dxf' && metaX.entityCount === 16 && metaX.textCount === 2 && metaX.insunits === 4 && metaX.acadver === 'AC1021',
+    JSON.stringify({ ent: metaX?.entityCount, txt: metaX?.textCount, ins: metaX?.insunits, ver: metaX?.acadver })
+  )
+  check(
+    'XCLIP: 클립된 INSERT 경계 밖 정점 없음 (minX≈100 · minY≈-200 · maxY≈6100, 클립 없으면 maxY 7000+)',
+    boundsX && Math.abs(boundsX.minX - 100) < 1 && boundsX.minY >= -201 && boundsX.minY <= -199 && boundsX.maxY > 6090 && boundsX.maxY < 6200,
+    JSON.stringify(boundsX)
+  )
+  check(
+    'MINSERT: 4열×2행 복제 반영 (maxX≈131000, 단일 INSERT면 130150)',
+    boundsX && boundsX.maxX > 130900 && boundsX.maxX < 131400,
+    `maxX=${boundsX?.maxX}`
+  )
+  const verts = await page.evaluate(() => {
+    const v = window.__ttakdomyeon.getViewer()
+    const o = v.GetOrigin()
+    const out = []
+    v.GetScene().traverse((obj) => {
+      const g = obj.geometry
+      if (!g || !g.attributes || !g.attributes.position) return
+      const pos = g.attributes.position
+      const idx = g.index
+      const n = idx ? idx.count : pos.count
+      for (let k = 0; k < n; k++) {
+        const i = idx ? idx.getX(k) : k
+        out.push([Math.round((pos.getX(i) + o.x) * 100) / 100, Math.round((pos.getY(i) + o.y) * 100) / 100])
+      }
+    })
+    return out
+  })
+  const inBox = (x0, x1, y0, y1) => verts.filter(([x, y]) => x >= x0 && x <= x1 && y >= y0 && y <= y1).length
+  check(
+    'XCLIP: 클립 경계(100~2100) 밖 2200~19900 구간에 정점 0 (잘려야 할 블록 나머지가 그려지지 않음)',
+    inBox(2200, 19900, -1e9, 1e9) === 0 && inBox(100, 2100, 50, 1050) > 0,
+    `gap=${inBox(2200, 19900, -1e9, 1e9)} inClip=${inBox(100, 2100, 50, 1050)} total=${verts.length}`
+  )
+  check(
+    'XCLIP: 회전 90°·스케일 2 INSERT 도 경계(49900~51000 × 4900~6100) 안에만 존재',
+    verts.filter(([, y]) => y > 6150).length === 0 && inBox(49800, 51100, 4880, 6120) > 0 && inBox(48800, 49899, 4880, 6120) === 0,
+    `above6100=${verts.filter(([, y]) => y > 6150).length} in=${inBox(49800, 51100, 4880, 6120)}`
+  )
+  check(
+    '같은 블록의 클립 없는 두 번째 INSERT 는 그대로 (19100~30100 정점 존재)',
+    inBox(19100, 30100, -1, 5100) > 10,
+    `verts=${inBox(19100, 30100, -1, 5100)}`
+  )
+  check(
+    'BLOCK basePoint(1000,2000) 반영: 스케일 0.1 → 80000~80100 · 스케일 10 → 85000~95000 · 거울(-1) → 99000~100000 · 회전 90 → x≈105000,y≈1000',
+    inBox(79999, 80101, -1, 1) > 0 &&
+      inBox(94999, 95001, -1, 1) > 0 &&
+      inBox(98999, 99001, -1, 1) > 0 &&
+      inBox(104999, 105001, 999, 1001) > 0,
+    JSON.stringify({ s01: inBox(79999, 80101, -1, 1), s10: inBox(94999, 95001, -1, 1), mirror: inBox(98999, 99001, -1, 1), rot: inBox(104999, 105001, 999, 1001) })
+  )
+  check(
+    '중첩 INSERT(OUTER → INNER (50,0)×2): 110050~110250 정점 존재',
+    inBox(110050, 110250, -1, 1) > 0,
+    `inner=${inBox(110050, 110250, -1, 1)}`
+  )
+  check(
+    'hidden(60=1) · frozen 레이어 엔티티는 그려지지 않음 (minY ≥ -200)',
+    verts.every(([, y]) => y >= -201),
+    `minY=${Math.min(...verts.map((p) => p[1]))}`
+  )
+
+  // 레이어: 동결 레이어 제외 · 꺼진 레이어(62<0) 기본 숨김
+  await page.locator('[data-testid="btn-layers"]').click()
+  await page.waitForSelector('[data-testid="layers-sheet"]')
+  const layerRowsX = await page.locator('[data-testid="layers-sheet"] .layer-row').evaluateAll((els) => els.map((e) => e.getAttribute('data-testid')))
+  const offChecked = await page.locator('[data-testid="layer-toggle-X-OFF"]').isChecked()
+  check(
+    '레이어: 동결(X-FROZEN) 제외 5개(0·GRID·FRAME·TEXT·X-OFF) · 꺼진 레이어(X-OFF)는 기본 숨김',
+    layerRowsX.length === 5 && !layerRowsX.some((n) => n.includes('X-FROZEN')) && layerRowsX.some((n) => n.includes('X-OFF')) && layerRowsX.some((n) => n.includes('FRAME')) && layerRowsX.some((n) => n.includes('TEXT')) && offChecked === false,
+    `${layerRowsX.join(',')} offChecked=${offChecked}`
+  )
+  await page.locator('[data-testid="layers-sheet"] button[aria-label="닫기"]').click()
+
+  // 문자(ATTRIB) 검색
+  await page.locator('[data-testid="btn-search"]').click()
+  await page.waitForSelector('[data-testid="search-sheet"]')
+  await page.waitForFunction(() => window.__ttakdomyeon.getIndexState().text === 'ready', null, { timeout: 60000 })
+  await page.locator('[data-testid="search-input"]').fill('ATT')
+  await page.waitForTimeout(200)
+  const attRes = await page.locator('[data-testid="search-result"] .search-text').allInnerTexts()
+  check('ATTRIB 문자 검색: "ATT" 결과 존재', attRes.some((t) => t === 'ATT'), attRes.slice(0, 3).join(' / '))
+  await page.locator('[data-testid="search-sheet"] button[aria-label="닫기"]').click()
+
+  // (2) stress-135layers.dxf — 135 레이어 · 27,228 엔티티 · 거대 그리드 블록 XCLIP
+  const t0s = Date.now()
+  await page.locator('[data-testid="file-input"]').setInputFiles(path.join(FIX, 'stress-135layers.dxf'))
+  await waitLoaded(page, 120000)
+  const wallStress = Date.now() - t0s
+  const metaS = await page.evaluate(() => window.__ttakdomyeon.getMeta())
+  check(
+    '대형 픽스처 로드: 엔티티 27228 · 문자 5001 · 3.8MB',
+    metaS && metaS.fileName === 'stress-135layers.dxf' && metaS.entityCount === 27228 && metaS.textCount === 5001 && metaS.fileSize > 3_000_000,
+    JSON.stringify({ ent: metaS?.entityCount, txt: metaS?.textCount, loadMs: metaS?.loadMs, wallMs: wallStress })
+  )
+  const idxStress = await page.evaluate(() => window.__ttakdomyeon.getIndexState())
+  check('대형 픽스처: 열기 직후 스냅·문자 인덱스 아직 없음(지연)', idxStress.snap === false && idxStress.text === 'idle', JSON.stringify(idxStress))
+  const boundsS = await page.evaluate(() => window.__ttakdomyeon.getViewer().GetBounds())
+  check(
+    '거대 그리드 XCLIP: 도면 경계가 작은 시트 줄(≤127010)과 도각(≥0) 안 — 클립 없으면 maxX≈179571·minX≈-2400',
+    boundsS && boundsS.minX >= 0 && boundsS.maxX <= 127100 && boundsS.maxY <= 85960 && boundsS.minY >= -30100,
+    JSON.stringify(boundsS)
+  )
+  // 스트레스 도면 화면 스크린샷 (맞춤 상태)
+  const stStress = await shotCanvas(page, 'stress-after-fit.png')
+  fs.copyFileSync(path.join(OUT, 'stress-after-fit.png'), path.join(DL, 'ttakdomyeon-v2-stress-after-fit.png'))
+  check('대형 픽스처 렌더: 캔버스에 도면 픽셀 존재', stStress.dark_nonbg > 30000, `nonbg=${stStress.dark_nonbg}`)
+
+  // 레이어 134개 · 검색 + 결과만 켜기/끄기
+  await page.locator('[data-testid="btn-layers"]').click()
+  await page.waitForSelector('[data-testid="layers-sheet"]')
+  const rowsS = await page.locator('[data-testid="layers-sheet"] .layer-row').count()
+  const summaryS = await page.locator('[data-testid="layers-sheet"] .layer-summary').innerText()
+  check('레이어 134개(135개 중 동결 1개 제외) · 133/134 표시 중(X-OFF 기본 숨김)', rowsS === 134 && /133/.test(summaryS) && /134/.test(summaryS), `${rowsS} | ${summaryS.replace(/\n/g, ' ')}`)
+  await page.locator('[data-testid="layer-search-input"]').fill('X-OFF')
+  await page.waitForTimeout(150)
+  const searchRows = await page.locator('[data-testid="layers-sheet"] .layer-row').count()
+  const searchCount = await page.locator('[data-testid="layer-search-count"]').innerText()
+  check('레이어 검색: "X-OFF" → 1개', searchRows === 1 && /1/.test(searchCount), `${searchRows} | ${searchCount.replace(/\n/g, ' ')}`)
+  await page.waitForTimeout(200)
+  await page.screenshot({ path: path.join(OUT, 'layers-search-135.png') })
+  await page.locator('[data-testid="layer-search-on"]').click()
+  await page.waitForTimeout(250)
+  const afterOn = await page.locator('[data-testid="layer-toggle-X-OFF"]').isChecked()
+  check('레이어 검색: "결과만 켜기" → X-OFF 켜짐', afterOn === true, `checked=${afterOn}`)
+  await page.locator('[data-testid="layer-search-off"]').click()
+  await page.waitForTimeout(250)
+  const afterOff = await page.locator('[data-testid="layer-toggle-X-OFF"]').isChecked()
+  check('레이어 검색: "결과만 끄기" → X-OFF 꺼짐', afterOff === false, `checked=${afterOff}`)
+  await page.locator('[data-testid="layer-search-input"]').fill('S-STR-01')
+  await page.waitForTimeout(150)
+  const searchRows2 = await page.locator('[data-testid="layers-sheet"] .layer-row').count()
+  check('레이어 검색: "S-STR-01" → 10개(010~019)', searchRows2 === 10, `rows=${searchRows2}`)
+  await page.screenshot({ path: path.join(OUT, 'layers-search-135-2.png') })
+  await page.locator('[data-testid="layers-sheet"] button[aria-label="닫기"]').click()
+
+  // 측정 → 스냅 지연 생성
+  await page.locator('[data-testid="btn-measure"]').click()
+  await page.waitForSelector('[data-testid="measure-panel"]')
+  const tSnap = Date.now()
+  await page.waitForFunction(() => window.__ttakdomyeon.getIndexState().snap === true, null, { timeout: 120000 })
+  const snapMs = Date.now() - tSnap
+  const snapCountS = await page.evaluate(() => window.__ttakdomyeon.getIndexState() && window.__ttakdomyeon.getSnapCount())
+  check('측정 켜면 지연 스냅 인덱스 생성(84,038 포인트)', snapCountS === 84038, `points=${snapCountS} (${snapMs}ms)`)
+  await page.locator('[data-testid="btn-measure"]').click()
+
+  // 검색 → 문자 지연 생성 (5001건)
+  const tText = Date.now()
+  await page.locator('[data-testid="btn-search"]').click()
+  await page.waitForSelector('[data-testid="search-sheet"]')
+  await page.waitForFunction(() => window.__ttakdomyeon.getIndexState().text === 'ready', null, { timeout: 120000 })
+  const textMs = Date.now() - tText
+  await page.locator('[data-testid="search-input"]').fill('A동')
+  await page.waitForTimeout(250)
+  const resS = await page.locator('[data-testid="search-result"] .search-text').allInnerTexts()
+  check('검색 켜면 지연 문자 인덱스 생성 · "A동" 검색', resS.some((t) => t.includes('A동 4F SUPPORT PLAN-01-1')), `${resS.length}건: ${resS.slice(0, 2).join(' / ')} (${textMs}ms)`)
+  await page.waitForTimeout(250)
+  await page.screenshot({ path: path.join(OUT, 'stress-search.png') })
+  await page.locator('[data-testid="search-sheet"] button[aria-label="닫기"]').click()
 
   await ctx.close()
 }

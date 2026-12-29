@@ -6,7 +6,7 @@
 - 🌐 웹에서 바로 열기: **https://ttakdev.github.io/ttakdomyeon/**
 - 💻 소스 코드: **https://github.com/ttakdev/ttakdomyeon**
 
-한국 현장(반도체·케미컬 배관 등)에서 쓰기 좋게 만든 1단계 MVP에, **기기 내부 보관함(최근 연 파일·즐겨찾기·마지막 시점/레이어/배경 기억)** 과 샘플 도면 여백·치수선 다듬기를 더한 2단계입니다.
+한국 현장(반도체·케미컬 배관 등)에서 쓰기 좋게 만든 1단계 MVP에, **기기 내부 보관함(최근 연 파일·즐겨찾기·마지막 시점/레이어/배경 기억)** 과 샘플 도면 여백·치수선 다듬기를 더한 2단계, 그리고 2026-12-29 **v2.1 긴급 수정(XCLIP·MINSERT·대형 도면 지연 인덱스·레이어 검색)** 을 반영했습니다.
 같은 `dist/`를 나중에 **Capacitor**로 감싸 Android 앱(`com.ttakdev.ttakdomyeon`)으로 낼 수 있는 구조입니다.
 
 ---
@@ -18,12 +18,12 @@
 | 파일 열기 | `.dwg` / `.dxf` (버튼·드래그&드롭), 오류 시 친절한 한국어 안내 |
 | 기기 보관함 | 연 도면을 **이 기기 브라우저(IndexedDB)에만** 자동 저장 — 최근 연 파일 · ★ 즐겨찾기 · 도면별 마지막 시점/레이어/배경 기억, 즐겨찾기는 목록 상단 고정. 서버 전송 0, 최대 10개 · 총 500MB · 파일당 150MB |
 | DWG 파싱 | `@mlightcad/libredwg-web` (GNU LibreDWG **WebAssembly**) — Web Worker 안에서 DWG → DXF 변환 |
-| DXF 렌더 | `dxf-viewer` + `three.js` (WebGL) — 한 손가락 이동, 두 손가락 핀치 줌, 마우스 휠 줌, `맞춤` 버튼(도면 둘레 약 8% 여백) |
+| DXF 렌더 | `dxf-viewer` + `three.js` (WebGL) — 한 손가락 이동, 두 손가락 핀치 줌, 마우스 휠 줌, `맞춤` 버튼(도면 둘레 약 8% 여백). **v2.1: XCLIP(SPATIAL_FILTER) 클리핑 · MINSERT 배열 · 60=1 숨김/동결 레이어 필터** 를 패치로 지원 |
 | 한글 인코딩 | UTF-8(엄격 검출) → `$DWGCODEPAGE`(ANSI_949 등) → euc-kr(CP949) 자동 판별. 번들 TTF(나눔고딕 Bold + Liberation Sans)로 렌더 |
 | 내장 샘플 | `배관 평면 샘플` DXF — 한글 라벨·치수·5개 레이어(배관·플랜지·치수·문자·중심선). `1,580` 세로 치수 숫자와 치수선을 분리해 겹침 없이 표기 |
-| 레이어 | 시트에서 레이어별 ON/OFF + 전체 켜기/끄기 |
-| 측정 | 2점 거리 측정, 끝점/중점/중심 스냅(20px 반경), **mm / m / in** 전환 및 동시 표기, 초기화 |
-| 문자 검색 | TEXT · MTEXT · ATTRIB · DIMENSION 문자열 검색 → 클릭 시 해당 위치로 이동(3초 강조) |
+| 레이어 | 시트에서 레이어별 ON/OFF + 전체 켜기/끄기. **v2.1: 레이어 이름 검색 + `검색 결과만 켜기/끄기`**(135개 레이어 대응), DXF에서 꺼진 레이어(62<0)는 기본 숨김 |
+| 측정 | 2점 거리 측정, 끝점/중점/중심 스냅(20px 반경), **mm / m / in** 전환 및 동시 표기, 초기화. **v2.1: 스냅 인덱스는 측정을 처음 켤 때만 생성(진행률 표시)** |
+| 문자 검색 | TEXT · MTEXT · ATTRIB · DIMENSION 문자열 검색 → 클릭 시 해당 위치로 이동(3초 강조). **v2.1: 문자 인덱스는 검색 시트를 처음 열 때만 생성(로딩·진행률 표시)** |
 | 배경 전환 | 검정 ↔ 흰색 (UI도 다크/라이트 테마로 함께 전환, 엔티티 색 대비 자동 보정) |
 | PWA | `manifest.webmanifest`, 아이콘 3종, Service Worker 프리캐시(18개 파일, 13MB) → 오프라인 새로고침·오프라인 샘플 열기 동작 |
 | 정보 | 개인정보 처리 방식, 라이선스 고지(GPL-3.0 등), GitHub 소스 코드 링크(`ttakdev/ttakdomyeon`), 딱공수 소개 카드 |
@@ -32,11 +32,12 @@
 
 | 위치 | 형태 |
 | --- | --- |
-| ① 빈 화면 하단 | 미니 배너 카드 — `딱공수 · 0.125 공수·실수령 계산기` (`퇴근 알림 1탭 기록 · 세율 역계산 · 연간 달력`) |
+| ① 빈 화면 하단 | 미니 배너 카드 — `딱공수 · 0.125 공수·실수령 계산기` (`쓰던 어플 공수 옮기기 · 1초 컷 공수 등록 · 예상 실수령액`) |
 | ② 도면 열람 화면 | 초슬림 1줄 바(높이 30px, 레이아웃 흐름 안이라 캔버스를 가리지 않음) — `×`로 세션 동안 숨김(`sessionStorage`) |
 | ③ 정보 모달 | `딱공수 - 공수계산기·실수령 계산` 소개 카드 + `딱공수 소개 보기` |
 
 - 홍보 문구에는 **"광고 없음" 표현을 쓰지 않습니다**(딱공수에는 실제 하단 배너 광고가 있음).
+- 딱공수 소개 팝업의 기능 불릿은 사용자가 확정한 4줄입니다: **쓰던 어플 공수 그대로 옮기기 · 1초 컷 공수 등록 · 예상 실수령액 미리 계산 · 0.125 공수까지 오차 없이** (연간 달력·로컬 백업 같은 기본 기능 문구는 제외).
 - `src/config.ts`의 `TTAKGONGSU_STORE_URL = ''` **한 줄만 채우면** 모든 `Google Play에서 보기` 버튼이 스토어로 열립니다.
   비어 있는 동안에는 가짜 URL 대신 작은 안내 모달(`딱공수 — Google Play 출시 준비 중 (com.ttakgongsu.app)` / `출시 후 바로 열 수 있는 스토어 링크가 연결됩니다.`)이 뜹니다.
 - `GITHUB_REPO_URL`은 `https://github.com/ttakdev/ttakdomyeon`으로 설정되어 정보 모달의 `소스 코드 보기 (GitHub)` 링크가 열립니다.
@@ -70,8 +71,9 @@
 ## 실행 · 빌드 · 검증
 
 ```bash
-npm install
-npm run dev       # 개발 서버 (자산 준비 포함)       http://127.0.0.1:5173
+npm install       # postinstall 이 patches/dxf-viewer-1.0.51 를 node_modules 에 자동 적용
+npm run patch     # (선택) dxf-viewer 패치만 다시 적용 — 멱등
+npm run dev       # 개발 서버 (패치·자산 준비 포함)       http://127.0.0.1:5173
 npm run build     # dist/ 생성: 자산 준비 → tsc --noEmit → vite build → sw.js 프리캐시 생성
 npm run preview   # dist/ 미리보기 (vite preview)
 npm run verify    # dist/ 실측 E2E (Playwright headless Chromium + 내장 HTTP 서버, 종료 시 서버 자동 정리)
@@ -85,6 +87,7 @@ npm run verify    # dist/ 실측 E2E (Playwright headless Chromium + 내장 HTTP
 - 샘플 도면을 고치면 `npm run sample` → `npm run build`.
 - PWA 아이콘은 `npm run icons` (Python Pillow, `scripts/make-icons.py`).
 - `npm run verify` 준비물: `npx playwright install chromium` (또는 `--with-deps`, root 환경). `test-fixtures/*.dwg`가 없으면 DWG 검증 5개는 자동으로 건너뜁니다.
+- `npm run verify` 는 시작할 때 `scripts/gen-stress-dxf.mjs` 로 재현 픽스처(`test-fixtures/xclip-basic.dxf`, `test-fixtures/stress-135layers.dxf`)를 새로 만듭니다. `node scripts/gen-stress-dxf.mjs --big` 은 성능 실측용 31.8MB·23만 엔티티 변형(`stress-270k.dxf`)도 만듭니다(둘 다 `.gitignore` 대상, 커밋 안 함).
 
 ---
 
@@ -107,9 +110,14 @@ ttakdomyeon/
 ├─ resource/
 │  ├─ fonts/                   원본 TTF (public으로 복사됨)
 │  └─ licenses/OFL-1.1.txt
+├─ patches/
+│  ├─ dxf-viewer-1.0.51/       dxf-viewer 원본 수정 파일(MPL-2.0 고지용 소스) — src/ 5개 파일
+│  └─ dxf-viewer-1.0.51.diff   사람이 읽는 unified diff
 ├─ scripts/
+│  ├─ apply-patches.mjs        위 패치를 node_modules/dxf-viewer 로 복사(postinstall·build 전)
 │  ├─ prepare-assets.mjs       자산 복사·생성
 │  ├─ gen-sample-dxf.mjs       내장 샘플 배관 평면 DXF 생성기
+│  ├─ gen-stress-dxf.mjs       재현 픽스처(XCLIP·MINSERT·135레이어·수만 엔티티) 생성기
 │  ├─ postbuild-sw.mjs         dist/sw.js 프리캐시 Service Worker 생성
 │  └─ make-icons.py            PWA 아이콘 생성
 ├─ src/
@@ -119,9 +127,10 @@ ttakdomyeon/
 │  ├─ types.ts
 │  ├─ styles.css               모바일 우선 · 다크/라이트 테마
 │  ├─ lib/
-│  │  ├─ useDxfViewer.ts       DxfViewer 생성·테마 배경
+│  │  ├─ useDxfViewer.ts       DxfViewer 생성·테마 배경·렌더러 픽셀 비율 상한(setViewerPixelRatio)
 │  │  ├─ storage.ts            기기 내부 보관함(IndexedDB `ttakdomyeon-local`) — 최근 파일·즐겨찾기·시점/레이어/배경, 상한·정리
-│  │  ├─ dwg.ts                DWG 워커 클라이언트, 텍스트 정리, 스냅/문자 인덱스, 단위 변환
+│  │  ├─ dwg.ts                DWG 워커 클라이언트, 스냅 조회 함수, 단위 변환
+│  │  ├─ dxfScan.ts            DXF 바이트를 직접 훑는 경량 스캐너 — 스냅/문자 인덱스 지연 생성, 헤더 빠른 읽기
 │  │  ├─ encoding.ts           UTF-8 / $DWGCODEPAGE / EUC-KR 판별, 시그니처 검사
 │  │  └─ pwa.ts                Service Worker 등록(프로덕션·비 Capacitor만)
 │  ├─ workers/
@@ -133,8 +142,8 @@ ttakdomyeon/
 │     ├─ Sheet.tsx  LayersSheet.tsx  SearchSheet.tsx  Modal.tsx  InfoModal.tsx
 │     ├─ Promo.tsx             딱공수 ① 미니 배너 · ② 초슬림 바 · ③ 정보 카드 · 소개 팝업 · 스토어 안내
 │     └─ Icons.tsx
-├─ e2e/verify.mjs              122개 체크 실측 스크립트
-├─ test-fixtures/              공개 테스트 DWG 3종 + EUC-KR DXF + 잘못된 파일 (e2e용, dist 미포함)
+├─ e2e/verify.mjs              149개 체크 실측 스크립트
+├─ test-fixtures/              공개 테스트 DWG 3종 + EUC-KR DXF + 잘못된 파일 + 생성 픽스처(xclip-basic·stress-135layers, e2e용·gitignored·dist 미포함)
 ├─ LICENSE                     GPL-3.0 전문
 ├─ THIRD-PARTY-NOTICES.md
 └─ dist/                       npm run build 산출물 (정적 호스팅 그대로 가능)
@@ -149,7 +158,9 @@ ttakdomyeon/
    `createModule({ locateFile })` → `FS.writeFile` → `dwg_write_dxf(in, out)` → DXF 바이트 반환. (WASM 메모리 내부에서만 처리)
 3. **인코딩 판별**: BOM → UTF-8 엄격 디코딩 → `$DWGCODEPAGE` 매핑 → euc-kr 기본.
 4. **렌더**: `dxf-viewer` 워커(`src/workers/dxf.worker.ts`)가 DXF 파싱·장면 생성 → 메인 스레드 WebGL 렌더.
-   `retainParsedDxf: true`로 파싱 결과를 받아 스냅 포인트(끝점·중점·중심)와 문자 목록을 만든다.
+   **v2.1**: `retainParsedDxf: false` — 거대한 parsedDxf 객체를 워커→메인으로 복사하지 않는다. 엔티티/문자 수는 씬을 만들며 센 값(`viewer.GetStats()`)을 쓰고, 헤더($ACADVER/$INSUNITS)는 DXF 앞부분에서 읽는다.
+   스냅 인덱스(끝점·중점·중심)와 문자 인덱스는 보관한 **DXF 바이트**에서 `src/lib/dxfScan.ts` 로 **필요할 때만**(측정 모드 첫 진입 / 검색 시트 첫 열기) 청크 단위로 생성한다.
+   `dxf-viewer` 는 `patches/dxf-viewer-1.0.51` 패치로 XCLIP(SPATIAL_FILTER) 클리핑·MINSERT·텍스트 높이 0 폴백을 적용해 쓴다.
 5. 네트워크 요청은 **같은 출처의 정적 자산뿐**(폰트·WASM·샘플·SW). 외부 CDN·분석·광고 스크립트 없음.
 6. **보관함 저장(선택)**: 연 도면을 성공적으로 그린 뒤 원본 바이트를 `IndexedDB(ttakdomyeon-local)`의 `blob` 스토어에 저장하고,
    목록·시점/레이어/배경은 작은 `meta` 스토어에 따로 둡니다. 파일 내용 해시(SHA-256)로 중복을 판별하고, 상한을 넘으면 즐겨찾기가 아닌 오래된 항목부터 정리합니다.
@@ -208,7 +219,9 @@ npx cap open android     # Android Studio에서 APK/AAB 빌드
   (샘플 도면은 중심선 점선을 짧은 선분으로 직접 그려 표현했습니다.)
 - **미지원/미검증 엔티티**: XREF, IMAGE/OLE, 3D 솔리드·ACIS(REGION/3DSOLID), 일부 동적 블록. DIMENSION은 선형 치수 위주로만 렌더.
 - **한글 실무 DWG 미검증**: DWG 변환은 공개 테스트 DWG 3종으로 검증했고(아래 표), 한글 텍스트는 DXF(UTF-8·CP949)로 검증했습니다. R2000(ANSI_949) 또는 R2007+ 유니코드 **한글 DWG 실물 도면**으로 추가 확인이 필요합니다.
-- **대형 도면**: 파싱·장면 준비는 워커에서 하지만, 스냅/문자 인덱스는 메인 스레드에서 생성(수만 엔티티까지는 수백 ms 수준 추정). 수십 MB 도면·메모리 한계는 실측 전이며, 어떤 도면이든 브라우저 탭 메모리 한도에 종속됩니다.
+- **대형 도면(v2.1)**: 파싱·장면 준비는 워커에서 하고, 스냅/문자 인덱스는 측정·검색을 처음 쓸 때만 원본 DXF 바이트에서 만든다(23만 엔티티 기준 스냅 ~0.4초 · 문자 ~0.2초, PC/헤드리스 실측). 그래도 20MB급 DWG는 DXF로 바꾸면 수십~수백 MB이고 **장면 업로드·렌더 비용은 GPU 성능에 좌우**되므로, 어떤 도면이든 브라우저 탭 메모리 한도에 종속됩니다. 모바일 DPR 3에서는 렌더러 픽셀 비율을 도면 크기에 따라 2(소형) / 1.25(6만 엔티티 초과)로 제한합니다.
+- **XCLIP 한계(v2.1)**: `SPATIAL_FILTER` 의 평면(XY) 경계만 지원합니다. **반전 클립(Invert clip)은 지원하지 않아 클립을 적용하지 않고 그대로 그립니다**(DXF에는 표준 그룹코드가 없고 AutoCAD는 별도 XRECORD에 기록). 앞/뒤 깊이 클립은 무시합니다. 클립은 최상위 INSERT 에만 적용되고, 블록 안에 중첩된 클립 INSERT 는 클립하지 않습니다. 클립된 블록은 인스턴싱 대신 클립된 지오메트리로 펼쳐 그리므로 같은 블록을 크게 배열한 경우 메모리가 늘 수 있습니다.
+- **libredwg DXF 출력 한계**: XCLIP 은 DWG의 확장 사전(`ACAD_XDICTIONARY → ACAD_FILTER → SPATIAL → SPATIAL_FILTER`)이 `dwg_write_dxf` 결과에 그대로 실려야 동작합니다. LibreDWG 의 `SPATIAL_FILTER`·확장 사전 출력은 소스상 지원되지만, **원본 21MB 현장 DWG 파일이 없어 실제 파일로 끝까지 확인하지는 못했습니다**(재현 DXF 픽스처로만 검증).
 - 측정 스냅은 모델 공간의 LINE/LWPOLYLINE/POLYLINE/ARC/CIRCLE/SPLINE/INSERT/POINT 등 기본 엔티티만 대상(블록 내부 지오메트리·해치 경계 제외).
 - 문자 검색은 위치 이동만 하며 결과 목록을 도면 위에 상시 표시하지는 않습니다(3초 원형 강조).
 - DWG 변환 실패(손상/미지원 버전) 시 대체 뷰어 없이 오류 안내만 표시.
@@ -221,6 +234,48 @@ npx cap open android     # Android Studio에서 APK/AAB 빌드
 
 ---
 
+## v2.1 긴급 수정 (2026-12-29) — 현장 21MB DWG 신고 증상의 근본 원인
+
+사용자가 실제 현장 DWG(21MB · 레이어 135개)를 열었을 때 **도각 밖으로 그리드 선 (10)~(54)와 원형 버블 A·B·C가 수배~수십 배 거대하게 튀어나와 화면을 덮고, 매우 느리고 버벅이는** 증상을 신고해 `node_modules/dxf-viewer`(v1.0.51)와 `libredwg-web` 소스를 직접 열어 조사했습니다.
+
+### 소스에서 확인한 실제 결함과 수정 (`patches/dxf-viewer-1.0.51/`)
+
+| 위치 | 확인한 결함 | 수정 |
+| --- | --- | --- |
+| `src/parser/DxfParser.js` `_parse()` — 섹션 분기 (HEADER/BLOCKS/ENTITIES/TABLES만 처리, OBJECTS는 `Skipping section` 로그 후 무시) | **XCLIP(`SPATIAL_FILTER`) 전혀 미지원** — OBJECTS 섹션의 필터 정의를 읽지 않음 | OBJECTS 섹션에서 DICTIONARY 항목(3/350/360)과 SPATIAL_FILTER(70·10/20 경계·71 사용·40×24 행렬·210 방향)만 경량 파싱해 `dxf.objects` 로 보관 |
+| `src/parser/ParseHelpers.js` `checkCommonEntityProperties()` — 86~130행의 그룹코드 switch에 `102`/`360` 처리 없음 | INSERT의 확장 사전 손잡이(`102 {ACAD_XDICTIONARY 360 … }`)를 버려서, 필터가 있어도 어느 INSERT의 클립인지 연결 불가 | `{ACAD_XDICTIONARY` 다음의 `360` 을 `entity.xdicHandle` 로 기록 |
+| `src/DxfScene.js` `_ProcessInsert()` (구 1786~1841행) — 상단에 `//XXX grid instancing not supported yet` 주석, 본문은 복사본 1개만 그림 | `insert.js` 는 70/71/44/45(`columnCount/rowCount/columnSpacing/rowSpacing`)를 파싱하지만 **MINSERT 배열이 전혀 그려지지 않음**(첫 칸만 보임) | 열×행 변환(회전된 축 방향 간격, 스케일 비적용)을 인스턴스 변환·평탄화·경계 상자에 모두 반영, 블록 사용 횟수도 복사본 수만큼 등록 |
+| `src/DxfScene.js` `_ProcessInsert()` — 클립 개념 자체가 없음 | **XCLIP 이 무시되어 잘려야 할 대형 블록/외부참조(그리드 마스터 블록 등) 전체가 그대로 그려져** 도각 밖으로 거대한 그리드 선·버블이 쏟아지고 다른 시트를 덮음(신고 스크린샷의 주원인) | `_BuildClipMap()`/`_CreateClip()` 로 INSERT→`ACAD_FILTER`→`SPATIAL`→`SPATIAL_FILTER` 를 연결, 경계를 역행렬(`x'=m0x+m1y+m3, y'=m4x+m5y+m7`)로 블록 좌표로 옮긴 뒤(2점이면 사각형으로 확장) `_ProcessClippedInsert()` 가 선분(폴리곤 클립)·삼각형(글리프·솔리드·해치: 볼록 조각별 Sutherland–Hodgman, 오목 경계는 earcut 분할)·점을 클립해 별도 배치로 기록. 클립 없는 같은 블록의 다른 INSERT 는 그대로 둠. 클립된 블록은 장면 경계도 클립된 정점으로 계산 |
+| `src/DxfScene.js` `_GetBatch()`/`_BuildScene()` — 블록 정의 배치를 항상 직렬화 | 클립으로만 쓰이는 거대 블록의 정의 배치가 쓰이지도 않고 워커→메인으로 전송됨 | `_PruneUnusedBlockBatches()` 로 미사용·평탄화된 블록 정의 배치를 직렬화 전에 제거 |
+| `src/DxfScene.js` `_DecomposeText()` `fontSize: entity.textHeight ?? (fixedHeight ?? 1)` | TEXT 높이 40 이 `0` 으로 오면 스타일 고정 높이를 쓰지 않고 0 크기로 붕괴(`??` 는 0을 통과) | 높이 ≤0 이면 스타일 고정 높이, 그것도 없으면 1 로 폴백. ATTRIB 도 높이/배율 0 방어 |
+| `src/DxfScene.js` `Build()` — 엔티티/문자 수를 알 방법이 parsedDxf 뿐 | `retainParsedDxf` 로 거대 parsedDxf 를 유지해야 개수 표시 가능 | `scene.entityCount/textCount` 를 Build 중 계산, `DxfViewer.GetStats()` 로 노출 |
+| `src/DxfScene.js` `GetInsertionTransform()` — `this.origin = block.data.position` 에 `CheckFinitePoint` | (잠재) BLOCK 에 기준점 10 이 없으면 그 블록의 INSERT 전체가 malformed 로 건너뛰어짐 | 확인 결과 libredwg·ezdxf 모두 10/20/30 을 항상 써서 실측 결함은 아님 — 코드 유지 |
+
+**dxf-viewer v1.0.51 에서 이미 정상 동작하던 것(수정 불필요 확인)**: `60=1` 숨김 엔티티(`ParseHelpers.checkCommonEntityProperties` case 60 → `entity.hidden` → `_FilterEntity`), 동결 레이어(70 bit1 → `layer.frozen` → 장면에서 제외), 꺼진 레이어(62<0 → `visible:false` 기본 숨김), 중첩 INSERT 행렬 곱(블록 기준점·음수 스케일·회전 포함), 블록 기준점(basePoint) 빼기, 음수 스케일 미러, OCS 압출 방향, `ATTDEF` 미표시·`ATTRIB` 표시.
+
+### 대형 도면 지연 인덱스 · 렌더 부하 (앱 코드)
+
+- **열 때 만들지 않는다**: 기존 `App.tsx` 는 `retainParsedDxf: true` 로 워커가 파싱한 전체 JS 객체(수십만 엔티티)를 메인 스레드로 구조화 복사한 뒤, `buildIndices()` 로 스냅 인덱스와 문자 목록을 **열 때 무조건** 만들었습니다.
+  v2.1 은 `retainParsedDxf: false`, 엔티티/문자 수는 `viewer.GetStats()`, 헤더는 `readDxfHeaderQuick()`, 인덱스는 원본 DXF 바이트를 직접 훑는 `src/lib/dxfScan.ts` 가 **측정 모드 첫 진입 / 검색 시트 첫 열기** 때만 청크(2만 엔티티마다 이벤트 루프 양보)로 생성하며 진행률을 표시합니다.
+- **레이어 검색**: `LayersSheet` 상단에 검색 인풋과 `검색 결과만 켜기/끄기` 버튼을 추가(135개 레이어 도면 대응).
+- **픽셀 비율 상한**: `dxf-viewer` 는 `renderer.setPixelRatio(window.devicePixelRatio)` 로 모바일 DPR 3 그대로 캔버스를 만듭니다. `setViewerPixelRatio()` 로 최대 2(소형 도면) / 1.25(6만 엔티티 초과) 로 제한합니다.
+- **프로모션 문구**: 딱공수 소개 팝업 기능 불릿을 사용자 확정 4줄로 교체(연간 달력·로컬 백업 제거, "광고 없음" 표현 없음).
+
+### 실측 (같은 환경·같은 픽스처, 변경 전 v2 빌드 vs v2.1 빌드, Playwright headless Chromium + SwiftShader)
+
+| 지표 | v2 (변경 전) | v2.1 (변경 후) |
+| --- | --- | --- |
+| `xclip-basic.dxf` 모델 경계 | minX 100 · maxX **130,100** · maxY **7,000** (클립 무시 + MINSERT 1개) | minX 100 · maxX **131,000**(4열 MINSERT 8개) · maxY **6,100**(회전·스케일 INSERT 클립) |
+| `stress-135layers.dxf` (135레이어 · 27,228 엔티티 · 3.8MB) 경계 | minX **-2,400** · maxX **179,571** (거대 그리드가 도각·시트 밖까지) | minX **0** · maxX **127,010** (클립 후 시트 줄 끝) |
+| 같은 도면 로드 `loadMs` / 메인스레드 long task 합 | 823ms / 146ms (최대 83ms) | 885ms / 64ms (최대 64ms) — 열 때 인덱스 0회 |
+| 열기 직후 스냅/문자 인덱스 | 즉시 84,038 / 5,001 생성 | **없음**(지연) → 측정 첫 진입 88ms · 검색 첫 열기 26ms |
+| `stress-270k.dxf` (135레이어 · 232,028 엔티티 · 31.8MB, DPR 3) 로드 | 24,162ms · JS 힙 **215MB** · 캔버스 버퍼 **7.5MPx**(ratio 3) | 22,742ms · JS 힙 **104MB**(-52%) · 캔버스 버퍼 **1.3MPx**(ratio 1.25, -83%) |
+| 같은 도면 스냅/문자 지연 생성 | (열 때 이미 생성) | 840,087 포인트 402ms · 10,001건 202ms, 진행률 표시 |
+
+> 헤드리스 환경은 GPU 대신 소프트웨어(SwiftShader)로 1,100만 정점을 화면에 올리느라 로드 시간 대부분이 GPU 업로드에서 나옵니다. 그래서 로드 시간 차이는 작게 보이지만, 실제 기기에서는 (1) 열 때 메인 스레드를 막던 구조화 복사+인덱스 생성이 사라지고, (2) JS 힙과 캔버스 버퍼가 위 표만큼 줄며, (3) 잘못 그려지던 거대 XCLIP 블록이 사라집니다. **원본 21MB DWG 파일은 이 작업 환경에 없어 실물로는 실측하지 못했습니다** — 같은 패턴(135레이어·거대 그리드 블록 XCLIP·MINSERT·비영점 기준점·0.1/10/-1 스케일·회전·중첩 INSERT·60=1·동결/꺼진 레이어·수천 TEXT/CIRCLE)을 모사한 재현 픽스처로 검증했습니다.
+
+---
+
 ## 라이선스 · 고지
 
 - 이 프로젝트: **GPL-3.0-or-later** — `LICENSE` (전문)
@@ -230,12 +285,13 @@ npx cap open android     # Android Studio에서 APK/AAB 빌드
 
 ---
 
-## 검증 결과 (2026-12-29, `npm run verify`)
+## 검증 결과 (2026-12-29 v2.1, `npm run verify`)
 
-- **122 / 122 체크 통과**, 콘솔 에러 0 · 페이지 에러 0 · 실패 요청 0 · HTTP 4xx/5xx 0 · 외부 도메인 요청 0 · POST/PUT 0
+- **149 / 149 체크 통과**, 콘솔 에러 0 · 페이지 에러 0 · 실패 요청 0 · HTTP 4xx/5xx 0 · 외부 도메인 요청 0 · POST/PUT 0
+- v2.1 신규 27개: 지연 스냅·문자 인덱스(열기 직후 idle → 측정/검색 첫 사용 때 생성, 84,038 포인트·5,001건) / `xclip-basic.dxf` 로 XCLIP(정면·회전 90°·스케일 2) 경계 밖 정점 0 · 같은 블록의 클립 없는 두 번째 INSERT 는 전체 표시 · MINSERT 4×2열 · basePoint(1000,2000)+스케일 0.1/10/거울(-1)/회전 90 · 중첩 INSERT · hidden(60=1)·동결 레이어 미표시 · 꺼진 레이어(X-OFF) 기본 숨김 · ATTRIB 문자 검색 / `stress-135layers.dxf` 135레이어(동결 1 제외 134)·27,228 엔티티·문자 5,001·거대 그리드 XCLIP 경계(maxX 179,571→127,010) · 레이어 검색(`X-OFF` 1개, `S-STR-01` 10개, 결과만 켜기/끄기) · “A동” 검색 / 딱공수 팝업 확정 4줄 문구 + “연간 달력·로컬 백업·광고 없음” 없음
 - 기존 64개: 샘플 DXF 렌더(한글 라벨·치수·5개 레이어) / 레이어 OFF·ON·전체 끄기·켜기(픽셀 단위 비교) / 측정 2점 스냅 `5,000.0 mm` → `5.000 m` → `196.85 in` / 검정↔흰색 배경 / 문자 검색 / 정보 모달 / 딱공수 3곳 홍보 + 스토어 준비 중 안내 / 초슬림 바 세션 숨김 / 드래그&드롭 / EUC-KR DXF / 실제 DWG 3종 / 오류 처리 / Service Worker 활성화·오프라인 새로고침·오프라인 샘플 열기 / 390×844 모바일 레이아웃.
 - 신규 58개: 샘플 도면 테두리 여백 실측(PC 1440×900 흰 배경 상하 약 6.8% · 모바일 390×844 좌우 약 6.8%) / 보관함 빈 화면·저장 0개 안내 / 로컬 DXF·실제 DWG(`example_2007.dwg`) IndexedDB 자동 저장(원본 바이트 크기 일치) / `bad.dwg`·`.txt`·샘플 미저장 / 새로고침 후 보관함에 연 파일 2개 노출 / ★ 즐겨찾기 토글·상단 고정·새로고침 유지 / 같은 파일 재열기 시 중복 없이 `lastOpenedAt`만 갱신 / **오프라인에서 보관함 행 클릭 → 실제 캔버스 렌더** / 도면 화면 ★·보관함 버튼(390 겹침 0) / 레이어 OFF + 배경 전환 + 줌/팬 → 디바운스 저장 → 새로고침 후 레이어·배경·카메라 복원 / 보관함 시트에서 다른 저장 도면으로 전환·★ 토글·개별 `×` 삭제 / 자동 저장 OFF 시 미저장·다시 ON / 정보 모달 보관함 섹션(스위치·용량·모두 지우기·대형 도면 한계 안내) / `전체 비우기` 확인 모달(취소·확인) / 12개 저장 시도 → 최대 10개 유지 + 즐겨찾기 보존 + 오래된 비즐겨찾기 정리 / 상한 상수(파일당 150MB · 합계 500MB · 10개) / 150MB 초과 거부(`too-large`) / `QuotaExceededError` 처리 / 파일 상한 초과 토스트 / 외부 요청 0 · POST/PUT 0 · 콘솔/페이지 에러 0.
-- 검수 스크린샷: `downloads/ttakdomyeon-v2-mobile-recent.png`, `ttakdomyeon-v2-mobile-viewer.png`, `ttakdomyeon-v2-desktop-light.png`, `ttakdomyeon-v2-recent-sheet.png`
+- 검수 스크린샷: `downloads/ttakdomyeon-v2-mobile-recent.png`, `ttakdomyeon-v2-mobile-viewer.png`, `ttakdomyeon-v2-desktop-light.png`, `ttakdomyeon-v2-recent-sheet.png`, **`ttakdomyeon-v2-stress-after-fit.png`**(픽스처 수정 후) — 수정 전 비교는 `ttakdomyeon-v2-stress-before-fit.png`, 레이어 검색창은 `.e2e-out/layers-search-135.png`
 
 | DWG 픽스처 | 버전 | 엔티티 | DWG→DXF | 로드 결과 |
 | --- | --- | --- | --- | --- |

@@ -1,0 +1,834 @@
+diff -ruN a/src/DxfScene.js b/src/DxfScene.js
+--- a/src/DxfScene.js	2026-12-29 11:33:05.514076172 +0900
++++ b/src/DxfScene.js	2026-12-29 11:35:46.218082950 +0900
+@@ -88,6 +88,173 @@
+     return vertices.map(v => new Vector2(v.x, v.y).applyMatrix3(transform))
+ }
+ 
++/* ---------------------------------------------------------------------------------------------
++ * XCLIP (SPATIAL_FILTER) clipping helpers.
++ *
++ * A clipped block reference is clipped in its own block coordinates against the clip polygon
++ * (the SPATIAL_FILTER boundary mapped through the stored inverse insert matrix). Line segments
++ * are split into the parts inside the polygon; triangles (solid fills, text glyphs, 3DFACE) are
++ * clipped with Sutherland-Hodgman against a convex piece, and a concave boundary is triangulated
++ * with earcut first so several convex pieces are clipped. Points are kept when inside.
++ * -------------------------------------------------------------------------------------------*/
++
++function PolygonSignedArea(poly) {
++    let area = 0
++    for (let i = 0, n = poly.length; i < n; i++) {
++        const a = poly[i], b = poly[(i + 1) % n]
++        area += a.x * b.y - b.x * a.y
++    }
++    return area / 2
++}
++
++function IsConvexPolygon(poly) {
++    const n = poly.length
++    if (n < 3) {
++        return false
++    }
++    let sign = 0
++    for (let i = 0; i < n; i++) {
++        const a = poly[i], b = poly[(i + 1) % n], c = poly[(i + 2) % n]
++        const cross = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x)
++        if (Math.abs(cross) < 1e-12) {
++            continue
++        }
++        const s = cross > 0 ? 1 : -1
++        if (sign === 0) {
++            sign = s
++        } else if (sign !== s) {
++            return false
++        }
++    }
++    return sign !== 0
++}
++
++function PointInPolygon(poly, x, y) {
++    let inside = false
++    const n = poly.length
++    for (let i = 0, j = n - 1; i < n; j = i++) {
++        const xi = poly[i].x, yi = poly[i].y, xj = poly[j].x, yj = poly[j].y
++        /* A point on an edge counts as inside, so lines lying on the clip border survive. */
++        const cross = (xj - xi) * (y - yi) - (yj - yi) * (x - xi)
++        if (Math.abs(cross) <= 1e-9 * (1 + Math.abs(xi) + Math.abs(yi)) &&
++            x >= Math.min(xi, xj) - 1e-9 && x <= Math.max(xi, xj) + 1e-9 &&
++            y >= Math.min(yi, yj) - 1e-9 && y <= Math.max(yi, yj) + 1e-9) {
++            return true
++        }
++        if (((yi > y) !== (yj > y)) &&
++            (x < (xj - xi) * (y - yi) / (yj - yi) + xi)) {
++            inside = !inside
++        }
++    }
++    return inside
++}
++
++/** Emit the sub-segments of segment (x1,y1)-(x2,y2) that lie inside poly. */
++function ClipSegmentToPolygon(poly, x1, y1, x2, y2, emit) {
++    const dx = x2 - x1, dy = y2 - y1
++    if (dx === 0 && dy === 0) {
++        if (PointInPolygon(poly, x1, y1)) {
++            emit(x1, y1, x2, y2)
++        }
++        return
++    }
++    const ts = [0, 1]
++    const n = poly.length
++    for (let i = 0; i < n; i++) {
++        const a = poly[i], b = poly[(i + 1) % n]
++        const ex = b.x - a.x, ey = b.y - a.y
++        const den = dx * ey - dy * ex
++        if (Math.abs(den) < 1e-15) {
++            continue
++        }
++        const px = a.x - x1, py = a.y - y1
++        const t = (px * ey - py * ex) / den
++        const u = (px * dy - py * dx) / den
++        if (t > 0 && t < 1 && u >= -1e-12 && u <= 1 + 1e-12) {
++            ts.push(t)
++        }
++    }
++    ts.sort((a, b) => a - b)
++    let prev = ts[0]
++    for (let i = 1; i < ts.length; i++) {
++        const t = ts[i]
++        if (t - prev > 1e-12) {
++            const tm = (prev + t) / 2
++            if (PointInPolygon(poly, x1 + dx * tm, y1 + dy * tm)) {
++                emit(x1 + dx * prev, y1 + dy * prev, x1 + dx * t, y1 + dy * t)
++            }
++        }
++        prev = t
++    }
++}
++
++/** Sutherland-Hodgman clip of a convex subject polygon against a convex clip polygon. */
++function ClipConvexPolygon(subject, clip) {
++    let output = subject
++    const sign = PolygonSignedArea(clip) >= 0 ? 1 : -1
++    for (let i = 0; i < clip.length && output.length > 0; i++) {
++        const a = clip[i], b = clip[(i + 1) % clip.length]
++        const ex = b.x - a.x, ey = b.y - a.y
++        const inside = p => sign * (ex * (p.y - a.y) - ey * (p.x - a.x)) >= -1e-12
++        const intersect = (p, q) => {
++            const dx = q.x - p.x, dy = q.y - p.y
++            const den = dx * ey - dy * ex
++            if (Math.abs(den) < 1e-18) {
++                return q
++            }
++            const t = ((a.x - p.x) * ey - (a.y - p.y) * ex) / den
++            return {x: p.x + dx * t, y: p.y + dy * t}
++        }
++        const input = output
++        output = []
++        let prev = input[input.length - 1]
++        let prevIn = inside(prev)
++        for (let k = 0; k < input.length; k++) {
++            const cur = input[k]
++            const curIn = inside(cur)
++            if (curIn) {
++                if (!prevIn) {
++                    output.push(intersect(prev, cur))
++                }
++                output.push(cur)
++            } else if (prevIn) {
++                output.push(intersect(prev, cur))
++            }
++            prev = cur
++            prevIn = curIn
++        }
++    }
++    return output
++}
++
++/** Convex pieces a clip polygon is made of: itself when convex, earcut triangles otherwise. */
++function ClipPolygonPieces(poly) {
++    if (IsConvexPolygon(poly)) {
++        return [poly]
++    }
++    const flat = []
++    for (const p of poly) {
++        flat.push(p.x, p.y)
++    }
++    const idx = earcut(flat)
++    const pieces = []
++    for (let i = 0; i + 2 < idx.length; i += 3) {
++        pieces.push([poly[idx[i]], poly[idx[i + 1]], poly[idx[i + 2]]])
++    }
++    return pieces
++}
++
++/** Emit the triangles of triangle (a,b,c) inside the clip polygon (list of convex pieces). */
++function ClipTriangleToPolygon(clip, ax, ay, bx, by, cx, cy, emit) {
++    const subject = [{x: ax, y: ay}, {x: bx, y: by}, {x: cx, y: cy}]
++    for (const piece of clip.pieces) {
++        const out = ClipConvexPolygon(subject, piece)
++        for (let i = 1; i + 1 < out.length; i++) {
++            emit(out[0].x, out[0].y, out[i].x, out[i].y, out[i + 1].x, out[i + 1].y)
++        }
++    }
++}
++
+ /** @param {{x: number, y: number}} a
+  * @param {{x: number, y: number}} b
+  * @param {{x: number, y: number}} c
+@@ -150,6 +317,15 @@
+         this.numEntitiesFiltered = 0
+         /* Entities dropped because they are malformed, see _ProcessDxfEntity(). */
+         this.numEntitiesSkipped = 0
++        /* XCLIP (SPATIAL_FILTER): indexed by upper-case INSERT handle. Built in Build(). */
++        this.clips = new Map()
++        /* Names of blocks that are referenced at least once by an unclipped INSERT. Block
++         * definition batches of any other block (only ever used through a clipped INSERT) are
++         * dropped before serialization instead of being transferred to the main thread unused.
++         */
++        this.usedBlocks = new Set()
++        this.numTopEntities = 0
++        this.numTextEntities = 0
+     }
+ 
+     /** Build the scene from the provided parsed DXF.
+@@ -199,6 +375,8 @@
+                 this.blocks.set(block.name, new Block(block))
+             }
+         }
++        this.numTopEntities = Array.isArray(dxf.entities) ? dxf.entities.length : 0
++        this.clips = this._BuildClipMap(dxf)
+ 
+         this.textRenderer = new TextRenderer(fontFetchers, this.options.textOptions)
+         this.hasMissingChars = false
+@@ -212,7 +390,15 @@
+             if (entity.type === "INSERT") {
+                 this.inserts.set(entity.handle, entity)
+                 const block = this.blocks.get(entity.name)
+-                block?.RegisterInsert(entity)
++                if (block) {
++                    /* MINSERT draws columnCount x rowCount copies of the block: count them all so
++                     * SetFlatten() does not flatten a block drawn a thousand times.
++                     */
++                    const copies = this._InsertCopies(entity)
++                    for (let i = 0; i < copies; i++) {
++                        block.RegisterInsert(entity)
++                    }
++                }
+ 
+             } else if (entity.type == "DIMENSION") {
+                 if ((entity.block ?? null) !== null) {
+@@ -243,6 +429,10 @@
+                 this.numEntitiesFiltered++
+                 continue
+             }
++            if ((entity.type === "TEXT" || entity.type === "MTEXT" || entity.type === "ATTRIB" ||
++                 entity.type === "DIMENSION") && String(entity.text ?? "").trim() !== "") {
++                this.numTextEntities++
++            }
+             this._ProcessDxfEntity(entity)
+         }
+         console.log(`${this.numEntitiesFiltered} entities filtered`)
+@@ -250,12 +440,14 @@
+             console.warn(`${this.numEntitiesSkipped} malformed entities skipped`)
+         }
+ 
++        this._PruneUnusedBlockBatches()
+         this.scene = this._BuildScene()
+ 
+         delete this.batches
+         delete this.layers
+         delete this.blocks
+         delete this.textRenderer
++        delete this.clips
+     }
+ 
+     /** @returns {boolean} False to suppress the specified entity, true to permit rendering. */
+@@ -799,7 +991,7 @@
+ 
+         yield* this.textRenderer.Render({
+             text: ParseSpecialChars(entity.text),
+-            fontSize: entity.textHeight * entity.scale,
++            fontSize: (entity.textHeight > 0 ? entity.textHeight : 1) * (entity.scale || 1),
+             startPos: entity.startPoint,
+             endPos: entity.endPoint,
+             rotation: entity.rotation,
+@@ -857,6 +1049,10 @@
+             name: POINT_SHAPE_BLOCK_NAME,
+             position: {x: 0, y: 0}
+         })
++        /* The point shape block is instanced from POINT_INSTANCE batches, never through
++         * _ProcessInsert(); keep its definition batches from being pruned as unused.
++         */
++        this.usedBlocks.add(POINT_SHAPE_BLOCK_NAME)
+         /* Fix block origin at zero. */
+         this.pointShapeBlock.offset = new Vector2(0, 0)
+         const blockCtx = this.pointShapeBlock.DefinitionContext()
+@@ -995,9 +1191,15 @@
+         const color = this._GetEntityColor(entity, blockCtx)
+         const style = this._GetEntityTextStyle(entity)
+         const fixedHeight = style?.fixedTextHeight === 0 ? null : style?.fixedTextHeight
++        /* A TEXT entity whose height (group 40) is missing or 0 takes the height fixed in its
++         * text style; only when there is none either fall back to 1 drawing unit. `??` alone
++         * passed a literal 0 through and the text collapsed to nothing.
++         */
++        const entityHeight = Number(entity.textHeight)
++        const fontSize = entityHeight > 0 ? entityHeight : (fixedHeight > 0 ? fixedHeight : 1)
+         yield* this.textRenderer.Render({
+             text: ParseSpecialChars(entity.text),
+-            fontSize: entity.textHeight ?? (fixedHeight ?? 1),
++            fontSize,
+             startPos: entity.startPoint,
+             endPos: entity.endPoint,
+             rotation: entity.rotation,
+@@ -1814,29 +2016,68 @@
+             return
+         }
+ 
++        /* XCLIP: an INSERT whose extension dictionary holds an enabled SPATIAL_FILTER only shows
++         * the part of the block inside the clipping polygon. The regular instancing path below
++         * draws the whole block, so clipped references are clipped per instance instead.
++         */
++        const clip = this.clips.get(String(entity.handle ?? "").trim().toUpperCase())
++        if (clip) {
++            this._ProcessClippedInsert(entity, block, clip)
++            return
++        }
++
++        this.usedBlocks.add(entity.name)
+         const layer = this._GetEntityLayer(entity, null)
+         const color = this._GetEntityColor(entity, null)
+         const lineType = this._GetLineType(entity, null, null)
+-        const transform = block.InstantiationContext().GetInsertionTransform(entity)
++        const baseTransform = block.InstantiationContext().GetInsertionTransform(entity)
+ 
+         /* Update bounding box and origin with transformed block bounds corner points. */
+         const bounds = block.bounds
+-        this._UpdateBounds(new Vector2(bounds.minX, bounds.minY).applyMatrix3(transform))
+-        this._UpdateBounds(new Vector2(bounds.maxX, bounds.maxY).applyMatrix3(transform))
+-        this._UpdateBounds(new Vector2(bounds.minX, bounds.maxY).applyMatrix3(transform))
+-        this._UpdateBounds(new Vector2(bounds.maxX, bounds.minY).applyMatrix3(transform))
+-
+-        MatrixTranslate(transform, -this.origin.x, -this.origin.y)
+-        //XXX grid instancing not supported yet
+-        if (block.flatten) {
+-            for (const batch of block.batches) {
+-                this._FlattenBatch(batch, layer, color, lineType, transform)
++        this._UpdateBounds(new Vector2(bounds.minX, bounds.minY).applyMatrix3(baseTransform))
++        this._UpdateBounds(new Vector2(bounds.maxX, bounds.maxY).applyMatrix3(baseTransform))
++        this._UpdateBounds(new Vector2(bounds.minX, bounds.maxY).applyMatrix3(baseTransform))
++        this._UpdateBounds(new Vector2(bounds.maxX, bounds.minY).applyMatrix3(baseTransform))
++
++        /* MINSERT (columnCount x rowCount): the parser already reads groups 70/71/44/45, but the
++         * grid was ignored ("XXX grid instancing not supported yet"), so only one cell appeared.
++         * Array spacing is measured along the INSERT's rotated X/Y axes, unscaled.
++         */
++        const columns = Math.max(1, Math.min(1000, Math.floor(Number(entity.columnCount) || 1)))
++        const rows = Math.max(1, Math.min(1000, Math.floor(Number(entity.rowCount) || 1)))
++        const colSpacing = Number(entity.columnSpacing) || 0
++        const rowSpacing = Number(entity.rowSpacing) || 0
++        const angle = (Number(entity.rotation) || 0) * Math.PI / 180
++        const cosA = Math.cos(angle), sinA = Math.sin(angle)
++
++        for (let c = 0; c < columns; c++) {
++            for (let r = 0; r < rows; r++) {
++                let transform = baseTransform
++                if (c !== 0 || r !== 0) {
++                    const ox = c * colSpacing, oy = r * rowSpacing
++                    const shiftX = ox * cosA - oy * sinA
++                    const shiftY = ox * sinA + oy * cosA
++                    transform = new Matrix3().copy(baseTransform)
++                    MatrixTranslate(transform, shiftX, shiftY)
++                    this._UpdateBounds(new Vector2(bounds.minX, bounds.minY).applyMatrix3(transform))
++                    this._UpdateBounds(new Vector2(bounds.maxX, bounds.maxY).applyMatrix3(transform))
++                    this._UpdateBounds(new Vector2(bounds.minX, bounds.maxY).applyMatrix3(transform))
++                    this._UpdateBounds(new Vector2(bounds.maxX, bounds.minY).applyMatrix3(transform))
++                }
++                const matrix = new Matrix3().copy(transform)
++                MatrixTranslate(matrix, -this.origin.x, -this.origin.y)
++                //XXX grid instancing not supported yet
++                if (block.flatten) {
++                    for (const batch of block.batches) {
++                        this._FlattenBatch(batch, layer, color, lineType, matrix)
++                    }
++                } else {
++                    const key = new BatchingKey(layer, entity.name, BatchingKey.GeometryType.BLOCK_INSTANCE,
++                                                color, lineType)
++                    const batch = this._GetBatch(key)
++                    batch.PushInstanceTransform(matrix)
++                }
+             }
+-        } else {
+-            const key = new BatchingKey(layer, entity.name, BatchingKey.GeometryType.BLOCK_INSTANCE,
+-                                        color, lineType)
+-            const batch = this._GetBatch(key)
+-            batch.PushInstanceTransform(transform)
+         }
+     }
+ 
+@@ -1861,6 +2102,259 @@
+         batch.Merge(blockBatch, transform)
+     }
+ 
++    /** Number of copies an INSERT draws (MINSERT columnCount x rowCount). */
++    _InsertCopies(entity) {
++        const columns = Math.max(1, Math.min(1000, Math.floor(Number(entity.columnCount) || 1)))
++        const rows = Math.max(1, Math.min(1000, Math.floor(Number(entity.rowCount) || 1)))
++        return columns * rows
++    }
++
++    /** Resolve XCLIP filters for top-level INSERTs from the parsed OBJECTS section.
++     * @param {{}} dxf Parsed DXF file.
++     * @returns {Map<string, {{polygon: Array<{x: number, y: number}>, pieces: Array}>}} Clip per
++     *  upper-case INSERT handle, polygons in block coordinates.
++     */
++    _BuildClipMap(dxf) {
++        const clips = new Map()
++        const objects = dxf.objects
++        if (!objects || !Array.isArray(dxf.entities)) {
++            return clips
++        }
++        const dicts = objects.dictionaries || {}
++        const filters = objects.spatialFilters || {}
++        const norm = h => (h === null || h === undefined ? null : String(h).trim().toUpperCase())
++        for (const entity of dxf.entities) {
++            if (!entity || entity.type !== "INSERT") {
++                continue
++            }
++            const xdic = norm(entity.xdicHandle)
++            if (!xdic) {
++                continue
++            }
++            const xdicEntries = dicts[xdic]
++            if (!xdicEntries) {
++                continue
++            }
++            /* INSERT extension dictionary -> ACAD_FILTER dictionary -> SPATIAL filter object.
++             * Some writers put the filter handle straight into the extension dictionary.
++             */
++            const filterEntry = xdicEntries.ACAD_FILTER ?? xdicEntries.SPATIAL ?? null
++            if (!filterEntry) {
++                continue
++            }
++            let filter = filters[filterEntry] ?? null
++            if (!filter) {
++                const filterEntries = dicts[filterEntry]
++                if (filterEntries) {
++                    const spatial = filterEntries.SPATIAL ?? filterEntries.SPATIAL_FILTER ?? null
++                    filter = spatial ? (filters[spatial] ?? null) : null
++                }
++            }
++            if (!filter) {
++                continue
++            }
++            const clip = this._CreateClip(filter)
++            if (clip) {
++                clips.set(norm(entity.handle), clip)
++            }
++        }
++        return clips
++    }
++
++    /** Build a clip (polygon in block coordinates and its convex pieces) from a SPATIAL_FILTER.
++     * @param {{}} filter Parsed SPATIAL_FILTER object.
++     * @returns {?{polygon: Array<{x: number, y: number}>, pieces: Array}}
++     */
++    _CreateClip(filter) {
++        if (filter.enabled === false || !Array.isArray(filter.matrix) || filter.matrix.length < 24) {
++            return null
++        }
++        const ext = filter.extrusion
++        if (ext && (Math.abs(ext.x ?? 0) > 1e-9 || Math.abs(ext.y ?? 0) > 1e-9 || (ext.z ?? 1) <= 0)) {
++            /* Clip planes other than the drawing XY plane are not supported; leave the reference
++             * unclipped rather than clipping it wrongly.
++             */
++            return null
++        }
++        const m = filter.matrix.slice(-24)
++        /* Inverse insert matrix, file order: x' = m0*x + m1*y + m3, y' = m4*x + m5*y + m7.
++         * It maps the clip boundary (given in WCS when the clip was made) to block coordinates.
++         */
++        const [m0, m1, , m3, m4, m5, , m7] = m
++        const points = filter.boundary
++            .filter(p => Number.isFinite(p?.x) && Number.isFinite(p?.y))
++            .map(p => ({x: m0 * p.x + m1 * p.y + m3, y: m4 * p.x + m5 * p.y + m7}))
++        let polygon
++        if (points.length === 2) {
++            /* A rectangular clip boundary is stored as its two opposite corners. */
++            const a = points[0], b = points[1]
++            polygon = [{x: a.x, y: a.y}, {x: b.x, y: a.y}, {x: b.x, y: b.y}, {x: a.x, y: b.y}]
++        } else if (points.length >= 3) {
++            polygon = points
++        } else {
++            return null
++        }
++        /* Drop repeated consecutive points and a repeated closing point. */
++        const clean = []
++        for (const p of polygon) {
++            if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) {
++                return null
++            }
++            const last = clean[clean.length - 1]
++            if (last && Math.abs(last.x - p.x) < 1e-9 && Math.abs(last.y - p.y) < 1e-9) {
++                continue
++            }
++            clean.push(p)
++        }
++        while (clean.length > 1 &&
++               Math.abs(clean[0].x - clean[clean.length - 1].x) < 1e-9 &&
++               Math.abs(clean[0].y - clean[clean.length - 1].y) < 1e-9) {
++            clean.pop()
++        }
++        if (clean.length < 3 || Math.abs(PolygonSignedArea(clean)) < 1e-9) {
++            return null
++        }
++        return {polygon: clean, pieces: ClipPolygonPieces(clean)}
++    }
++
++    /** Drop block definition batches that will never be drawn: blocks only referenced through
++     * clipped INSERTs, and blocks that were flattened into top-level batches (a flattened block
++     * has no BLOCK_INSTANCE referencing its definition batches). They would otherwise be
++     * serialized and transferred to the main thread unused.
++     */
++    _PruneUnusedBlockBatches() {
++        const remove = []
++        this.batches.each(batch => {
++            const name = batch.key.blockName
++            if (name === null || batch.key.IsInstanced() || name === POINT_SHAPE_BLOCK_NAME) {
++                return
++            }
++            const block = this.blocks.get(name)
++            if (!this.usedBlocks.has(name) || block?.flatten) {
++                remove.push(batch)
++            }
++        })
++        for (const batch of remove) {
++            this.batches.remove(batch)
++        }
++        if (remove.length > 0) {
++            console.log(`${remove.length} unused block definition batches dropped`)
++        }
++    }
++
++    /** Draw a clipped INSERT: the block's geometry is clipped against the clip polygon (in block
++     * coordinates) and written to ordinary top-level batches, so each clipped reference gets its
++     * own clipped geometry (other references to the same block stay whole).
++     * @param {object} entity Raw DXF INSERT entity.
++     * @param {Block} block
++     * @param {{polygon: Array<{x: number, y: number}>, pieces: Array}} clip
++     */
++    _ProcessClippedInsert(entity, block, clip) {
++        let transform
++        try {
++            transform = block.InstantiationContext().GetInsertionTransform(entity)
++        } catch (error) {
++            console.warn("Skipped clipped INSERT with a bad transform:", error)
++            return
++        }
++        /* Block definition batches hold vertices shifted by block.offset (TransformVertex).
++         * The clip polygon is in block coordinates, so shift it the same way once.
++         */
++        const ox = block.offset?.x ?? 0, oy = block.offset?.y ?? 0
++        const storedPolygon = clip.polygon.map(p => ({x: p.x - ox, y: p.y - oy}))
++        const storedClip = {polygon: storedPolygon, pieces: ClipPolygonPieces(storedPolygon)}
++        const insertLayer = this._GetEntityLayer(entity, null)
++        const blockColor = this._GetEntityColor(entity, null)
++        const toWorld = (x, y) => {
++            const v = new Vector2(x, y).applyMatrix3(transform)
++            this._UpdateBounds(v)
++            return v
++        }
++        for (const blockBatch of block.batches) {
++            const layerName = insertLayer ?? blockBatch.key.layerName
++            const layer = layerName ? this.layers.get(layerName) : null
++            let color
++            if (blockBatch.key.color === ColorCode.BY_BLOCK) {
++                color = blockColor
++            } else if (blockBatch.key.color === ColorCode.BY_LAYER) {
++                color = layer?.color ?? 0
++            } else {
++                color = blockBatch.key.color
++            }
++            const gtype = blockBatch.key.geometryType
++            if (gtype === BatchingKey.GeometryType.POINTS) {
++                const out = this._GetBatch(new BatchingKey(layerName, null,
++                    BatchingKey.GeometryType.POINTS, color, 0))
++                const buf = blockBatch.vertices
++                for (let i = 0; i + 1 < buf.size; i += 2) {
++                    const x = buf.Get(i), y = buf.Get(i + 1)
++                    if (PointInPolygon(storedPolygon, x, y)) {
++                        const v = toWorld(x, y)
++                        out.PushVertex({x: v.x - this.origin.x, y: v.y - this.origin.y})
++                    }
++                }
++            } else if (gtype === BatchingKey.GeometryType.LINES) {
++                const out = this._GetBatch(new BatchingKey(layerName, null,
++                    BatchingKey.GeometryType.LINES, color, blockBatch.key.lineType ?? 0))
++                const buf = blockBatch.vertices
++                for (let i = 0; i + 3 < buf.size; i += 4) {
++                    this._EmitClippedSegment(storedClip, buf.Get(i), buf.Get(i + 1),
++                        buf.Get(i + 2), buf.Get(i + 3), out, toWorld)
++                }
++            } else if (gtype === BatchingKey.GeometryType.INDEXED_LINES) {
++                const out = this._GetBatch(new BatchingKey(layerName, null,
++                    BatchingKey.GeometryType.LINES, color, blockBatch.key.lineType ?? 0))
++                for (const chunk of blockBatch.chunks) {
++                    const vbuf = chunk.vertices, ibuf = chunk.indices
++                    for (let i = 0; i + 1 < ibuf.size; i += 2) {
++                        const a = ibuf.Get(i) * 2, b = ibuf.Get(i + 1) * 2
++                        this._EmitClippedSegment(storedClip, vbuf.Get(a), vbuf.Get(a + 1),
++                            vbuf.Get(b), vbuf.Get(b + 1), out, toWorld)
++                    }
++                }
++            } else if (gtype === BatchingKey.GeometryType.TRIANGLES) {
++                const out = this._GetBatch(new BatchingKey(layerName, null,
++                    BatchingKey.GeometryType.TRIANGLES, color, 0))
++                const buf = blockBatch.vertices
++                for (let i = 0; i + 5 < buf.size; i += 6) {
++                    this._EmitClippedTriangle(storedClip, buf.Get(i), buf.Get(i + 1),
++                        buf.Get(i + 2), buf.Get(i + 3), buf.Get(i + 4), buf.Get(i + 5), out, toWorld)
++                }
++            } else if (gtype === BatchingKey.GeometryType.INDEXED_TRIANGLES) {
++                const out = this._GetBatch(new BatchingKey(layerName, null,
++                    BatchingKey.GeometryType.TRIANGLES, color, 0))
++                for (const chunk of blockBatch.chunks) {
++                    const vbuf = chunk.vertices, ibuf = chunk.indices
++                    for (let i = 0; i + 2 < ibuf.size; i += 3) {
++                        const a = ibuf.Get(i) * 2, b = ibuf.Get(i + 1) * 2, c = ibuf.Get(i + 2) * 2
++                        this._EmitClippedTriangle(storedClip, vbuf.Get(a), vbuf.Get(a + 1),
++                            vbuf.Get(b), vbuf.Get(b + 1), vbuf.Get(c), vbuf.Get(c + 1), out, toWorld)
++                    }
++                }
++            }
++        }
++    }
++
++    _EmitClippedSegment(clip, x1, y1, x2, y2, batch, toWorld) {
++        ClipSegmentToPolygon(clip.polygon, x1, y1, x2, y2, (ax, ay, bx, by) => {
++            const a = toWorld(ax, ay)
++            const b = toWorld(bx, by)
++            batch.PushVertex({x: a.x - this.origin.x, y: a.y - this.origin.y})
++            batch.PushVertex({x: b.x - this.origin.x, y: b.y - this.origin.y})
++        })
++    }
++
++    _EmitClippedTriangle(clip, ax, ay, bx, by, cx, cy, batch, toWorld) {
++        ClipTriangleToPolygon(clip, ax, ay, bx, by, cx, cy, (x1, y1, x2, y2, x3, y3) => {
++            const p1 = toWorld(x1, y1)
++            const p2 = toWorld(x2, y2)
++            const p3 = toWorld(x3, y3)
++            batch.PushVertex({x: p1.x - this.origin.x, y: p1.y - this.origin.y})
++            batch.PushVertex({x: p2.x - this.origin.x, y: p2.y - this.origin.y})
++            batch.PushVertex({x: p3.x - this.origin.x, y: p3.y - this.origin.y})
++        })
++    }
++
+     /**
+      * Generate entities for shaped polyline (e.g. line resulting in mesh). All segments are shaped
+      * (have start/end width). Segments may be bulge.
+@@ -2620,7 +3114,9 @@
+             origin: this.origin,
+             bounds: this.bounds,
+             hasMissingChars: this.hasMissingChars,
+-            numEntitiesSkipped: this.numEntitiesSkipped
++            numEntitiesSkipped: this.numEntitiesSkipped,
++            entityCount: this.numTopEntities,
++            textCount: this.numTextEntities
+         }
+ 
+         const buffers = {
+diff -ruN a/src/DxfViewer.js b/src/DxfViewer.js
+--- a/src/DxfViewer.js	2026-12-29 11:33:05.514076172 +0900
++++ b/src/DxfViewer.js	2026-12-29 11:34:49.346080552 +0900
+@@ -254,6 +254,13 @@
+         this.origin = scene.origin
+         this.bounds = scene.bounds
+         this.hasMissingChars = scene.hasMissingChars
++        /* Light-weight counts computed while the scene was built, so a caller does not have to
++         * retain the whole parsed DXF just to report them (retainParsedDxf can stay off).
++         */
++        this.stats = {
++            entityCount: scene.entityCount ?? 0,
++            textCount: scene.textCount ?? 0
++        }
+ 
+         for (const layer of scene.layers) {
+             this.layers.set(layer.name,
+@@ -502,6 +509,13 @@
+         return this.bounds
+     }
+ 
++    /** @returns {{entityCount: number, textCount: number}} Entity / text counts of the loaded
++     *  drawing, computed during scene generation (available when retainParsedDxf is off).
++     */
++    GetStats() {
++        return this.stats ?? {entityCount: 0, textCount: 0}
++    }
++
+     /** Subscribe to the specified event. The following events are defined:
+      *  * "loaded" - new scene loaded.
+      *  * "cleared" - current scene cleared.
+diff -ruN a/src/index.d.ts b/src/index.d.ts
+--- a/src/index.d.ts	2026-12-29 11:33:05.518076172 +0900
++++ b/src/index.d.ts	2026-12-29 11:34:59.682080988 +0900
+@@ -94,6 +94,8 @@
+     ShowLayer(name: string, show: boolean): void
+     Subscribe(eventName: EventName, eventHandler: (event: any) => void): void
+     Unsubscribe(eventName: EventName, eventHandler: (event: any) => void): void
++    /** Entity / text counts computed during scene generation. */
++    GetStats(): {entityCount: number, textCount: number}
+     /** Scene coordinates of a point on the canvas. Add GetOrigin() for drawing coordinates. */
+     CanvasToSceneCoord(x: number, y: number): {x: number, y: number}
+     /** Canvas coordinates of a point in the scene; may lie outside the canvas. */
+diff -ruN a/src/parser/DxfParser.js b/src/parser/DxfParser.js
+--- a/src/parser/DxfParser.js	2026-12-29 11:33:05.346076165 +0900
++++ b/src/parser/DxfParser.js	2026-12-29 11:33:17.014076657 +0900
+@@ -143,6 +143,10 @@
+                     log.debug("> TABLES")
+                     dxf.tables = parseTables()
+                     log.debug("<")
++                } else if (curr.value === "OBJECTS") {
++                    log.debug("> OBJECTS")
++                    dxf.objects = parseObjects()
++                    log.debug("<")
+                 } else if (curr.value === "EOF") {
+                     log.debug("EOF")
+                 } else {
+@@ -314,6 +318,108 @@
+     }
+ 
+     /**
++     * Parse the OBJECTS section, but only what is needed to honour XCLIP: DICTIONARY entries
++     * (to follow an INSERT's extension dictionary: ACAD_XDICTIONARY -> ACAD_FILTER -> SPATIAL)
++     * and SPATIAL_FILTER clip definitions. Every other object is skipped without building a
++     * JS object, so a large drawing's memory use is unchanged.
++     * @returns {Object} {dictionaries: {handle: {name: handle}}, spatialFilters: {handle: {...}}}
++     */
++    var parseObjects = function() {
++        var objects = {dictionaries: {}, spatialFilters: {}}
++        var objectType = null
++        var obj = null
++        var lastName = null
++
++        var normHandle = function(v) {
++            return String(v).trim().toUpperCase()
++        }
++        var finalize = function() {
++            if (!obj) {
++                return
++            }
++            if (objectType === "DICTIONARY" && obj.handle) {
++                objects.dictionaries[obj.handle] = obj.entries
++            } else if (objectType === "SPATIAL_FILTER" && obj.handle) {
++                /* Group 40 is shared by the optional front/back clip distances and the two 3x4
++                 * matrices; the matrices are always the last 24 values.
++                 */
++                var m = obj.values40.slice(-24)
++                objects.spatialFilters[obj.handle] = {
++                    handle: obj.handle,
++                    boundary: obj.boundary,
++                    enabled: obj.enabled,
++                    matrix: m.length === 24 ? m : null,
++                    extrusion: obj.extrusion
++                }
++            }
++        }
++
++        curr = scanner.next()
++        while (!groupIs(0, "ENDSEC") && curr !== "EOF") {
++            if (curr.code === 0) {
++                finalize()
++                objectType = curr.value
++                obj = {handle: null, entries: {}, boundary: [], values40: [], enabled: true,
++                       extrusion: null}
++                lastName = null
++            } else if (objectType === "DICTIONARY" || objectType === "ACDBDICTIONARYWDFLT") {
++                if (curr.code === 5) {
++                    obj.handle = normHandle(curr.value)
++                } else if (curr.code === 3) {
++                    lastName = String(curr.value).trim()
++                } else if ((curr.code === 350 || curr.code === 360) && lastName !== null) {
++                    obj.entries[lastName] = normHandle(curr.value)
++                    lastName = null
++                } else if (curr.code === 0) {
++                    lastName = null
++                }
++            } else if (objectType === "SPATIAL_FILTER") {
++                switch (curr.code) {
++                case 5:
++                    obj.handle = normHandle(curr.value)
++                    break
++                case 10:
++                    obj.boundary.push({x: curr.value})
++                    break
++                case 20:
++                    if (obj.boundary.length > 0) {
++                        obj.boundary[obj.boundary.length - 1].y = curr.value
++                    }
++                    break
++                case 71:
++                    obj.enabled = curr.value !== 0
++                    break
++                case 40:
++                    obj.values40.push(curr.value)
++                    break
++                case 210:
++                    obj.extrusion = {x: curr.value, y: 0, z: 1}
++                    break
++                case 220:
++                    if (obj.extrusion) obj.extrusion.y = curr.value
++                    break
++                case 230:
++                    if (obj.extrusion) obj.extrusion.z = curr.value
++                    break
++                default:
++                    break
++                }
++            } else if (curr.code === 0) {
++                lastName = null
++            }
++            curr = scanner.next()
++        }
++        finalize()
++        /* parseTables() leaves the scanner on ENDSEC and advances past it; do the same so the
++         * main loop sees the next group after the section.
++         */
++        if (groupIs(0, "ENDSEC")) {
++            curr = scanner.next()
++        }
++        return objects
++    }
++
++    /**
+      * parseTables
+      * @returns {Object} Object representing tables
+      */
+diff -ruN a/src/parser/ParseHelpers.js b/src/parser/ParseHelpers.js
+--- a/src/parser/ParseHelpers.js	2026-12-29 11:33:05.346076165 +0900
++++ b/src/parser/ParseHelpers.js	2026-12-29 11:33:08.914076316 +0900
+@@ -107,6 +107,26 @@
+     case 60:
+         entity.hidden = !!curr.value
+         break
++    case 102: {
++        /* XCLIP: an INSERT (or any entity) points at its extension dictionary through
++         * {ACAD_XDICTIONARY 360 <handle> }, where ACAD_FILTER -> SPATIAL holds the clip. Keep
++         * the handle so DxfScene can resolve the SPATIAL_FILTER object (see _BuildClipMap).
++         */
++        const v = String(curr.value).trim()
++        if (v === "{ACAD_XDICTIONARY") {
++            entity._expectXdictionary = true
++        } else if (entity._expectXdictionary === true) {
++            entity._expectXdictionary = false
++        }
++        break
++    }
++    case 360:
++        if (entity._expectXdictionary === true) {
++            entity.xdicHandle = String(curr.value).trim().toUpperCase()
++            entity._expectXdictionary = false
++            break
++        }
++        return false
+     case 62: // Acad Index Color. 0 inherits ByBlock. 256 inherits ByLayer. Default is bylayer
+         entity.colorIndex = curr.value
+         entity.color = getAcadColor(Math.abs(curr.value))

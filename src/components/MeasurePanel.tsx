@@ -9,6 +9,8 @@ interface MeasurePanelProps {
   measurements: Measurement[]
   pending: boolean
   measureMode: boolean
+  /** 스냅 포인트 인덱스를 처음 만들고 있는 동안 진행률(0~1), 아니면 null */
+  snapProgress?: number | null
   onClear: () => void
 }
 
@@ -18,7 +20,7 @@ const UNITS: { key: Unit; label: string }[] = [
   { key: 'in', label: 'in' },
 ]
 
-export function MeasurePanel({ unit, onUnit, insunits, measurements, pending, measureMode, onClear }: MeasurePanelProps) {
+export function MeasurePanel({ unit, onUnit, insunits, measurements, pending, measureMode, snapProgress = null, onClear }: MeasurePanelProps) {
   const unitInfo = drawingUnitToMm(insunits)
   const rows = measurements.map((m) => {
     const dUnits = Math.hypot(m.b.x - m.a.x, m.b.y - m.a.y)
@@ -73,6 +75,11 @@ export function MeasurePanel({ unit, onUnit, insunits, measurements, pending, me
       )}
 
       <div className="measure-hint">{pending ? '첫 점을 찍었어요 · 두 번째 점을 탭하세요' : '거리를 잴 두 점을 탭하세요 · 점 가까이 탭하면 끝점·중점·중심에 스냅돼요'}</div>
+      {snapProgress !== null && (
+        <div className="measure-hint measure-hint-snap" role="status" data-testid="snap-progress">
+          스냅 포인트를 준비하는 중… {Math.round(Math.max(0, Math.min(1, snapProgress)) * 100)}%
+        </div>
+      )}
       {!measureMode && <div className="measure-hint measure-hint-warn">측정 모드가 꺼져 있어요 · 아래 ‘측정’ 버튼을 눌러 계속하세요</div>}
     </section>
   )

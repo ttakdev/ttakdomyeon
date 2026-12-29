@@ -9,9 +9,11 @@
     "node": ">=20"
   },
   "scripts": {
+    "patch": "node scripts/apply-patches.mjs",
+    "postinstall": "node scripts/apply-patches.mjs",
     "assets": "node scripts/prepare-assets.mjs",
-    "dev": "npm run assets && vite",
-    "build": "npm run assets && tsc --noEmit && vite build && node scripts/postbuild-sw.mjs",
+    "dev": "node scripts/apply-patches.mjs && npm run assets && vite",
+    "build": "node scripts/apply-patches.mjs && npm run assets && tsc --noEmit && vite build && node scripts/postbuild-sw.mjs",
     "preview": "vite preview",
     "verify": "node e2e/verify.mjs",
     "icons": "python3 scripts/make-icons.py",

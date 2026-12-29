@@ -1,0 +1,599 @@
+// 대형 DXF를 위한 경량 바이트 스캐너.
+//
+// 21MB 급 DWG는 DXF로 바꾸면 수백 MB가 되고, dxf-viewer가 이를 전부 JS 객체로 파싱한 결과(parsedDxf)를
+// 메인 스레드로 복사하면 메모리·GC·대기 시간이 폭발한다. 그래서 뷰어에는 parsedDxf를 남기지 않고
+// (retainParsedDxf: false) 원본 DXF 바이트만 들고 있다가,
+//   - 측정(스냅) 인덱스는 '측정' 모드를 처음 켤 때
+//   - 문자 검색 인덱스는 '검색' 시트를 처음 열 때
+// 이 스캐너로 필요로 하는 엔티티(ENTITIES 섹션)만 한 번 훑어 만든다. 청크 단위로 양보(yield)해
+// 진행률을 보여 주고 UI가 멈추지 않게 한다.
+import type { SnapIndex, TextHit, TextIndex } from '../types'
+
+const K_END = 0
+const K_MID = 1
+const K_CENTER = 2
+
+function decodeEscapes(s: string): string {
+  return s
+    .replace(/\\U\+([0-9A-Fa-f]{4})/g, (_m, h: string) => String.fromCharCode(parseInt(h, 16)))
+    .replace(/\\M\+([1-5])([0-9A-Fa-f]{4})/g, (_m, _cp: string, h: string) => String.fromCharCode(parseInt(h, 16)))
+}
+function decodePercent(s: string): string {
+  return s.replace(/%%([dDpPcCoOuU%])/g, (_m, c: string) => {
+    switch (c.toLowerCase()) {
+      case 'd':
+        return '°'
+      case 'p':
+        return '±'
+      case 'c':
+        return 'Ø'
+      case 'o':
+      case 'u':
+        return ''
+      case '%':
+        return '%'
+      default:
+        return ''
+    }
+  })
+}
+export function cleanDxfText(raw: unknown): string {
+  if (raw === null || raw === undefined) return ''
+  return decodePercent(decodeEscapes(String(raw))).trim()
+}
+export function cleanMText(raw: unknown): string {
+  if (raw === null || raw === undefined) return ''
+  let s = String(raw)
+  s = decodeEscapes(s)
+  s = s.replace(/\\P/g, ' ')
+  s = s.replace(/\\S([^;]*);/g, (_m, g: string) => g.replace(/[\^#]/g, '/'))
+  s = s.replace(/\\[fFhHwWqQaAcCtTp][^;]*;/g, '')
+  s = s.replace(/\\[LlOoKk~]/g, ' ')
+  s = s.replace(/\\[\\{}]/g, (m: string) => m[1] ?? '')
+  s = s.replace(/[{}]/g, '')
+  s = decodePercent(s)
+  return s.replace(/\s+/g, ' ').trim()
+}
+
+export interface DxfHeaderQuick {
+  acadver: string | null
+  insunits: number | null
+}
+
+/** DXF 앞부분(HEADER)만 빠르게 읽어 $ACADVER · $INSUNITS 를 얻는다. */
+export function readDxfHeaderQuick(bytes: Uint8Array): DxfHeaderQuick {
+  const head = new TextDecoder('latin1').decode(bytes.subarray(0, Math.min(bytes.length, 64 * 1024)))
+  const ver = head.match(/\$ACADVER[\r\n ]+1[\r\n ]+([^\r\n]+)/)
+  const ins = head.match(/\$INSUNITS[\r\n ]+70[\r\n ]+(-?\d+)/)
+  const insNum = ins ? parseInt(ins[1], 10) : NaN
+  return {
+    acadver: ver ? ver[1].trim() : null,
+    insunits: Number.isFinite(insNum) && insNum > 0 ? insNum : null,
+  }
+}
+
+/** UTF-16 DXF는 드물지만 있으므로 UTF-8 바이트로 바꿔 같은 스캐너를 쓴다. */
+function toScannableBytes(bytes: Uint8Array, encoding: string): Uint8Array {
+  if (/^utf-16/i.test(encoding)) {
+    try {
+      const text = new TextDecoder(encoding).decode(bytes)
+      return new TextEncoder().encode(text)
+    } catch {
+      return bytes
+    }
+  }
+  return bytes
+}
+
+/** 그룹코드/값 쌍을 바이트에서 직접 읽는 스캐너. */
+class PairScanner {
+  bytes: Uint8Array
+  pos = 0
+  private decoder: TextDecoder
+  code = -1
+  vs = 0
+  ve = 0
+  eof = false
+
+  constructor(bytes: Uint8Array, encoding: string) {
+    this.bytes = bytes
+    this.decoder = new TextDecoder(/^utf-16/i.test(encoding) ? 'utf-8' : encoding)
+  }
+
+  /** 다음 줄의 [시작, 끝) — 줄바꿈(\r\n, \n, \r)은 끝에서 제외 */
+  private readLine(from: number): { s: number; e: number; next: number } | null {
+    const b = this.bytes
+    const n = b.length
+    if (from >= n) return null
+    let i = from
+    while (i < n && b[i] !== 0x0a && b[i] !== 0x0d) i++
+    let next = i
+    if (next < n) {
+      if (b[next] === 0x0d && next + 1 < n && b[next + 1] === 0x0a) next += 2
+      else next += 1
+    }
+    return { s: from, e: i, next }
+  }
+
+  next(): boolean {
+    if (this.eof) return false
+    // 그룹코드 줄
+    let codeLine = this.readLine(this.pos)
+    while (codeLine) {
+      // 숫자가 아닌 줄(빈 줄 등)은 건너뛴다
+      let i = codeLine.s
+      while (i < codeLine.e && (this.bytes[i] === 0x20 || this.bytes[i] === 0x09)) i++
+      if (i < codeLine.e) {
+        let sign = 1
+        if (this.bytes[i] === 0x2d) {
+          sign = -1
+          i++
+        }
+        let v = 0
+        let digits = 0
+        while (i < codeLine.e && this.bytes[i] >= 0x30 && this.bytes[i] <= 0x39) {
+          v = v * 10 + (this.bytes[i] - 0x30)
+          digits++
+          i++
+        }
+        if (digits > 0) {
+          this.code = sign * v
+          const valLine = this.readLine(codeLine.next)
+          if (!valLine) {
+            this.eof = true
+            return false
+          }
+          this.vs = valLine.s
+          this.ve = valLine.e
+          this.pos = valLine.next
+          return true
+        }
+      }
+      this.pos = codeLine.next
+      codeLine = this.readLine(this.pos)
+    }
+    this.eof = true
+    return false
+  }
+
+  /** 값 줄의 앞뒤 공백을 뺀 바이트 범위 */
+  trimmed(): { s: number; e: number } {
+    let s = this.vs
+    let e = this.ve
+    while (s < e && (this.bytes[s] === 0x20 || this.bytes[s] === 0x09)) s++
+    while (e > s && (this.bytes[e - 1] === 0x20 || this.bytes[e - 1] === 0x09)) e--
+    return { s, e }
+  }
+
+  str(): string {
+    const { s, e } = this.trimmed()
+    return this.decoder.decode(this.bytes.subarray(s, e))
+  }
+
+  /** 숫자 값(앞뒤 공백 무시). 실패 시 NaN */
+  num(): number {
+    const { s, e } = this.trimmed()
+    const b = this.bytes
+    let i = s
+    let sign = 1
+    if (i < e && (b[i] === 0x2d || b[i] === 0x2b)) {
+      if (b[i] === 0x2d) sign = -1
+      i++
+    }
+    let mant = 0
+    let digits = 0
+    while (i < e && b[i] >= 0x30 && b[i] <= 0x39) {
+      mant = mant * 10 + (b[i] - 0x30)
+      digits++
+      i++
+    }
+    if (digits === 0) return NaN
+    let frac = 0
+    let scale = 1
+    if (i < e && b[i] === 0x2e) {
+      i++
+      while (i < e && b[i] >= 0x30 && b[i] <= 0x39) {
+        frac = frac * 10 + (b[i] - 0x30)
+        scale *= 10
+        i++
+      }
+    }
+    let val = mant + frac / scale
+    if (i < e && (b[i] === 0x65 || b[i] === 0x45)) {
+      // 지수 표기
+      const exp = Number(this.decoder.decode(b.subarray(s, e)))
+      return exp
+    }
+    return sign * val
+  }
+
+  /** ASCII 로만 이뤄진 짧은 값(타입·섹션 이름·속성) 비교용 */
+  eqAscii(literal: string): boolean {
+    const { s, e } = this.trimmed()
+    if (e - s !== literal.length) return false
+    for (let i = 0; i < literal.length; i++) {
+      let c = this.bytes[s + i]
+      if (c >= 0x61 && c <= 0x7a) c -= 0x20
+      if (c !== literal.charCodeAt(i)) return false
+    }
+    return true
+  }
+}
+
+interface ScanOptions {
+  yieldEvery?: number
+  onProgress?: (fraction: number) => void
+  isCancelled?: () => boolean
+}
+
+interface RawEntity {
+  type: string
+  layer: string
+  hidden: boolean
+  // 공통
+  x: number
+  y: number
+  x2: number
+  y2: number
+  radius: number
+  height: number
+  rot: number
+  flags: number
+  text1: string
+  text3: string
+  textChunks3: string[]
+  pts: { x: number; y: number }[]
+  // ARC
+  startAngle: number
+  endAngle: number
+  hasStart: boolean
+  hasEnd: boolean
+  // 상태
+  curX: number | null
+}
+
+function newRaw(type: string): RawEntity {
+  return {
+    type,
+    layer: '0',
+    hidden: false,
+    x: NaN,
+    y: NaN,
+    x2: NaN,
+    y2: NaN,
+    radius: NaN,
+    height: NaN,
+    rot: 0,
+    flags: 0,
+    text1: '',
+    text3: '',
+    textChunks3: [],
+    pts: [],
+    startAngle: NaN,
+    endAngle: NaN,
+    hasStart: false,
+    hasEnd: false,
+    curX: null,
+  }
+}
+
+interface Accum {
+  xs: number[]
+  ys: number[]
+  kinds: number[]
+  layerIds: number[]
+  layerNames: string[]
+  layerMap: Map<string, number>
+  texts: TextHit[]
+}
+
+function newAccum(): Accum {
+  return { xs: [], ys: [], kinds: [], layerIds: [], layerNames: [], layerMap: new Map(), texts: [] }
+}
+
+function lid(acc: Accum, name: string): number {
+  let i = acc.layerMap.get(name)
+  if (i === undefined) {
+    i = acc.layerNames.length
+    acc.layerMap.set(name, i)
+    acc.layerNames.push(name)
+  }
+  return i
+}
+
+function pushSnap(acc: Accum, x: unknown, y: unknown, kind: number, layer: string) {
+  if (typeof x !== 'number' || typeof y !== 'number' || !Number.isFinite(x) || !Number.isFinite(y)) return
+  acc.xs.push(x)
+  acc.ys.push(y)
+  acc.kinds.push(kind)
+  acc.layerIds.push(lid(acc, layer))
+}
+
+/** 엔티티 하나를 스냅 포인트·문자 목록으로 반영한다 (기존 buildIndices와 같은 규칙). */
+function emitEntity(e: RawEntity, acc: Accum, wantSnap: boolean, wantText: boolean) {
+  if (e.hidden) return
+  const layer = e.layer || '0'
+  const type = e.type
+  if (wantSnap) {
+    switch (type) {
+      case 'LINE': {
+        if (Number.isFinite(e.x) && Number.isFinite(e.y) && Number.isFinite(e.x2) && Number.isFinite(e.y2)) {
+          pushSnap(acc, e.x, e.y, K_END, layer)
+          pushSnap(acc, e.x2, e.y2, K_END, layer)
+          pushSnap(acc, (e.x + e.x2) / 2, (e.y + e.y2) / 2, K_MID, layer)
+        }
+        break
+      }
+      case 'LWPOLYLINE':
+      case 'POLYLINE': {
+        const v = e.pts
+        if (v.length === 0) break
+        for (const p of v) pushSnap(acc, p.x, p.y, K_END, layer)
+        const closed = (e.flags & 1) === 1
+        const n = v.length
+        const segs = closed ? n : n - 1
+        for (let i = 0; i < segs; i++) {
+          const a = v[i]
+          const b = v[(i + 1) % n]
+          pushSnap(acc, (a.x + b.x) / 2, (a.y + b.y) / 2, K_MID, layer)
+        }
+        break
+      }
+      case 'ARC': {
+        if (!Number.isFinite(e.x) || !Number.isFinite(e.y) || !Number.isFinite(e.radius)) break
+        const r = e.radius
+        const a0 = e.hasStart ? (e.startAngle * Math.PI) / 180 : 0
+        const a1 = e.hasEnd ? (e.endAngle * Math.PI) / 180 : 0
+        pushSnap(acc, e.x, e.y, K_CENTER, layer)
+        pushSnap(acc, e.x + r * Math.cos(a0), e.y + r * Math.sin(a0), K_END, layer)
+        pushSnap(acc, e.x + r * Math.cos(a1), e.y + r * Math.sin(a1), K_END, layer)
+        let mid = (a0 + a1) / 2
+        if (a1 < a0) mid = (a0 + a1 + Math.PI * 2) / 2
+        pushSnap(acc, e.x + r * Math.cos(mid), e.y + r * Math.sin(mid), K_MID, layer)
+        break
+      }
+      case 'CIRCLE': {
+        if (!Number.isFinite(e.x) || !Number.isFinite(e.y) || !Number.isFinite(e.radius)) break
+        const r = e.radius
+        pushSnap(acc, e.x, e.y, K_CENTER, layer)
+        for (const a of [0, Math.PI / 2, Math.PI, (Math.PI * 3) / 2]) {
+          pushSnap(acc, e.x + r * Math.cos(a), e.y + r * Math.sin(a), K_END, layer)
+        }
+        break
+      }
+      case 'ELLIPSE': {
+        if (Number.isFinite(e.x) && Number.isFinite(e.y)) pushSnap(acc, e.x, e.y, K_CENTER, layer)
+        break
+      }
+      case 'SPLINE': {
+        for (const p of e.pts) pushSnap(acc, p.x, p.y, K_END, layer)
+        break
+      }
+      case 'POINT':
+      case 'INSERT': {
+        if (Number.isFinite(e.x) && Number.isFinite(e.y)) pushSnap(acc, e.x, e.y, K_END, layer)
+        break
+      }
+      case 'SOLID':
+      case '3DFACE': {
+        for (const p of e.pts) pushSnap(acc, p.x, p.y, K_END, layer)
+        break
+      }
+      default:
+        break
+    }
+  }
+  if (wantText) {
+    if (type === 'TEXT' || type === 'ATTRIB') {
+      const t = cleanDxfText(e.text1)
+      if (t) acc.texts.push({ text: t, x: Number.isFinite(e.x) ? e.x : 0, y: Number.isFinite(e.y) ? e.y : 0, layer, type, height: Number.isFinite(e.height) ? e.height : undefined })
+    } else if (type === 'MTEXT') {
+      const raw = e.textChunks3.join('') + e.text1
+      const t = cleanMText(raw)
+      if (t) acc.texts.push({ text: t, x: Number.isFinite(e.x) ? e.x : 0, y: Number.isFinite(e.y) ? e.y : 0, layer, type, height: Number.isFinite(e.height) ? e.height : undefined })
+    } else if (type === 'DIMENSION') {
+      const t = cleanDxfText(e.text1)
+      if (t) {
+        const px = Number.isFinite(e.x2) ? e.x2 : e.x
+        const py = Number.isFinite(e.y2) ? e.y2 : e.y
+        acc.texts.push({ text: t, x: Number.isFinite(px) ? px : 0, y: Number.isFinite(py) ? py : 0, layer, type })
+      }
+    }
+  }
+}
+
+async function scanEntities(
+  bytes: Uint8Array,
+  encoding: string,
+  wantSnap: boolean,
+  wantText: boolean,
+  opts: ScanOptions = {}
+): Promise<Accum> {
+  const data = toScannableBytes(bytes, encoding)
+  const sc = new PairScanner(data, encoding)
+  const acc = newAccum()
+  const yieldEvery = opts.yieldEvery ?? 20000
+  let section = ''
+  let expectSectionName = false
+  let cur: RawEntity | null = null
+  let count = 0
+
+  let lastPolyline: RawEntity | null = null
+  const finalize = () => {
+    if (!cur) return
+    const e = cur
+    cur = null
+    if (e.type === 'VERTEX') {
+      // POLYLINE 의 정점은 부모(POLYLINE)의 pts 로 합친다
+      if (lastPolyline && Number.isFinite(e.x) && Number.isFinite(e.y)) {
+        lastPolyline.pts.push({ x: e.x, y: e.y })
+      }
+      return
+    }
+    if (e.type === 'SEQEND') {
+      if (lastPolyline) {
+        const poly = lastPolyline
+        lastPolyline = null
+        emitEntity(poly, acc, wantSnap, wantText)
+      }
+      return
+    }
+    if (lastPolyline) {
+      const poly = lastPolyline
+      lastPolyline = null
+      emitEntity(poly, acc, wantSnap, wantText)
+    }
+    if (e.type === 'POLYLINE') {
+      lastPolyline = e
+      return
+    }
+    emitEntity(e, acc, wantSnap, wantText)
+  }
+
+
+  const total = data.length
+  while (sc.next()) {
+    const code = sc.code
+    if (code === 0) {
+      finalize()
+      if (sc.eqAscii('SECTION')) {
+        expectSectionName = true
+        section = ''
+        cur = null
+        continue
+      }
+      if (sc.eqAscii('ENDSEC')) {
+        if (lastPolyline) {
+          const poly = lastPolyline
+          lastPolyline = null
+          emitEntity(poly, acc, wantSnap, wantText)
+        }
+        section = ''
+        continue
+      }
+      if (section === 'ENTITIES') {
+        const type = sc.str().toUpperCase()
+        cur = newRaw(type)
+        count++
+        if (count % yieldEvery === 0) {
+          opts.onProgress?.(sc.pos / total)
+          await new Promise((r) => setTimeout(r, 0))
+          if (opts.isCancelled?.()) return acc
+        }
+      }
+      continue
+    }
+    if (expectSectionName && code === 2) {
+      section = sc.str().trim().toUpperCase()
+      expectSectionName = false
+      continue
+    }
+    if (section !== 'ENTITIES' || !cur) continue
+
+    switch (code) {
+      case 8:
+        cur.layer = sc.str()
+        break
+      case 60:
+        cur.hidden = sc.num() !== 0
+        break
+      case 10: {
+        const x = sc.num()
+        cur.curX = x
+        if (cur.type === 'SOLID' || cur.type === '3DFACE' || cur.type === 'SPLINE') {
+          cur.pts.push({ x, y: NaN })
+        } else if (cur.type !== 'LWPOLYLINE' && cur.type !== 'POLYLINE' && cur.type !== 'VERTEX') {
+          if (!Number.isFinite(cur.x)) cur.x = x
+        }
+        break
+      }
+      case 20: {
+        const y = sc.num()
+        if (cur.type === 'LWPOLYLINE' || cur.type === 'POLYLINE') {
+          if (cur.curX !== null) {
+            cur.pts.push({ x: cur.curX, y })
+            cur.curX = null
+          }
+        } else if (cur.type === 'VERTEX') {
+          cur.x = cur.curX ?? cur.x
+          cur.y = y
+        } else if (cur.type === 'SOLID' || cur.type === '3DFACE' || cur.type === 'SPLINE') {
+          const last = cur.pts[cur.pts.length - 1]
+          if (last && Number.isNaN(last.y)) last.y = y
+        } else if (!Number.isFinite(cur.y)) {
+          cur.y = y
+        }
+        break
+      }
+      case 11: {
+        const v = sc.num()
+        if (cur.type === 'LINE' || cur.type === 'DIMENSION') cur.x2 = v
+        else if (cur.type === 'SPLINE') cur.pts.push({ x: v, y: NaN })
+        break
+      }
+      case 21: {
+        const v = sc.num()
+        if (cur.type === 'LINE' || cur.type === 'DIMENSION') cur.y2 = v
+        else if (cur.type === 'SPLINE') {
+          const last = cur.pts[cur.pts.length - 1]
+          if (last && Number.isNaN(last.y)) last.y = v
+        }
+        break
+      }
+      case 40:
+        cur.height = sc.num()
+        if (cur.type === 'CIRCLE' || cur.type === 'ARC') cur.radius = cur.height
+        break
+      case 50:
+        cur.rot = sc.num()
+        if (cur.type === 'ARC') {
+          cur.startAngle = cur.rot
+          cur.hasStart = true
+        }
+        break
+      case 51:
+        if (cur.type === 'ARC') {
+          cur.endAngle = sc.num()
+          cur.hasEnd = true
+        }
+        break
+      case 70:
+        cur.flags = sc.num()
+        break
+      case 1:
+        cur.text1 = sc.str()
+        break
+      case 3:
+        if (cur.type === 'MTEXT') cur.textChunks3.push(sc.str())
+        break
+      default:
+        break
+    }
+  }
+  finalize()
+  if (lastPolyline) {
+    const poly = lastPolyline
+    lastPolyline = null
+    emitEntity(poly, acc, wantSnap, wantText)
+  }
+  opts.onProgress?.(1)
+  return acc
+}
+
+/** 스냅 인덱스(끝점/중점/중심)를 DXF 바이트에서 만든다. */
+export async function buildSnapIndexFromDxf(bytes: Uint8Array, encoding: string, opts: ScanOptions = {}): Promise<SnapIndex> {
+  const acc = await scanEntities(bytes, encoding, true, false, opts)
+  return {
+    xs: Float64Array.from(acc.xs),
+    ys: Float64Array.from(acc.ys),
+    kinds: Uint8Array.from(acc.kinds),
+    layerIds: Int32Array.from(acc.layerIds),
+    layerNames: acc.layerNames,
+  }
+}
+
+/** 문자 검색 인덱스를 DXF 바이트에서 만든다. */
+export async function buildTextIndexFromDxf(bytes: Uint8Array, encoding: string, opts: ScanOptions = {}): Promise<TextIndex> {
+  const acc = await scanEntities(bytes, encoding, false, true, opts)
+  return { items: acc.texts }
+}

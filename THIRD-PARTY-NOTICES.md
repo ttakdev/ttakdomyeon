@@ -8,7 +8,7 @@
 | 구성요소 | 버전 | 라이선스 | 저작권 / 출처 | 사용 위치 |
 | --- | --- | --- | --- | --- |
 | GNU LibreDWG (WASM 빌드 기반) · `@mlightcad/libredwg-web` | 0.10.2 | **GPL-3.0** | © GNU LibreDWG project (https://www.gnu.org/software/libredwg/) · JS/WASM 래퍼 © MLight Lee (https://github.com/mlightcad/libredwg-web) | `public/libredwg/libredwg-web.js`, `libredwg-web.wasm` — DWG → DXF 변환 (수정 없이 그대로 배포) |
-| dxf-viewer | 1.0.51 | **MPL-2.0** | © Artyom Lebedev (https://github.com/vagran/dxf-viewer) | DXF 파싱·WebGL 렌더링 (npm 패키지 수정 없이 번들) |
+| dxf-viewer | 1.0.51 | **MPL-2.0** | © Artyom Lebedev (https://github.com/vagran/dxf-viewer) | DXF 파싱·WebGL 렌더링 — **지역 패치 적용**(`patches/dxf-viewer-1.0.51/`: XCLIP(SPATIAL_FILTER)·MINSERT·텍스트 높이 폴백·GetStats 등, 수정 파일 원문 공개) |
 | three.js | 0.186.1 | MIT | © three.js authors (https://threejs.org) | WebGL 엔진 (dxf-viewer 의존) |
 | React · React DOM | 19.3.1 | MIT | © Meta Platforms, Inc. | UI |
 | opentype.js | 1.3.4 | MIT | © Frederik De Bleser, opentype.js contributors | 글꼴(TTF) 글리프 파싱 (dxf-viewer 의존) |
@@ -29,8 +29,11 @@
 
 ### MPL-2.0 (dxf-viewer)
 
-- dxf-viewer는 파일 단위 MPL-2.0으로, 수정하지 않은 npm 패키지를 번들했습니다. dxf-viewer 소스에 대한 수정은 없습니다.
-  라이선스 전문: https://www.mozilla.org/MPL/2.0/
+- dxf-viewer는 파일 단위 MPL-2.0입니다. 딱도면은 v2.1(2026-12-29)에서 `dxf-viewer@1.0.51`의 다음 파일을 수정해 사용합니다:
+  `src/parser/DxfParser.js`, `src/parser/ParseHelpers.js`, `src/DxfScene.js`, `src/DxfViewer.js`, `src/index.d.ts`.
+- 수정한 원본 파일 전체가 저장소 `patches/dxf-viewer-1.0.51/` 에 그대로 공개되어 있고(MPL-2.0 소스 제공 의무 충족), 사람이 읽는 변경 내역은 `patches/dxf-viewer-1.0.51.diff` 에 있습니다. `scripts/apply-patches.mjs`(postinstall·빌드 전)가 `node_modules/dxf-viewer` 로 복사합니다.
+- 주요 수정: XCLIP(`SPATIAL_FILTER`) 파싱·클리핑, MINSERT 배열, TEXT/ATTRIB 높이 0 폴백, 장면 통계(`GetStats`), 미사용 블록 배치 정리.
+  dxf-viewer의 다른 부분과 라이선스 전문(MPL-2.0)은 수정하지 않았습니다. https://www.mozilla.org/MPL/2.0/
 
 ## 빌드 도구 (배포물에 포함되지 않음)
 
@@ -39,3 +42,4 @@ Vite (MIT), TypeScript (Apache-2.0), @vitejs/plugin-react (MIT), Playwright (Apa
 ## 테스트 픽스처 (앱 배포물 아님 · `test-fixtures/`)
 
 `e2e/verify.mjs` 검증 전용으로 저장소에 두지 않아도 되는 공개 테스트 도면입니다: `test-fixtures/README.md` 참고.
+`scripts/gen-stress-dxf.mjs` 가 매 검증 때 만드는 `xclip-basic.dxf`·`stress-135layers.dxf`(직접 제작한 합성 도면)와, `--big` 로 만드는 `stress-270k.dxf` 도 여기에 해당하며 저장소에 커밋하지 않습니다. 사용자의 실제 현장 도면·캡처는 저장소에 포함되지 않습니다.

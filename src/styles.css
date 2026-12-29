@@ -2222,3 +2222,59 @@ p {
     right: 14px;
   }
 }
+
+/* ------------------------- 대형 도면: 레이어 검색·지연 인덱스 ------------------------- */
+.layer-search {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 0 8px;
+}
+.layer-search-box {
+  height: 38px;
+}
+.layer-search-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+.layer-search-count {
+  flex: 1 1 auto;
+  min-width: 120px;
+}
+.layer-search-count b {
+  color: var(--text);
+}
+.btn-sm {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 9px;
+  font-size: 11.5px;
+  gap: 4px;
+}
+.btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.search-loading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 12px 2px;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.search-loading .spinner {
+  width: 16px;
+  height: 16px;
+  border-width: 2px;
+}
+.search-loading b {
+  color: var(--text);
+}
+.measure-hint-snap {
+  color: var(--accent);
+}
