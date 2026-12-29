@@ -163,10 +163,21 @@ Service Worker(`dist/sw.js`)는 빌드 결과의 모든 파일을 설치 시 프
 
 - 저장소: https://github.com/ttakdev/ttakdomyeon (공개 · GPL-3.0)
 - 배포 URL: **https://ttakdev.github.io/ttakdomyeon/**
-- 방식: GitHub Actions 워크플로 `.github/workflows/deploy-pages.yml` — `main`에 push되면 Node 22로 `npm ci && npm run build` 후 `actions/upload-pages-artifact` + `actions/deploy-pages`로 배포합니다. (Pages source = GitHub Actions)
-- `base: './'`이므로 `https://ttakdev.github.io/ttakdomyeon/` 하위 경로에서 상대 경로 자산이 그대로 동작합니다.
+- 방식: **`gh-pages` 브랜치 정적 배포 (Pages legacy · branch `gh-pages` · path `/`)**
+  - `npm run build` 산출물인 `dist/` 내용 전체(+ `.nojekyll`)를 `gh-pages` 브랜치 루트에 올리면 GitHub Pages가 `https://ttakdev.github.io/ttakdomyeon/`로 게시합니다.
+  - `base: './'`이므로 `https://ttakdev.github.io/ttakdomyeon/` 하위 경로에서 상대 경로 자산이 그대로 동작합니다.
+  - `dist/`의 프리캐시 Service Worker(`sw.js`)와 `manifest.webmanifest`도 같은 하위 경로 기준으로 동작합니다.
+- Actions 워크플로 파일 `.github/workflows/deploy-pages.yml`(Node 22 `npm ci` → `npm run build` → `actions/upload-pages-artifact` + `actions/deploy-pages`)은 준비되어 있지만, 현재 저장소에는 커밋되어 있지 않습니다 — 연결된 GitHub 앱 토큰에 `workflows` 권한이 없어 push가 거부됩니다(`refusing to allow a GitHub App to create or update workflow ... without workflows permission`). Actions 방식으로 전환하려면 `workflows` 권한이 있는 토큰/사용자 PAT로 그 파일을 커밋하고 Pages source를 GitHub Actions로 바꾸면 됩니다.
 - `src/config.ts`의 `GITHUB_REPO_URL`은 `https://github.com/ttakdev/ttakdomyeon`으로 설정되어 있습니다.
 - `TTAKGONGSU_STORE_URL`은 딱공수 공개 후 채우면 앱 곳곳의 스토어 버튼이 바로 열립니다.
+
+### 배포 갱신 방법 (`gh-pages`)
+
+```bash
+npm run build
+# dist/ 내용 전체를 gh-pages 브랜치 루트로 복사(+ .nojekyll) 후 commit·push
+# 예) 별도 클론에서: git checkout gh-pages && cp -r ../dist/. . && touch .nojekyll && git add -A && git commit -m "docs: Pages 배포 빌드" && git push origin gh-pages
+```
 
 ---
 
