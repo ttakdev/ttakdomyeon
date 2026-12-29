@@ -1,13 +1,14 @@
-/* 딱도면 Service Worker — 202612290849 자동 생성 (scripts/postbuild-sw.mjs) */
-const CACHE = "ttakdomyeon-202612290849"
+/* 딱도면 Service Worker — 202612291002 자동 생성 (scripts/postbuild-sw.mjs) */
+const CACHE = "ttakdomyeon-202612291002"
 const PRECACHE = [
   "index.html",
   "assets/dwg.worker-DWg7G88A.js",
-  "assets/dxf.worker-I9sTGULg.js",
-  "assets/index-Cj3aFGKW.js",
+  "assets/dxf.worker-CQnzJPm6.js",
+  "assets/index-dDlk_9nk.js",
   "assets/index-DZz0Iw5l.css",
   "fonts/LiberationSans-Regular.ttf",
-  "fonts/NanumGothic-Bold.ttf",
+  "fonts/NanumGothic-Regular.ttf",
+  "fonts/NotoSansCJKkr-Hanja-Regular.ttf",
   "icons/icon-192.png",
   "icons/icon-512.png",
   "icons/icon-maskable-512.png",
@@ -15,6 +16,7 @@ const PRECACHE = [
   "libredwg/libredwg-web.wasm",
   "licenses/OFL-LiberationSans.txt",
   "licenses/OFL-NanumGothic.txt",
+  "licenses/OFL-NotoSansCJK.txt",
   "manifest.webmanifest",
   "promo/ttakgongsu-banner.png",
   "promo/ttakgongsu-icon.png",
