@@ -1,6 +1,6 @@
 diff -ruN a/src/BatchingKey.js b/src/BatchingKey.js
---- a/src/BatchingKey.js	2026-12-29 19:14:49.147412163 +0900
-+++ b/src/BatchingKey.js	2026-12-29 19:14:49.167412163 +0900
+--- a/src/BatchingKey.js	2026-12-29 21:02:51.233364130 +0900
++++ b/src/BatchingKey.js	2026-12-29 21:02:51.229364130 +0900
 @@ -10,13 +10,17 @@
       * @param {number} color Color ARGB value.
       * @param {?number} lineType Line type ID, null for non-lines. Zero is default type (solid
@@ -35,8 +35,8 @@ diff -ruN a/src/BatchingKey.js b/src/BatchingKey.js
  
      IsIndexed() {
 diff -ruN a/src/DxfScene.js b/src/DxfScene.js
---- a/src/DxfScene.js	2026-12-29 19:14:49.147412163 +0900
-+++ b/src/DxfScene.js	2026-12-29 19:14:49.163412163 +0900
+--- a/src/DxfScene.js	2026-12-29 21:02:51.233364130 +0900
++++ b/src/DxfScene.js	2026-12-29 21:02:51.233364130 +0900
 @@ -88,6 +88,236 @@
      return vertices.map(v => new Vector2(v.x, v.y).applyMatrix3(transform))
  }
@@ -274,7 +274,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
  /** @param {{x: number, y: number}} a
   * @param {{x: number, y: number}} b
   * @param {{x: number, y: number}} c
-@@ -142,6 +372,13 @@
+@@ -142,14 +372,43 @@
          /** Indexed by variable name (without leading '$'). */
          this.vars = new Map()
          this.fontStyles = new Map()
@@ -287,8 +287,15 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
 +        this._dashBudget = 2000000
          /* Indexed by entity handle. */
          this.inserts = new Map()
++        /* Every top-level INSERT by upper-case handle, including the filtered-out ones: ATTRIBs
++         * are top-level entities pointing at their INSERT through group 330 and follow its
++         * visibility (v2.5).
++         */
++        this.allInserts = new Map()
++        this.filteredInsertHandles = new Set()
          this.bounds = null
-@@ -150,6 +387,22 @@
+         this.pointShapeBlock = null
+         this.numBlocksFlattened = 0
          this.numEntitiesFiltered = 0
          /* Entities dropped because they are malformed, see _ProcessDxfEntity(). */
          this.numEntitiesSkipped = 0
@@ -311,7 +318,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
      }
  
      /** Build the scene from the provided parsed DXF.
-@@ -194,11 +447,23 @@
+@@ -194,11 +453,42 @@
              }
          }
  
@@ -332,12 +339,34 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
          }
 +        this.numTopEntities = Array.isArray(dxf.entities) ? dxf.entities.length : 0
 +        this.clips = this._BuildClipMap(dxf)
++
++        /* Index INSERTs before anything is filtered: an ATTRIB is a separate top-level entity
++         * whose owner is its INSERT (group 330). When the INSERT itself is hidden (60=1, invisible
++         * attribute flag, frozen layer, paper space) its attributes must not be drawn either, and
++         * checking that needs the INSERT's filter result up front.
++         */
++        this.allInserts.clear()
++        this.filteredInsertHandles.clear()
++        if (Array.isArray(dxf.entities)) {
++            for (const entity of dxf.entities) {
++                if (entity && entity.type === "INSERT") {
++                    const h = this._NormHandle(entity.handle)
++                    this.allInserts.set(h, entity)
++                    if (!this._FilterEntity(entity)) {
++                        this.filteredInsertHandles.add(h)
++                    }
++                }
++            }
++        }
  
          this.textRenderer = new TextRenderer(fontFetchers, this.options.textOptions)
          this.hasMissingChars = false
-@@ -212,8 +477,24 @@
+@@ -210,10 +500,26 @@
+                 continue
+             }
              if (entity.type === "INSERT") {
-                 this.inserts.set(entity.handle, entity)
+-                this.inserts.set(entity.handle, entity)
++                this.inserts.set(this._NormHandle(entity.handle), entity)
                  const block = this.blocks.get(entity.name)
 -                block?.RegisterInsert(entity)
 +                if (block) {
@@ -361,11 +390,12 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
              } else if (entity.type == "DIMENSION") {
                  if ((entity.block ?? null) !== null) {
                      const block = this.blocks.get(entity.block)
-@@ -243,6 +524,12 @@
+@@ -243,6 +549,13 @@
                  this.numEntitiesFiltered++
                  continue
              }
 +            if ((entity.type === "TEXT" || entity.type === "MTEXT" || entity.type === "ATTRIB" ||
++                 entity.type === "ATTDEF" ||
 +                 entity.type === "DIMENSION") && String(entity.text ?? "").trim() !== "") {
 +                this.numTextEntities++
 +            } else if (entity.type === "ACAD_TABLE") {
@@ -374,7 +404,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
              this._ProcessDxfEntity(entity)
          }
          console.log(`${this.numEntitiesFiltered} entities filtered`)
-@@ -250,12 +537,15 @@
+@@ -250,12 +563,47 @@
              console.warn(`${this.numEntitiesSkipped} malformed entities skipped`)
          }
  
@@ -387,10 +417,60 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
          delete this.textRenderer
 +        delete this.clips
 +        delete this.lineTypes
++    }
++
++    /** Upper-case handle for group 330 / 5 comparisons (handles are hex, case is not fixed). */
++    _NormHandle(handle) {
++        return handle === undefined || handle === null ? "" : String(handle).trim().toUpperCase()
++    }
++
++    /** A constant attribute (ATTDEF flag 2) is drawn from its block definition; some writers also
++     * emit an ATTRIB with the same tag on the INSERT. Drawing both would show the same text
++     * twice, so the ATTRIB copy is dropped.
++     * @param {object} entity Raw ATTRIB entity.
++     * @returns {boolean}
++     */
++    _IsConstantAttrib(entity) {
++        if (entity.type !== "ATTRIB" || entity.ownerHandle === undefined) {
++            return false
++        }
++        const tag = String(entity.tag ?? "").trim().toUpperCase()
++        if (!tag) {
++            return false
++        }
++        const insert = this.allInserts.get(this._NormHandle(entity.ownerHandle))
++        if (!insert) {
++            return false
++        }
++        const block = this.blocks.get(insert.name)
++        const entities = block?.data?.entities
++        if (!Array.isArray(entities)) {
++            return false
++        }
++        return entities.some(e => e && e.type === "ATTDEF" && e.constant &&
++            String(e.tag ?? "").trim().toUpperCase() === tag)
      }
  
      /** @returns {boolean} False to suppress the specified entity, true to permit rendering. */
-@@ -278,11 +568,17 @@
+@@ -263,6 +611,17 @@
+         if (entity.hidden) {
+             return false
+         }
++        /* An ATTRIB follows its INSERT: attributes of a hidden / frozen-layer / paper-space INSERT
++         * are hidden even when the ATTRIB itself carries no invisible flag.
++         */
++        if (entity.type === "ATTRIB" && entity.ownerHandle !== undefined) {
++            if (this.filteredInsertHandles.has(this._NormHandle(entity.ownerHandle))) {
++                return false
++            }
++            if (this._IsConstantAttrib(entity)) {
++                return false
++            }
++        }
+         const layerName = this._GetEntityLayer(entity)
+         if (layerName != "0") {
+             const layer = this.layers.get(layerName)
+@@ -278,11 +637,17 @@
          function IsTextEntity(entity) {
              return entity.type === "TEXT" || entity.type === "MTEXT" ||
                     entity.type === "DIMENSION" || entity.type === "ATTDEF" ||
@@ -409,7 +489,13 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
              if (entity.type === "TEXT" || entity.type === "ATTRIB" || entity.type === "ATTDEF") {
                  return [ParseSpecialChars(entity.text)]
              }
-@@ -430,6 +726,9 @@
+@@ -427,9 +792,15 @@
+         case "ATTRIB":
+             renderEntities = this._DecomposeAttribute(entity, blockCtx)
+             break
++        case "ATTDEF":
++            renderEntities = this._DecomposeAttDef(entity, blockCtx)
++            break
          case "HATCH":
              renderEntities = this._DecomposeHatch(entity, blockCtx)
              break
@@ -419,7 +505,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
          default:
              console.log("Unhandled entity type: " + entity.type)
              return []
-@@ -480,15 +779,127 @@
+@@ -480,15 +851,127 @@
       * @returns {number}
       */
      _GetLineType(entity, vertex = null, blockCtx = null) {
@@ -550,7 +636,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
      }
  
      *_DecomposeLine(entity, blockCtx) {
-@@ -498,6 +909,26 @@
+@@ -498,6 +981,26 @@
          }
          const layer = this._GetEntityLayer(entity, blockCtx)
          const color = this._GetEntityColor(entity, blockCtx)
@@ -577,7 +663,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
          yield new Entity({
              type: Entity.Type.LINE_SEGMENTS,
              vertices: entity.vertices,
-@@ -665,10 +1096,21 @@
+@@ -665,10 +1168,21 @@
          const vertices = []
          this._GenerateArcVertices({vertices, center: entity.center, radius: entity.radius,
                                     startAngle: entity.startAngle, endAngle: entity.endAngle})
@@ -600,7 +686,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
          })
      }
  
-@@ -678,6 +1120,16 @@
+@@ -678,6 +1192,16 @@
          const lineType = this._GetLineType(entity, null, blockCtx)
          const vertices = []
          this._GenerateArcVertices({vertices, center: entity.center, radius: entity.radius})
@@ -617,7 +703,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
          yield new Entity({
              type: Entity.Type.POLYLINE,
              vertices, layer, color, lineType,
-@@ -723,6 +1175,16 @@
+@@ -723,6 +1247,16 @@
                                     yRadius: yR,
                                     transform})
  
@@ -634,11 +720,72 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
          yield new Entity({
              type: Entity.Type.POLYLINE,
              vertices, layer, color, lineType,
-@@ -797,14 +1259,20 @@
+@@ -791,20 +1325,78 @@
+             return
+         }
+ 
+-        const insertEntity = this.inserts.get(entity.ownerHandle)
+-        const layer = this._GetEntityLayer(insertEntity ?? entity, blockCtx)
+-        const color = this._GetEntityColor(insertEntity ?? entity, blockCtx)
++        /* The owner INSERT supplies the default layer and color of its attributes. An attribute
++         * that names its own (non-zero) layer keeps it, so an OFF layer also hides its attributes
++         * and the layer toggle controls them like any other entity (v2.5).
++         */
++        const insertEntity = this.inserts.get(this._NormHandle(entity.ownerHandle))
++        const ownerEntity = insertEntity ?? entity
++        const ownLayer = entity.layer !== undefined && entity.layer !== null && entity.layer !== "0" ?
++            entity.layer : null
++        const layer = ownLayer ?? this._GetEntityLayer(ownerEntity, blockCtx)
++        let color = this._GetEntityColor(ownerEntity, blockCtx)
++        if (ownLayer || (entity.trueColor !== undefined && entity.trueColor !== null)) {
++            /* BYBLOCK (0) still means the INSERT's color. */
++            if (entity.colorIndex !== 0) {
++                color = this._GetEntityColor(entity, blockCtx)
++            }
++        }
  
          //XXX lookup font style attributes
  
 +        const fontSize = Number(entity.textHeight) > 0 ? Number(entity.textHeight) : 1
++        const widthFactor = Number(entity.widthFactor) > 0 ? Number(entity.widthFactor) : 1
++        const flags = Number(entity.textGenerationFlags) || 0
++        yield* this.textRenderer.Render({
++            text: ParseSpecialChars(entity.text),
++            fontSize,
++            startPos: entity.startPoint,
++            endPos: entity.endPoint,
++            rotation: entity.rotation,
++            hAlign: entity.horizontalJustification,
++            vAlign: entity.verticalJustification,
++            widthFactor,
++            flags,
++            mirrorFix: ReadableTextMirrorFix(entity, entity.rotation, blockCtx?.transform ?? null),
++            color,
++            layer
++        })
++    }
++
++    /** ATTDEF (attribute definition).
++     *
++     * AutoCAD standard visibility: inside a block definition an ATTDEF is NOT drawn when the block
++     * is inserted - the INSERT's ATTRIB carries the value. The one exception is a constant
++     * attribute (group 70 bit 2): it has no ATTRIB and its default text is part of the block.
++     * Drawing both the ATTDEF and the ATTRIB is what makes the same text appear twice, overlapping
++     * (v2.5). A model-space ATTDEF is an ordinary visible text entity.
++     */
++    *_DecomposeAttDef(entity, blockCtx) {
++        if (!this.textRenderer.canRender) {
++            return
++        }
++        if (blockCtx && !entity.constant) {
++            return
++        }
++        const layer = this._GetEntityLayer(entity, blockCtx)
++        const color = this._GetEntityColor(entity, blockCtx)
++        const style = this._GetEntityTextStyle(entity)
++        const fixedHeight = style?.fixedTextHeight === 0 ? null : style?.fixedTextHeight
++        const entityHeight = Number(entity.textHeight)
++        const fontSize = entityHeight > 0 ? entityHeight : (fixedHeight > 0 ? fixedHeight : 1)
 +        const widthFactor = Number(entity.widthFactor) > 0 ? Number(entity.widthFactor) : 1
 +        const flags = Number(entity.textGenerationFlags) || 0
          yield* this.textRenderer.Render({
@@ -656,7 +803,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
              color,
              layer
          })
-@@ -857,6 +1325,10 @@
+@@ -857,6 +1449,10 @@
              name: POINT_SHAPE_BLOCK_NAME,
              position: {x: 0, y: 0}
          })
@@ -667,7 +814,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
          /* Fix block origin at zero. */
          this.pointShapeBlock.offset = new Vector2(0, 0)
          const blockCtx = this.pointShapeBlock.DefinitionContext()
-@@ -995,15 +1467,25 @@
+@@ -995,15 +1591,25 @@
          const color = this._GetEntityColor(entity, blockCtx)
          const style = this._GetEntityTextStyle(entity)
          const fixedHeight = style?.fixedTextHeight === 0 ? null : style?.fixedTextHeight
@@ -695,7 +842,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
              color, layer
          })
      }
-@@ -1024,7 +1506,18 @@
+@@ -1024,7 +1630,18 @@
          let direction = entity.direction
          let transform = null
          const basis = OcsBasis(entity.extrusionDirection)
@@ -715,7 +862,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
              /* The text plane is tilted. The insertion point and direction are in WCS, while a
               * rotation angle is measured from the OCS X axis. The text is laid out unrotated at
               * zero, and that layout frame is projected onto WCS XY.
-@@ -1241,6 +1734,162 @@
+@@ -1241,6 +1858,162 @@
      }
  
  
@@ -878,7 +1025,24 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
      /**
       * @param {Vector2[]} loop Loop vertices.
       * @param {number[] | null} result Resulting coordinates appended to this array.
-@@ -1814,29 +2463,77 @@
+@@ -1798,8 +2571,14 @@
+             }
+             const nestedCtx = blockCtx.NestedBlockContext(block, entity)
+             if (block.data.entities) {
+-                for (const entity of block.data.entities) {
+-                    this._ProcessDxfEntity(entity, nestedCtx)
++                for (const child of block.data.entities) {
++                    /* v2.5: nested block entities went straight to the decomposer, so 60=1 hidden
++                     * entities and entities on frozen layers inside a block-in-block were drawn.
++                     */
++                    if (!this._FilterEntity(child)) {
++                        continue
++                    }
++                    this._ProcessDxfEntity(child, nestedCtx)
+                 }
+             }
+             return
+@@ -1814,39 +2593,89 @@
              return
          }
  
@@ -972,13 +1136,29 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
          }
      }
  
-@@ -1856,11 +2553,369 @@
+     /** Flatten block definition batch. It is merged into suitable instant rendering batch. */
+     _FlattenBatch(blockBatch, layerName, blockColor, blockLineType, transform) {
+-        /* INSERT layer (if specified) takes precedence over layer specified in block definition.
+-         * Use layer from block definition only if no layer in INSERT.
++        /* AutoCAD layer inheritance: only entities on layer "0" inside a block definition take
++         * the INSERT's layer (their batch has no layer name). An entity on its own layer keeps it
++         * - so a layer that is OFF also hides the block content on it and the layer toggle
++         * controls it (v2.5). Previously the INSERT layer replaced every block entity's layer.
+          */
+-        layerName ??= blockBatch.key.layerName
+-        const layer = layerName ? this.layers.get(layerName) : null
++        const targetLayerName = blockBatch.key.layerName ?? layerName
++        const layer = targetLayerName ? this.layers.get(targetLayerName) : null
+         let color, lineType = 0
+         if (blockBatch.key.color === ColorCode.BY_BLOCK) {
+             color = blockColor
+@@ -1856,11 +2685,369 @@
              color = blockBatch.key.color
          }
          //XXX line type
 -        const key = new BatchingKey(layerName, null, blockBatch.key.geometryType, color, lineType)
 +        /* Text keeps its own batch key and render order when a block is flattened. */
-+        const key = new BatchingKey(layerName, null, blockBatch.key.geometryType, color, lineType,
++        const key = new BatchingKey(targetLayerName, null, blockBatch.key.geometryType, color, lineType,
 +                                    blockBatch.key.isText)
          const batch = this._GetBatch(key)
          batch.Merge(blockBatch, transform)
@@ -1254,7 +1434,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
 +            return v
 +        }
 +        for (const blockBatch of block.batches) {
-+            const layerName = insertLayer ?? blockBatch.key.layerName
++            const layerName = blockBatch.key.layerName ?? insertLayer
 +            const layer = layerName ? this.layers.get(layerName) : null
 +            let color
 +            if (blockBatch.key.color === ColorCode.BY_BLOCK) {
@@ -1343,7 +1523,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
      /**
       * Generate entities for shaped polyline (e.g. line resulting in mesh). All segments are shaped
       * (have start/end width). Segments may be bulge.
-@@ -1883,6 +2938,203 @@
+@@ -1883,6 +3070,203 @@
          })
      }
  
@@ -1547,7 +1727,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
      *_DecomposePolyline(entity, blockCtx = null) {
  
          if (entity.isPolyfaceMesh) {
-@@ -1915,102 +3167,50 @@
+@@ -1915,102 +3299,105 @@
          }
          const color = this._GetEntityColor(entity, blockCtx)
          const layer = this._GetEntityLayer(entity, blockCtx)
@@ -1589,8 +1769,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
 +                        yield new Entity({type: Entity.Type.LINE_SEGMENTS, vertices: pairs,
 +                                          layer, color})
                      }
-+                    return
-                 }
+-                }
 -            } else if (endIdx === verticesCount - 1 && startIdx === 0) {
 -                if (vertices === null) {
 -                    vertices = entityVertices
@@ -1603,8 +1782,9 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
 -            } else {
 -                if (vertices === null) {
 -                    vertices = entityVertices.slice(startIdx, endIdx + 1)
--                }
--            }
++                    return
+                 }
+             }
 -
 -            if (curPlainLine) {
 -                yield new Entity({
@@ -1621,7 +1801,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
 -            if (endIdx !== verticesCount) {
 -                curPlainLine = _this._IsPlainLine(entityVertices[endIdx])
 -                curLineType = _this._GetLineType(entity, entityVertices[endIdx], blockCtx)
-             }
+-            }
 -            curVertices = null
 +            yield new Entity({
 +                type: Entity.Type.POLYLINE,
@@ -1650,6 +1830,18 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
 -                if (curVertices === null) {
 -                    curVertices = entityVertices.slice(startIdx, vIdx)
 +        /* Wide polyline: draw the ribbon (filled triangles) instead of the centre line. */
++        /* AutoCAD filled dot arrowhead (_DOT / _DOTSMALL / template copies): a closed wide
++         * polyline of two vertices whose two segments are semicircles (bulge ±1). Its outer edge is
++         * a circle, which AutoCAD draws, while the reference CAD app draws this dot marker as a
++         * filled diamond ◆ of the same bounding size. v2.5 draws the diamond so dimension dots
++         * match the app the field screenshots compare against.
++         */
++        const dot = this._GetDotArrowDiamond(entityVertices, closed, path)
++        if (dot) {
++            yield new Entity({type: Entity.Type.TRIANGLES, vertices: dot,
++                              indices: [0, 1, 2, 0, 2, 3], layer, color})
++            return
++        }
 +        if (pattern) {
 +            const dashed = this._BuildDashedRibbonGeometry(path, pattern)
 +            if (dashed) {
@@ -1665,8 +1857,16 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
 -            if (vIdx === verticesCount) {
 -                yield* CommitSegment(vIdx)
 -                break
--            }
--
++                return
+             }
++        }
++        const ribbon = this._BuildRibbonGeometry(path)
++        if (ribbon) {
++            yield new Entity({type: Entity.Type.TRIANGLES, vertices: ribbon.vertices,
++                              indices: ribbon.indices, layer, color})
++        }
++    }
+ 
 -            const isPlainLine = this._IsPlainLine(vtx)
 -            const lineType = this._GetLineType(entity, vtx, blockCtx)
 -            if (isPlainLine !== curPlainLine ||
@@ -1674,18 +1874,52 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
 -                (curPlainLine && lineType !== curLineType)) {
 -
 -                yield* CommitSegment(vIdx)
-+                return
-             }
-         }
-+        const ribbon = this._BuildRibbonGeometry(path)
-+        if (ribbon) {
-+            yield new Entity({type: Entity.Type.TRIANGLES, vertices: ribbon.vertices,
-+                              indices: ribbon.indices, layer, color})
+-            }
++    /** Corners of the diamond ◆ for AutoCAD's filled dot arrowhead polyline, null otherwise.
++     *
++     * The dot is a closed, constant-width polyline of two vertices with bulge ±1 on both
++     * segments (two semicircles; outer radius = chord/2 + width/2). v2.2 tessellated it into a
++     * 36-gon ribbon, which read as a circle ●. The reference CAD app shows the dot as ◆, so the
++     * same bounding size is rendered as a 4-corner diamond oriented along the chord.
++     *
++     * @param {Array<object>} vertices Raw polyline vertices (closed path, no repeated end).
++     * @param {boolean} closed
++     * @param {?object} path Result of _BuildPolylinePath().
++     * @returns {?Array<{x: number, y: number}>} Four diamond corners, null when not a dot.
++     */
++    _GetDotArrowDiamond(vertices, closed, path) {
++        if (!closed || vertices.length !== 2 || !path || !path.hasWidth) {
++            return null
 +        }
++        const b0 = Number(vertices[0].bulge), b1 = Number(vertices[1].bulge)
++        if (!(Math.abs(Math.abs(b0) - 1) < 1e-6 && Math.abs(Math.abs(b1) - 1) < 1e-6) ||
++            Math.sign(b0) !== Math.sign(b1)) {
++            return null
++        }
++        const w0 = path.wS[0], w1 = path.wE[0]
++        if (!(w0 > 0) || Math.abs(w0 - w1) > 1e-6) {
++            return null
++        }
++        const a = vertices[0], b = vertices[1]
++        const dx = b.x - a.x, dy = b.y - a.y
++        const chord = Math.hypot(dx, dy)
++        if (!(chord > 1e-9)) {
++            return null
+         }
++        const r = chord * 0.5 + w0 * 0.5
++        const cx = (a.x + b.x) * 0.5, cy = (a.y + b.y) * 0.5
++        const ux = dx / chord, uy = dy / chord
++        const vx = -uy, vy = ux
++        return [
++            {x: cx + ux * r, y: cy + uy * r},
++            {x: cx + vx * r, y: cy + vy * r},
++            {x: cx - ux * r, y: cy - uy * r},
++            {x: cx - vx * r, y: cy - vy * r}
++        ]
      }
  
      *_DecomposePolyfaceMesh(entity, blockCtx = null) {
-@@ -2395,7 +3595,7 @@
+@@ -2395,7 +3782,7 @@
          }
          const key = new BatchingKey(entity.layer, blockCtx?.name,
                                      BatchingKey.GeometryType.INDEXED_TRIANGLES,
@@ -1694,7 +1928,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
          const batch = this._GetBatch(key)
          /* A large solid hatch may exceed the chunk limit. */
          for (const triChunk of entity._IterateTriangleChunks()) {
-@@ -2418,14 +3618,22 @@
+@@ -2418,14 +3805,22 @@
       *  which are resolved on block instantiation.
       */
      _GetEntityColor(entity, blockCtx = null) {
@@ -1719,7 +1953,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
                  const layer = this.layers.get(entity.layer)
                  if (layer) {
                      return layer.color
-@@ -2463,6 +3671,12 @@
+@@ -2463,6 +3858,12 @@
      /** @returns {?string} Layer name, null for block entity. */
      _GetEntityLayer(entity, blockCtx = null) {
          if (entity.hasOwnProperty("layer") && entity.layer != null) {
@@ -1732,7 +1966,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
              return entity.layer
          }
          /* For block definition missing layer means taking layer from corresponding `INSERT` entity,
-@@ -2620,7 +3834,9 @@
+@@ -2620,7 +4021,9 @@
              origin: this.origin,
              bounds: this.bounds,
              hasMissingChars: this.hasMissingChars,
@@ -1743,7 +1977,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
          }
  
          const buffers = {
-@@ -3122,7 +4338,7 @@
+@@ -3122,7 +4525,7 @@
       * @param {Boolean} params.shape true if closed shape.
       */
      constructor({type, vertices, indices = null, layer = null, color, lineType = 0,
@@ -1752,7 +1986,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
          this.type = type
          this.vertices = vertices
          this.indices = indices
-@@ -3130,6 +4346,8 @@
+@@ -3130,6 +4533,8 @@
          this.color = color
          this.lineType = lineType
          this.shape = shape
@@ -1762,8 +1996,8 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
  
      /** Check the entity can be written to a batch. A non-finite vertex would otherwise poison the
 diff -ruN a/src/DxfViewer.js b/src/DxfViewer.js
---- a/src/DxfViewer.js	2026-12-29 19:14:49.147412163 +0900
-+++ b/src/DxfViewer.js	2026-12-29 19:14:49.163412163 +0900
+--- a/src/DxfViewer.js	2026-12-29 21:02:51.229364130 +0900
++++ b/src/DxfViewer.js	2026-12-29 21:02:51.225364130 +0900
 @@ -254,6 +254,13 @@
          this.origin = scene.origin
          this.bounds = scene.bounds
@@ -1884,7 +2118,23 @@ diff -ruN a/src/DxfViewer.js b/src/DxfViewer.js
  class Batch {
      /**
       * @param {DxfViewer} viewer
-@@ -1052,6 +1137,15 @@
+@@ -1018,8 +1103,13 @@
+         const color = instanceBatch ?
+             instanceBatch._GetInstanceColor(this) : this.key.color
+ 
+-        /* INSERT layer (if specified) takes precedence over layer specified in block definition. */
+-        const layer = instanceBatch?.layer ?? this.layer
++        /* AutoCAD layer inheritance: a block definition entity on its own layer keeps that layer
++         * (this.key.layerName is set -> this.layer); only layer "0" entities (key.layerName is
++         * null) take the INSERT's layer from the instance batch. Keeping the own layer lets an OFF
++         * layer hide the block content and lets ShowLayer() toggle it (v2.5).
++         */
++        const layer = (this.key.layerName !== null ? this.layer : null) ??
++            instanceBatch?.layer ?? this.layer
+ 
+         //XXX line type
+         const materialFactory =
+@@ -1052,6 +1142,15 @@
              throw new Error("Unexpected geometry type:" + this.key.geometryType)
          }
  
@@ -1900,7 +2150,7 @@ diff -ruN a/src/DxfViewer.js b/src/DxfViewer.js
          function CreateObject(vertices, indices) {
              const geometry = instanceBatch ?
                  new three.InstancedBufferGeometry() : new three.BufferGeometry()
-@@ -1063,7 +1157,10 @@
+@@ -1063,7 +1162,10 @@
              const obj = new objConstructor(geometry, material)
              obj.frustumCulled = false
              obj.matrixAutoUpdate = false
@@ -1911,9 +2161,100 @@ diff -ruN a/src/DxfViewer.js b/src/DxfViewer.js
              return obj
          }
  
+diff -ruN a/src/LinearDimension.js b/src/LinearDimension.js
+--- a/src/LinearDimension.js	2026-12-29 21:02:51.189364129 +0900
++++ b/src/LinearDimension.js	2026-12-29 21:02:51.185364128 +0900
+@@ -48,7 +48,26 @@
+     /** A stroke across the dimension point. */
+     TICK: 1,
+     /** Nothing drawn. */
+-    NONE: 2
++    NONE: 2,
++    /** Filled dot (diamond ◆ - the shape the reference CAD app draws for AutoCAD's _DOT). */
++    DOT: 3,
++    /** Filled dot small. */
++    DOTSMALL: 4,
++    /** Blank dot (outline diamond). */
++    DOTBLANK: 5,
++    /** Blank dot small. */
++    SMALL: 6
++})
++
++/* Dot arrowheads drawn by the synthesizer: radius in units of DIMASZ. AutoCAD's _DOT block is a
++ * 0.25 x DIMASZ circle; v2.5 draws it as the diamond ◆ the reference CAD app uses at the same
++ * bounding size (and the same shape the wide dot-arrowhead polyline renders as).
++ */
++const DotShapes = Object.freeze({
++    [ArrowHead.DOT]: {radius: 0.125, filled: true},
++    [ArrowHead.DOTSMALL]: {radius: 0.0625, filled: true},
++    [ArrowHead.DOTBLANK]: {radius: 0.5, filled: false},
++    [ArrowHead.SMALL]: {radius: 0.25, filled: false}
+ })
+ 
+ /** Classify a DIMBLK/DIMBLK1/DIMBLK2 value.
+@@ -77,6 +96,14 @@
+         return ArrowHead.TICK
+     case "NONE":
+         return ArrowHead.NONE
++    case "DOT":
++        return ArrowHead.DOT
++    case "DOTSMALL":
++        return ArrowHead.DOTSMALL
++    case "DOTBLANK":
++        return ArrowHead.DOTBLANK
++    case "SMALL":
++        return ArrowHead.SMALL
+     default:
+         return ArrowHead.ARROW
+     }
+@@ -232,8 +259,8 @@
+ 
+             let transform = new Matrix3().identity()
+             MatrixScale(transform, size, size)
+-            /* Tick is not flipped. */
+-            if (arrowHead != ArrowHead.TICK && flip) {
++            /* Tick is not flipped. Dots are symmetric too. */
++            if (arrowHead != ArrowHead.TICK && DotShapes[arrowHead] === undefined && flip) {
+                 MatrixScale(transform, -1, 1)
+             }
+ 
+@@ -244,6 +271,8 @@
+ 
+             if (arrowHead == ArrowHead.TICK) {
+                 this._CreateTick(result, transform, dimColor)
++            } else if (DotShapes[arrowHead] !== undefined) {
++                this._CreateDotShape(result, transform, dimColor, DotShapes[arrowHead])
+             } else {
+                 this._CreateArrowShape(result, transform, dimColor)
+             }
+@@ -260,6 +289,24 @@
+         layout.AddTriangles(vertices, arrowHeadShape.indices, color)
+     }
+ 
++    /** Filled (or blank) diamond dot arrowhead. `radius` is in units of DIMASZ (transform scales
++     * the unit shape by `size` = DIMASZ * DIMSCALE).
++     */
++    _CreateDotShape(layout, transform, color, shape) {
++        const r = shape.radius
++        const corners = [
++            new Vector2(r, 0), new Vector2(0, r),
++            new Vector2(-r, 0), new Vector2(0, -r)
++        ].map(v => v.applyMatrix3(transform))
++        if (shape.filled) {
++            layout.AddTriangles(corners, [0, 1, 2, 0, 2, 3], color)
++        } else {
++            for (let i = 0; i < 4; i++) {
++                layout.AddLine(corners[i], corners[(i + 1) % 4], color)
++            }
++        }
++    }
++
+     _CreateTick(layout, transform, color) {
+         layout.AddLine(new Vector2(0.5, 0.5).applyMatrix3(transform),
+                        new Vector2(-0.5, -0.5).applyMatrix3(transform),
 diff -ruN a/src/TextRenderer.js b/src/TextRenderer.js
---- a/src/TextRenderer.js	2026-12-29 19:14:49.147412163 +0900
-+++ b/src/TextRenderer.js	2026-12-29 19:14:49.167412163 +0900
+--- a/src/TextRenderer.js	2026-12-29 21:02:51.237364130 +0900
++++ b/src/TextRenderer.js	2026-12-29 21:02:51.237364130 +0900
 @@ -231,11 +231,16 @@
       * @param {number} params.color
       * @param {?string} params.layer
@@ -2035,8 +2376,8 @@ diff -ruN a/src/TextRenderer.js b/src/TextRenderer.js
              }
          }
 diff -ruN a/src/index.d.ts b/src/index.d.ts
---- a/src/index.d.ts	2026-12-29 19:14:49.147412163 +0900
-+++ b/src/index.d.ts	2026-12-29 19:14:49.163412163 +0900
+--- a/src/index.d.ts	2026-12-29 21:02:51.241364131 +0900
++++ b/src/index.d.ts	2026-12-29 21:02:51.241364131 +0900
 @@ -94,6 +94,8 @@
      ShowLayer(name: string, show: boolean): void
      Subscribe(eventName: EventName, eventHandler: (event: any) => void): void
@@ -2047,8 +2388,8 @@ diff -ruN a/src/index.d.ts b/src/index.d.ts
      CanvasToSceneCoord(x: number, y: number): {x: number, y: number}
      /** Canvas coordinates of a point in the scene; may lie outside the canvas. */
 diff -ruN a/src/parser/DxfParser.js b/src/parser/DxfParser.js
---- a/src/parser/DxfParser.js	2026-12-29 19:14:49.135412162 +0900
-+++ b/src/parser/DxfParser.js	2026-12-29 19:14:49.163412163 +0900
+--- a/src/parser/DxfParser.js	2026-12-29 21:02:51.221364130 +0900
++++ b/src/parser/DxfParser.js	2026-12-29 21:02:51.217364130 +0900
 @@ -18,6 +18,7 @@
  import Spline from "./entities/spline.js"
  import Text from "./entities/text.js"
@@ -2195,12 +2536,19 @@ diff -ruN a/src/parser/DxfParser.js b/src/parser/DxfParser.js
       * @returns {Object} Object representing tables
       */
 diff -ruN a/src/parser/ParseHelpers.js b/src/parser/ParseHelpers.js
---- a/src/parser/ParseHelpers.js	2026-12-29 19:14:49.135412162 +0900
-+++ b/src/parser/ParseHelpers.js	2026-12-29 19:14:49.163412163 +0900
-@@ -107,6 +107,26 @@
-     case 60:
-         entity.hidden = !!curr.value
+--- a/src/parser/ParseHelpers.js	2026-12-29 21:02:51.225364130 +0900
++++ b/src/parser/ParseHelpers.js	2026-12-29 21:02:51.225364130 +0900
+@@ -104,9 +104,30 @@
+     case 48:
+         entity.lineTypeScale = curr.value
          break
+-    case 60:
+-        entity.hidden = !!curr.value
+-        break
++    case 60: // Object visibility: 1 = invisible (hidden whatever the layer state is)
++        entity.invisible = !!curr.value
++        entity.hidden = entity.hidden || entity.invisible
++        break
 +    case 102: {
 +        /* XCLIP: an INSERT (or any entity) points at its extension dictionary through
 +         * {ACAD_XDICTIONARY 360 <handle> }, where ACAD_FILTER -> SPATIAL holds the clip. Keep
@@ -2224,7 +2572,7 @@ diff -ruN a/src/parser/ParseHelpers.js b/src/parser/ParseHelpers.js
      case 62: // Acad Index Color. 0 inherits ByBlock. 256 inherits ByLayer. Default is bylayer
          entity.colorIndex = curr.value
          entity.color = getAcadColor(Math.abs(curr.value))
-@@ -137,6 +157,10 @@
+@@ -137,6 +158,10 @@
          // the marker in place splits render batches, because the same visible color reached
          // through group 62 and through here yields two different batching keys.
          entity.color = curr.value & 0xffffff
@@ -2235,9 +2583,52 @@ diff -ruN a/src/parser/ParseHelpers.js b/src/parser/ParseHelpers.js
          break
      default:
          return false
+diff -ruN a/src/parser/entities/attdef.js b/src/parser/entities/attdef.js
+--- a/src/parser/entities/attdef.js	2026-12-29 21:02:51.213364129 +0900
++++ b/src/parser/entities/attdef.js	2026-12-29 21:02:51.213364129 +0900
+@@ -7,7 +7,7 @@
+ EntityParser.prototype.parseEntity = function(scanner, curr) {
+     var entity = {
+         type: curr.value,
+-        scale: 1,
++        widthFactor: 1,
+         textStyle: "STANDARD"
+     }
+     curr = scanner.next()
+@@ -40,8 +40,8 @@
+         case 40:
+             entity.textHeight = curr.value
+             break
+-        case 41:
+-            entity.scale = curr.value
++        case 41: // Relative X scale factor - width (width factor)
++            entity.widthFactor = curr.value
+             break
+         case 50:
+             entity.rotation = curr.value
+@@ -49,13 +49,16 @@
+         case 51:
+             entity.obliqueAngle = curr.value
+             break
+-        case 70:
+-            entity.hidden = !!(curr.value & 0x01)
++        case 70: // attribute flags: 1 invisible, 2 constant, 4 verify, 8 preset
++            entity.attributeFlags = curr.value
++            entity.attributeInvisible = !!(curr.value & 0x01)
+             entity.constant = !!(curr.value & 0x02)
+             entity.verificationRequired = !!(curr.value & 0x04)
+             entity.preset = !!(curr.value & 0x08)
++            entity.hidden = !!entity.hidden || entity.attributeInvisible
+             break
+-        case 71:
++        case 71: // Text generation flags: 2 = backward (mirrored in X), 4 = upside down (mirrored in Y)
++            entity.textGenerationFlags = curr.value
+             entity.backwards = !!(curr.value & 0x02)
+             entity.mirrored = !!(curr.value & 0x04)
+             break
 diff -ruN a/src/parser/entities/attribute.js b/src/parser/entities/attribute.js
---- a/src/parser/entities/attribute.js	2026-12-29 19:14:49.135412162 +0900
-+++ b/src/parser/entities/attribute.js	2026-12-29 19:14:49.167412163 +0900
+--- a/src/parser/entities/attribute.js	2026-12-29 21:02:51.217364130 +0900
++++ b/src/parser/entities/attribute.js	2026-12-29 21:02:51.217364130 +0900
 @@ -7,7 +7,7 @@
  EntityParser.prototype.parseEntity = function(scanner, curr) {
      var entity = {
@@ -2258,9 +2649,22 @@ diff -ruN a/src/parser/entities/attribute.js b/src/parser/entities/attribute.js
              break
          case 44:
              entity.lineSpacingFactor = curr.value
-@@ -67,14 +67,14 @@
+@@ -61,20 +61,25 @@
+         case 63:
+             entity.backgroundFillColor = curr.value
+             break
+-        case 70:
+-            entity.hidden = !!(curr.value & 0x01)
++        case 70: // attribute flags: 1 invisible, 2 constant, 4 verify, 8 preset
++            /* v2.5: group 60 (entity visibility) may have arrived before this group. Keep both:
++             * the invisible attribute flag must not clear an invisible entity (60=1) and vice versa.
++             */
++            entity.attributeFlags = curr.value
++            entity.attributeInvisible = !!(curr.value & 0x01)
+             entity.constant = !!(curr.value & 0x02)
              entity.verificationRequired = !!(curr.value & 0x04)
              entity.preset = !!(curr.value & 0x08)
++            entity.hidden = !!entity.hidden || entity.attributeInvisible
              break
 -        case 71:
 -            entity.attachmentPoint = curr.value
@@ -2278,8 +2682,8 @@ diff -ruN a/src/parser/entities/attribute.js b/src/parser/entities/attribute.js
          case 74:
              entity.verticalJustification = curr.value
 diff -ruN a/src/parser/entities/mtext.js b/src/parser/entities/mtext.js
---- a/src/parser/entities/mtext.js	2026-12-29 19:14:49.135412162 +0900
-+++ b/src/parser/entities/mtext.js	2026-12-29 19:14:49.167412163 +0900
+--- a/src/parser/entities/mtext.js	2026-12-29 21:02:51.197364129 +0900
++++ b/src/parser/entities/mtext.js	2026-12-29 21:02:51.193364129 +0900
 @@ -34,6 +34,18 @@
          case 44:
              entity.lineSpacing = curr.value
@@ -2300,8 +2704,8 @@ diff -ruN a/src/parser/entities/mtext.js b/src/parser/entities/mtext.js
              entity.rotation = curr.value
              break
 diff -ruN a/src/parser/entities/polyline.js b/src/parser/entities/polyline.js
---- a/src/parser/entities/polyline.js	2026-12-29 19:14:49.135412162 +0900
-+++ b/src/parser/entities/polyline.js	2026-12-29 19:14:49.167412163 +0900
+--- a/src/parser/entities/polyline.js	2026-12-29 21:02:51.209364129 +0900
++++ b/src/parser/entities/polyline.js	2026-12-29 21:02:51.209364129 +0900
 @@ -25,9 +25,11 @@
          case 39: // thickness
              entity.thickness = curr.value
@@ -2318,7 +2722,7 @@ diff -ruN a/src/parser/entities/polyline.js b/src/parser/entities/polyline.js
              entity.shape = (curr.value & 1) !== 0
 diff -ruN a/src/parser/entities/table.js b/src/parser/entities/table.js
 --- a/src/parser/entities/table.js	1970-01-01 09:00:00.000000000 +0900
-+++ b/src/parser/entities/table.js	2026-12-29 19:14:49.163412163 +0900
++++ b/src/parser/entities/table.js	2026-12-29 21:02:51.193364129 +0900
 @@ -0,0 +1,140 @@
 +
 +import * as helpers from "../ParseHelpers.js"
@@ -2461,8 +2865,8 @@ diff -ruN a/src/parser/entities/table.js b/src/parser/entities/table.js
 +    return entity
 +}
 diff -ruN a/src/parser/entities/text.js b/src/parser/entities/text.js
---- a/src/parser/entities/text.js	2026-12-29 19:14:49.135412162 +0900
-+++ b/src/parser/entities/text.js	2026-12-29 19:14:49.163412163 +0900
+--- a/src/parser/entities/text.js	2026-12-29 21:02:51.201364129 +0900
++++ b/src/parser/entities/text.js	2026-12-29 21:02:51.197364129 +0900
 @@ -29,12 +29,18 @@
          case 50: // Rotation in degrees
              entity.rotation = curr.value
@@ -2483,8 +2887,8 @@ diff -ruN a/src/parser/entities/text.js b/src/parser/entities/text.js
          case 72: // Horizontal alignment
              entity.halign = curr.value
 diff -ruN a/src/parser/entities/vertex.js b/src/parser/entities/vertex.js
---- a/src/parser/entities/vertex.js	2026-12-29 19:14:49.135412162 +0900
-+++ b/src/parser/entities/vertex.js	2026-12-29 19:14:49.167412163 +0900
+--- a/src/parser/entities/vertex.js	2026-12-29 21:02:51.205364129 +0900
++++ b/src/parser/entities/vertex.js	2026-12-29 21:02:51.201364129 +0900
 @@ -24,8 +24,10 @@
              entity.z = curr.value
              break

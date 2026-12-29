@@ -118,6 +118,7 @@ function lwpoly(w, layer, pts, closed, opts = {}) {
     w.g(10, fmt(p[0])); w.g(20, fmt(p[1]))
     if (p[2] !== undefined) w.g(40, fmt(p[2]))
     if (p[3] !== undefined) w.g(41, fmt(p[3]))
+    if (p[4] !== undefined) w.g(42, fmt(p[4]))
   }
 }
 function insert(w, layer, name, x, y, opts = {}) {
@@ -131,6 +132,7 @@ function insert(w, layer, name, x, y, opts = {}) {
   }
   w.g(100, 'AcDbEntity')
   w.g(8, layer)
+  if (opts.hidden) w.g(60, 1)
   w.g(100, 'AcDbBlockReference')
   if (opts.hasAttrib) w.g(66, 1)
   w.g(2, name)
@@ -154,7 +156,7 @@ function insert(w, layer, name, x, y, opts = {}) {
 }
 function attrib(w, ownerHandle, tag, str, x, y, h, opts = {}) {
   w.g(0, 'ATTRIB')
-  writeCommon(w, { handle: opts.handle ?? w.nextHandle(), layer: opts.layer ?? '0', color: opts.color, trueColor: opts.trueColor })
+  writeCommon(w, { handle: opts.handle ?? w.nextHandle(), layer: opts.layer ?? '0', color: opts.color, trueColor: opts.trueColor, hidden: opts.hidden })
   w.g(330, ownerHandle)
   w.g(100, 'AcDbText')
   w.g(10, fmt(x)); w.g(20, fmt(y)); w.g(30, '0.0')
@@ -185,18 +187,19 @@ function seqend(w, ownerHandle) {
 }
 function attdef(w, layer, tag, prompt, x, y, h, opts = {}) {
   w.g(0, 'ATTDEF')
-  writeCommon(w, { handle: opts.handle ?? w.nextHandle(), layer })
+  writeCommon(w, { handle: opts.handle ?? w.nextHandle(), layer, color: opts.color, hidden: opts.hidden })
   w.g(100, 'AcDbText')
   w.g(10, fmt(x)); w.g(20, fmt(y)); w.g(30, '0.0')
   w.g(40, fmt(h))
   w.g(1, opts.default ?? '')
-  w.g(50, '0.0')
-  w.g(41, '1.0')
+  w.g(50, fmt(opts.rot ?? 0))
+  w.g(41, fmt(opts.width ?? 1.0))
   w.g(7, 'STANDARD')
   w.g(100, 'AcDbAttributeDefinition')
   w.g(3, prompt)
   w.g(2, tag)
-  w.g(70, 0)
+  /* 70: 1 invisible, 2 constant, 4 verify, 8 preset */
+  w.g(70, (opts.invisible ? 1 : 0) | (opts.constant ? 2 : 0))
 }
 
 // MTEXT — opts: width(41), attachment(71), ocs(210 법선), rot(50 회전), dir([x,y] 11/21 방향 벡터)
@@ -218,6 +221,46 @@ function mtext(w, layer, str, x, y, h, opts = {}) {
   if (opts.ocs) {
     w.g(210, fmt(opts.ocs[0])); w.g(220, fmt(opts.ocs[1])); w.g(230, fmt(opts.ocs[2]))
   }
+}
+
+// ARC — opts: rot? no; hidden/common 옵션 지원
+function arc(w, layer, cx, cy, r, startDeg, endDeg, opts = {}) {
+  w.g(0, 'ARC')
+  writeCommon(w, { handle: opts.handle ?? w.nextHandle(), layer, color: opts.color, trueColor: opts.trueColor, hidden: opts.hidden })
+  w.g(100, 'AcDbCircle')
+  w.g(10, fmt(cx)); w.g(20, fmt(cy)); w.g(30, '0.0')
+  w.g(40, fmt(r))
+  w.g(100, 'AcDbArc')
+  w.g(50, fmt(startDeg)); w.g(51, fmt(endDeg))
+}
+// SOLID — 4개(또는 3개) 꼭짓점. DXF SOLID 순서는 Z 자 순서(1-2-4-3)다
+function solid(w, layer, pts, opts = {}) {
+  w.g(0, 'SOLID')
+  writeCommon(w, { handle: opts.handle ?? w.nextHandle(), layer, color: opts.color, trueColor: opts.trueColor, hidden: opts.hidden })
+  w.g(100, 'AcDbTrace')
+  const codes = [10, 11, 12, 13]
+  for (let i = 0; i < 4; i++) {
+    const p = pts[Math.min(i, pts.length - 1)]
+    w.g(codes[i], fmt(p[0])); w.g(codes[i] + 10, fmt(p[1])); w.g(codes[i] + 20, '0.0')
+  }
+}
+// DIMENSION — 블록(*D…) 참조 치수. opts: color, dimType, angle
+function dimension(w, layer, blockName, x, y, tx, ty, opts = {}) {
+  w.g(0, 'DIMENSION')
+  writeCommon(w, { handle: opts.handle ?? w.nextHandle(), layer, color: opts.color, hidden: opts.hidden })
+  w.g(100, 'AcDbDimension')
+  w.g(2, blockName)
+  w.g(10, fmt(x)); w.g(20, fmt(y)); w.g(30, '0.0')
+  w.g(11, fmt(tx)); w.g(21, fmt(ty)); w.g(31, '0.0')
+  w.g(70, opts.dimType ?? 0)
+  w.g(71, 5)
+  w.g(42, fmt(opts.measurement ?? 1500))
+  w.g(1, '')
+  w.g(3, opts.style ?? 'STANDARD')
+  if (opts.angle !== undefined) w.g(50, fmt(opts.angle))
+  w.g(100, 'AcDbAlignedDimension')
+  w.g(13, fmt(x)); w.g(23, fmt(y)); w.g(33, '0.0')
+  w.g(14, fmt(x + (opts.measurement ?? 1500))); w.g(24, fmt(y)); w.g(34, '0.0')
 }
 
 // ACAD_TABLE — AutoCAD 표. opts: block(*T… 이름), cols, rows, colWidths[], rowHeights[], cells[](행 우선),
@@ -1005,6 +1048,151 @@ export function buildV24Display() {
   return w.text()
 }
 
+
+// ===========================================================================
+// 6) v25-display.dxf — 딱도면 v2.5 숨김 객체 · 겹침 글자 · 치수 마커(◆) 재현용 익명 픽스처
+//
+//  (A) 겹침 라벨: 파이프랙 블록(RACK-BLK) 안에 중첩 블록(LBL-BLK, 60=1 숨김 글자·테두리)과
+//      '꺼진 레이어(H-OFF-BLK)' 위의 글자 — 현장에서 원래 CAD 는 숨기는데 딱도면만 노출하던 구조.
+//  (B) 최상위 60=1 숨김 엔티티(LINE·CIRCLE·LWPOLYLINE·TEXT·MTEXT·ARC·SOLID) 회귀.
+//  (C) ATTRIB 가시성: 비가시 플래그(70&1), 60=1 + 70=0 순서, 자기 레이어 OFF, 숨긴 INSERT 소속.
+//  (D) ATTDEF: 비상수 ATTDEF 는 블록 삽입 시 비노출(ATTRIB 값만), 상수(70&2)는 한 번만,
+//      같은 태그 ATTRIB 가 같이 있으면 중복으로 그리지 않는다.
+//  (E) 치수 마커: *D1 블록이 AutoCAD 표준 _DOT(닫힌 2정점 bulge=1 상수폭 폴리라인) INSERT 를
+//      갖는다 → 참조 앱처럼 마름모(◆)로 그린다(원 ● 아님).
+//  (F) 같은 점 폴리라인 단독 + 보통 굵은 폴리라인 대조군(마름모로 바뀌면 안 된다).
+// ===========================================================================
+export function buildV25Display() {
+  const w = new DxfWriter()
+  writeHeader(w, { ltscale: 1 })
+  writeLayerTable(w, [
+    { name: '0', color: 7 },
+    { name: 'H-TXT', color: 7 },
+    { name: 'H-YEL', color: 2 },
+    { name: 'H-OFF', color: -2 }, // 꺼짐
+    { name: 'H-OFF-BLK', color: -2 }, // 블록 내부 엔티티의 자기 레이어 — 꺼짐
+    { name: 'H-FROZ', color: 6, frozen: true },
+    { name: 'H-DIM', color: 6 },
+    { name: 'H-CTRL', color: 5 },
+  ])
+
+  w.section('BLOCKS')
+  beginBlock(w, '*Model_Space', [0, 0])
+  endBlock(w)
+
+  // LBL-BLK: 라벨 블록 — 내용 전부 60=1 (원래 CAD 숨김). RACK-BLK 안에 중첩 INSERT 된다.
+  beginBlock(w, 'LBL-BLK', [0, 0])
+  lwpoly(w, '0', [[0, 0], [1100, 0], [1100, 420], [0, 420]], true, { handle: 'F101', color: 2, hidden: true })
+  textEnt(w, '0', 'L:500 (Q00/00/2.0)', 40, 270, 90, { handle: 'F102', color: 2, hidden: true })
+  circle(w, '0', 150, 120, 60, { handle: 'F103', hidden: true })
+  mtext(w, '0', 'L:500 (Q00/00/2.0)', 40, 60, 90, { handle: 'F104', hidden: true })
+  lwpoly(w, '0', [[0, 0], [1100, 0]], false, { handle: 'F105', hidden: true })
+  endBlock(w)
+
+  // RACK-BLK: 파이프랙(보이는 초록 선) + 중첩 라벨 + 꺼진 레이어 위 글자
+  beginBlock(w, 'RACK-BLK', [0, 0])
+  line(w, '0', 0, 0, 3000, 0, { handle: 'F111', color: 3 })
+  line(w, '0', 0, 120, 3000, 120, { handle: 'F112', color: 3 })
+  circle(w, '0', 100, 60, 40, { handle: 'F113', color: 3 })
+  insert(w, '0', 'LBL-BLK', 400, 300, { handle: 'F114' })
+  // 꺼진 레이어(H-OFF-BLK) 위의 글자 — 블록 안에서도 자기 레이어를 유지해야 숨는다
+  textEnt(w, 'H-OFF-BLK', 'L:250 (Q00/00/2.0)', 500, 800, 90, { handle: 'F115', color: 2 })
+  textEnt(w, '0', 'RACK-A', 200, 940, 80, { handle: 'F116' })
+  endBlock(w)
+
+  // TAG-BLK: 비상수 ATTDEF 만 있는 블록 (블록 자체는 DEFTEXT 를 그리지 않는다)
+  beginBlock(w, 'TAG-BLK', [0, 0])
+  circle(w, '0', 0, -120, 70, { handle: 'F121' })
+  attdef(w, '0', 'NO', 'Number?', 0, -120, 100, { handle: 'F122', default: 'DEFTEXT' })
+  endBlock(w)
+
+  // CONST-BLK: 상수 ATTDEF(C1) + 비상수 ATTDEF(V1)
+  beginBlock(w, 'CONST-BLK', [0, 0])
+  circle(w, '0', 0, -120, 60, { handle: 'F131' })
+  attdef(w, '0', 'C1', 'Const?', 0, 0, 100, { handle: 'F132', default: 'CONST-TEXT', constant: true })
+  attdef(w, '0', 'V1', 'Var?', 0, 300, 100, { handle: 'F133', default: 'VAR-TEXT' })
+  endBlock(w)
+
+  // _DOT: AutoCAD 표준 점 화살촉 블록 — 닫힌 2정점 bulge=1 상수폭 폴리라인 + 꼬리 LINE
+  beginBlock(w, '_DOT', [0, 0])
+  lwpoly(w, '0', [[-0.0625, 0, undefined, undefined, 1.0], [0.0625, 0, undefined, undefined, 1.0]], true, {
+    handle: 'F141', width: 0.125,
+  })
+  line(w, '0', -0.125, 0, -1, 0, { handle: 'F142' })
+  endBlock(w)
+
+  // *D1: 치수 익명 블록 — 치수선 + 양 끝의 _DOT INSERT(스케일 200 = DIMASZ)
+  beginBlock(w, '*D1', [0, 0])
+  line(w, '0', 15000, 1000, 16500, 1000, { handle: 'F151' })
+  insert(w, '0', '_DOT', 15000, 1000, { handle: 'F152', sx: 200, sy: 200 })
+  insert(w, '0', '_DOT', 16500, 1000, { handle: 'F153', sx: 200, sy: 200, rot: 180 })
+  mtext(w, '0', '1500', 15750, 1070, 160, { handle: 'F154', attachment: 5, dir: [1, 0], width: 0 })
+  endBlock(w)
+
+  w.endsec() // BLOCKS
+
+  w.section('ENTITIES')
+
+  // ---- (A) 파이프랙 블록 + 숨김 라벨 -------------------------------------------------
+  insert(w, '0', 'RACK-BLK', 0, 0, { handle: 'E001' })
+
+  // ---- (B) 최상위 60=1 숨김 엔티티 (전부 그려지면 안 된다) ------------------------------
+  line(w, 'H-TXT', 4000, 2100, 5200, 2100, { handle: 'E011', hidden: true })
+  circle(w, 'H-TXT', 4300, 2500, 120, { handle: 'E012', hidden: true })
+  lwpoly(w, 'H-TXT', [[4000, 2800], [5200, 2800], [5200, 3000], [4000, 3000]], true, { handle: 'E013', hidden: true })
+  textEnt(w, 'H-TXT', 'HID-TEXT', 4000, 3200, 100, { handle: 'E014', hidden: true })
+  mtext(w, 'H-TXT', 'HID-MTXT', 4000, 3450, 100, { handle: 'E015', hidden: true })
+  arc(w, 'H-TXT', 4300, 3700, 150, 0, 180, { handle: 'E016', hidden: true })
+  solid(w, 'H-TXT', [[4000, 3900], [4300, 3900], [4150, 4020]], { handle: 'E017', hidden: true })
+  // 보이는 대조군
+  textEnt(w, 'H-TXT', 'VIS-CTRL', 5600, 2400, 100, { handle: 'E018' })
+  // 꺼진 레이어 · 동결 레이어 (최상위)
+  line(w, 'H-OFF', 5600, 2100, 6800, 2100, { handle: 'E019' })
+  line(w, 'H-FROZ', 5600, 2900, 6800, 2900, { handle: 'E01A' })
+
+  // ---- (C) ATTRIB 가시성 -------------------------------------------------------------
+  insert(w, 'H-TXT', 'TAG-BLK', 4000, 0, { handle: 'B101', hasAttrib: true })
+  attrib(w, 'B101', 'NO', 'ATTR-VIS', 4000, 300, 100, { handle: 'B111', layer: 'H-TXT' })
+  attrib(w, 'B101', 'NO', 'ATTR-INV70', 4000, 600, 100, { handle: 'B112', layer: 'H-TXT', invisible: true })
+  // 60=1(그룹 60) 이 먼저, 그 뒤 70=0(비가시 아님) — 70 이 60 을 덮어쓰면 안 된다
+  attrib(w, 'B101', 'NO', 'ATTR-60', 4000, 900, 100, { handle: 'B113', layer: 'H-TXT', hidden: true })
+  // 자기 레이어(H-OFF-BLK)가 꺼져 있는 ATTRIB
+  attrib(w, 'B101', 'NO', 'ATTR-OWNLAYEROFF', 4000, 1200, 100, { handle: 'B114', layer: 'H-OFF-BLK' })
+  seqend(w, 'B101')
+
+  // 숨긴 INSERT(60=1) 에 붙은 ATTRIB — INSERT 를 따라 숨어야 한다
+  insert(w, 'H-TXT', 'TAG-BLK', 6500, 0, { handle: 'B102', hasAttrib: true, hidden: true })
+  attrib(w, 'B102', 'NO', 'OWNER-HIDDEN', 6500, 300, 100, { handle: 'B115', layer: 'H-TXT' })
+  seqend(w, 'B102')
+
+  // ---- (D) ATTDEF — 비상수 비노출(값은 ATTRIB), 상수 한 번만, 중복 방지 ----------------
+  insert(w, 'H-TXT', 'CONST-BLK', 10000, 0, { handle: 'B201', hasAttrib: true })
+  attrib(w, 'B201', 'C1', 'CONST-TEXT', 10000, 300, 100, { handle: 'B211', layer: 'H-TXT' })
+  attrib(w, 'B201', 'V1', 'VAR-TEXT-1', 10000, 600, 100, { handle: 'B212', layer: 'H-TXT' })
+  seqend(w, 'B201')
+  // 상수 ATTDEF 만 있고 ATTRIB 없음 → 상수 기본값이 한 번 그려져야 한다
+  insert(w, 'H-TXT', 'CONST-BLK', 11500, 0, { handle: 'B202' })
+  // 비상수 ATTDEF 블록 + 다른 값 ATTRIB → DEFTEXT(ATTDEF 기본값) 는 그려지면 안 된다
+  insert(w, 'H-TXT', 'TAG-BLK', 13000, 0, { handle: 'B203', hasAttrib: true })
+  attrib(w, 'B203', 'NO', 'VAR-ONLY', 13000, 300, 100, { handle: 'B213', layer: 'H-TXT' })
+  seqend(w, 'B203')
+
+  // ---- (E) 치수 마커 — *D1 블록의 _DOT 이 마름모(◆)로 ------------------------------------
+  dimension(w, 'H-DIM', '*D1', 15000, 1000, 15750, 1070, { handle: 'E101', color: 6, measurement: 1500 })
+
+  // ---- (F) 점 폴리라인 단독(마름모) + 보통 굵은 폴리라인 대조군(리본 유지) ---------------
+  lwpoly(w, 'H-DIM', [[15150, -400, undefined, undefined, 1.0], [15250, -400, undefined, undefined, 1.0]], true, {
+    handle: 'E201', color: 6, width: 100,
+  })
+  lwpoly(w, 'H-CTRL', [[16000, -600], [16500, -600], [16500, -300], [16000, -300]], true, {
+    handle: 'E202', color: 5, width: 30,
+  })
+
+  w.endsec() // ENTITIES
+  w.g(0, 'EOF')
+  return w.text()
+}
+
 // CLI
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const a = buildXclipBasic()
@@ -1017,11 +1205,14 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   fs.writeFileSync(path.join(FIX, 'v23-display.dxf'), e)
   const f = buildV24Display()
   fs.writeFileSync(path.join(FIX, 'v24-display.dxf'), f)
+  const g = buildV25Display()
+  fs.writeFileSync(path.join(FIX, 'v25-display.dxf'), g)
   console.log(`[gen-stress-dxf] xclip-basic.dxf ${(a.length / 1024).toFixed(1)} KB`)
   console.log(`[gen-stress-dxf] stress-135layers.dxf ${(b.length / 1024 / 1024).toFixed(2)} MB`)
   console.log(`[gen-stress-dxf] v22-display.dxf ${(d.length / 1024).toFixed(1)} KB`)
   console.log(`[gen-stress-dxf] v23-display.dxf ${(e.length / 1024).toFixed(1)} KB`)
   console.log(`[gen-stress-dxf] v24-display.dxf ${(f.length / 1024).toFixed(1)} KB`)
+  console.log(`[gen-stress-dxf] v25-display.dxf ${(g.length / 1024).toFixed(1)} KB`)
   // --big: 성능 실측용 대형 변형(약 27만 엔티티, 21MB급 현장 DWG 의 DXF 규모에 가깝게)
   if (process.argv.includes('--big')) {
     const c = buildStress135(10)

@@ -104,8 +104,9 @@ export function checkCommonEntityProperties(entity, curr, scanner) {
     case 48:
         entity.lineTypeScale = curr.value
         break
-    case 60:
-        entity.hidden = !!curr.value
+    case 60: // Object visibility: 1 = invisible (hidden whatever the layer state is)
+        entity.invisible = !!curr.value
+        entity.hidden = entity.hidden || entity.invisible
         break
     case 102: {
         /* XCLIP: an INSERT (or any entity) points at its extension dictionary through

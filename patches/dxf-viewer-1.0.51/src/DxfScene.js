@@ -381,6 +381,12 @@ export class DxfScene {
         this._dashBudget = 2000000
         /* Indexed by entity handle. */
         this.inserts = new Map()
+        /* Every top-level INSERT by upper-case handle, including the filtered-out ones: ATTRIBs
+         * are top-level entities pointing at their INSERT through group 330 and follow its
+         * visibility (v2.5).
+         */
+        this.allInserts = new Map()
+        this.filteredInsertHandles = new Set()
         this.bounds = null
         this.pointShapeBlock = null
         this.numBlocksFlattened = 0
@@ -465,6 +471,25 @@ export class DxfScene {
         this.numTopEntities = Array.isArray(dxf.entities) ? dxf.entities.length : 0
         this.clips = this._BuildClipMap(dxf)
 
+        /* Index INSERTs before anything is filtered: an ATTRIB is a separate top-level entity
+         * whose owner is its INSERT (group 330). When the INSERT itself is hidden (60=1, invisible
+         * attribute flag, frozen layer, paper space) its attributes must not be drawn either, and
+         * checking that needs the INSERT's filter result up front.
+         */
+        this.allInserts.clear()
+        this.filteredInsertHandles.clear()
+        if (Array.isArray(dxf.entities)) {
+            for (const entity of dxf.entities) {
+                if (entity && entity.type === "INSERT") {
+                    const h = this._NormHandle(entity.handle)
+                    this.allInserts.set(h, entity)
+                    if (!this._FilterEntity(entity)) {
+                        this.filteredInsertHandles.add(h)
+                    }
+                }
+            }
+        }
+
         this.textRenderer = new TextRenderer(fontFetchers, this.options.textOptions)
         this.hasMissingChars = false
         await this._FetchFonts(dxf)
@@ -475,7 +500,7 @@ export class DxfScene {
                 continue
             }
             if (entity.type === "INSERT") {
-                this.inserts.set(entity.handle, entity)
+                this.inserts.set(this._NormHandle(entity.handle), entity)
                 const block = this.blocks.get(entity.name)
                 if (block) {
                     /* MINSERT draws columnCount x rowCount copies of the block: count them all so
@@ -525,6 +550,7 @@ export class DxfScene {
                 continue
             }
             if ((entity.type === "TEXT" || entity.type === "MTEXT" || entity.type === "ATTRIB" ||
+                 entity.type === "ATTDEF" ||
                  entity.type === "DIMENSION") && String(entity.text ?? "").trim() !== "") {
                 this.numTextEntities++
             } else if (entity.type === "ACAD_TABLE") {
@@ -548,10 +574,53 @@ export class DxfScene {
         delete this.lineTypes
     }
 
+    /** Upper-case handle for group 330 / 5 comparisons (handles are hex, case is not fixed). */
+    _NormHandle(handle) {
+        return handle === undefined || handle === null ? "" : String(handle).trim().toUpperCase()
+    }
+
+    /** A constant attribute (ATTDEF flag 2) is drawn from its block definition; some writers also
+     * emit an ATTRIB with the same tag on the INSERT. Drawing both would show the same text
+     * twice, so the ATTRIB copy is dropped.
+     * @param {object} entity Raw ATTRIB entity.
+     * @returns {boolean}
+     */
+    _IsConstantAttrib(entity) {
+        if (entity.type !== "ATTRIB" || entity.ownerHandle === undefined) {
+            return false
+        }
+        const tag = String(entity.tag ?? "").trim().toUpperCase()
+        if (!tag) {
+            return false
+        }
+        const insert = this.allInserts.get(this._NormHandle(entity.ownerHandle))
+        if (!insert) {
+            return false
+        }
+        const block = this.blocks.get(insert.name)
+        const entities = block?.data?.entities
+        if (!Array.isArray(entities)) {
+            return false
+        }
+        return entities.some(e => e && e.type === "ATTDEF" && e.constant &&
+            String(e.tag ?? "").trim().toUpperCase() === tag)
+    }
+
     /** @returns {boolean} False to suppress the specified entity, true to permit rendering. */
     _FilterEntity(entity) {
         if (entity.hidden) {
             return false
+        }
+        /* An ATTRIB follows its INSERT: attributes of a hidden / frozen-layer / paper-space INSERT
+         * are hidden even when the ATTRIB itself carries no invisible flag.
+         */
+        if (entity.type === "ATTRIB" && entity.ownerHandle !== undefined) {
+            if (this.filteredInsertHandles.has(this._NormHandle(entity.ownerHandle))) {
+                return false
+            }
+            if (this._IsConstantAttrib(entity)) {
+                return false
+            }
         }
         const layerName = this._GetEntityLayer(entity)
         if (layerName != "0") {
@@ -722,6 +791,9 @@ export class DxfScene {
             break
         case "ATTRIB":
             renderEntities = this._DecomposeAttribute(entity, blockCtx)
+            break
+        case "ATTDEF":
+            renderEntities = this._DecomposeAttDef(entity, blockCtx)
             break
         case "HATCH":
             renderEntities = this._DecomposeHatch(entity, blockCtx)
@@ -1253,13 +1325,65 @@ export class DxfScene {
             return
         }
 
-        const insertEntity = this.inserts.get(entity.ownerHandle)
-        const layer = this._GetEntityLayer(insertEntity ?? entity, blockCtx)
-        const color = this._GetEntityColor(insertEntity ?? entity, blockCtx)
+        /* The owner INSERT supplies the default layer and color of its attributes. An attribute
+         * that names its own (non-zero) layer keeps it, so an OFF layer also hides its attributes
+         * and the layer toggle controls them like any other entity (v2.5).
+         */
+        const insertEntity = this.inserts.get(this._NormHandle(entity.ownerHandle))
+        const ownerEntity = insertEntity ?? entity
+        const ownLayer = entity.layer !== undefined && entity.layer !== null && entity.layer !== "0" ?
+            entity.layer : null
+        const layer = ownLayer ?? this._GetEntityLayer(ownerEntity, blockCtx)
+        let color = this._GetEntityColor(ownerEntity, blockCtx)
+        if (ownLayer || (entity.trueColor !== undefined && entity.trueColor !== null)) {
+            /* BYBLOCK (0) still means the INSERT's color. */
+            if (entity.colorIndex !== 0) {
+                color = this._GetEntityColor(entity, blockCtx)
+            }
+        }
 
         //XXX lookup font style attributes
 
         const fontSize = Number(entity.textHeight) > 0 ? Number(entity.textHeight) : 1
+        const widthFactor = Number(entity.widthFactor) > 0 ? Number(entity.widthFactor) : 1
+        const flags = Number(entity.textGenerationFlags) || 0
+        yield* this.textRenderer.Render({
+            text: ParseSpecialChars(entity.text),
+            fontSize,
+            startPos: entity.startPoint,
+            endPos: entity.endPoint,
+            rotation: entity.rotation,
+            hAlign: entity.horizontalJustification,
+            vAlign: entity.verticalJustification,
+            widthFactor,
+            flags,
+            mirrorFix: ReadableTextMirrorFix(entity, entity.rotation, blockCtx?.transform ?? null),
+            color,
+            layer
+        })
+    }
+
+    /** ATTDEF (attribute definition).
+     *
+     * AutoCAD standard visibility: inside a block definition an ATTDEF is NOT drawn when the block
+     * is inserted - the INSERT's ATTRIB carries the value. The one exception is a constant
+     * attribute (group 70 bit 2): it has no ATTRIB and its default text is part of the block.
+     * Drawing both the ATTDEF and the ATTRIB is what makes the same text appear twice, overlapping
+     * (v2.5). A model-space ATTDEF is an ordinary visible text entity.
+     */
+    *_DecomposeAttDef(entity, blockCtx) {
+        if (!this.textRenderer.canRender) {
+            return
+        }
+        if (blockCtx && !entity.constant) {
+            return
+        }
+        const layer = this._GetEntityLayer(entity, blockCtx)
+        const color = this._GetEntityColor(entity, blockCtx)
+        const style = this._GetEntityTextStyle(entity)
+        const fixedHeight = style?.fixedTextHeight === 0 ? null : style?.fixedTextHeight
+        const entityHeight = Number(entity.textHeight)
+        const fontSize = entityHeight > 0 ? entityHeight : (fixedHeight > 0 ? fixedHeight : 1)
         const widthFactor = Number(entity.widthFactor) > 0 ? Number(entity.widthFactor) : 1
         const flags = Number(entity.textGenerationFlags) || 0
         yield* this.textRenderer.Render({
@@ -2447,8 +2571,14 @@ export class DxfScene {
             }
             const nestedCtx = blockCtx.NestedBlockContext(block, entity)
             if (block.data.entities) {
-                for (const entity of block.data.entities) {
-                    this._ProcessDxfEntity(entity, nestedCtx)
+                for (const child of block.data.entities) {
+                    /* v2.5: nested block entities went straight to the decomposer, so 60=1 hidden
+                     * entities and entities on frozen layers inside a block-in-block were drawn.
+                     */
+                    if (!this._FilterEntity(child)) {
+                        continue
+                    }
+                    this._ProcessDxfEntity(child, nestedCtx)
                 }
             }
             return
@@ -2539,11 +2669,13 @@ export class DxfScene {
 
     /** Flatten block definition batch. It is merged into suitable instant rendering batch. */
     _FlattenBatch(blockBatch, layerName, blockColor, blockLineType, transform) {
-        /* INSERT layer (if specified) takes precedence over layer specified in block definition.
-         * Use layer from block definition only if no layer in INSERT.
+        /* AutoCAD layer inheritance: only entities on layer "0" inside a block definition take
+         * the INSERT's layer (their batch has no layer name). An entity on its own layer keeps it
+         * - so a layer that is OFF also hides the block content on it and the layer toggle
+         * controls it (v2.5). Previously the INSERT layer replaced every block entity's layer.
          */
-        layerName ??= blockBatch.key.layerName
-        const layer = layerName ? this.layers.get(layerName) : null
+        const targetLayerName = blockBatch.key.layerName ?? layerName
+        const layer = targetLayerName ? this.layers.get(targetLayerName) : null
         let color, lineType = 0
         if (blockBatch.key.color === ColorCode.BY_BLOCK) {
             color = blockColor
@@ -2554,7 +2686,7 @@ export class DxfScene {
         }
         //XXX line type
         /* Text keeps its own batch key and render order when a block is flattened. */
-        const key = new BatchingKey(layerName, null, blockBatch.key.geometryType, color, lineType,
+        const key = new BatchingKey(targetLayerName, null, blockBatch.key.geometryType, color, lineType,
                                     blockBatch.key.isText)
         const batch = this._GetBatch(key)
         batch.Merge(blockBatch, transform)
@@ -2830,7 +2962,7 @@ export class DxfScene {
             return v
         }
         for (const blockBatch of block.batches) {
-            const layerName = insertLayer ?? blockBatch.key.layerName
+            const layerName = blockBatch.key.layerName ?? insertLayer
             const layer = layerName ? this.layers.get(layerName) : null
             let color
             if (blockBatch.key.color === ColorCode.BY_BLOCK) {
@@ -3196,6 +3328,18 @@ export class DxfScene {
         }
 
         /* Wide polyline: draw the ribbon (filled triangles) instead of the centre line. */
+        /* AutoCAD filled dot arrowhead (_DOT / _DOTSMALL / template copies): a closed wide
+         * polyline of two vertices whose two segments are semicircles (bulge ±1). Its outer edge is
+         * a circle, which AutoCAD draws, while the reference CAD app draws this dot marker as a
+         * filled diamond ◆ of the same bounding size. v2.5 draws the diamond so dimension dots
+         * match the app the field screenshots compare against.
+         */
+        const dot = this._GetDotArrowDiamond(entityVertices, closed, path)
+        if (dot) {
+            yield new Entity({type: Entity.Type.TRIANGLES, vertices: dot,
+                              indices: [0, 1, 2, 0, 2, 3], layer, color})
+            return
+        }
         if (pattern) {
             const dashed = this._BuildDashedRibbonGeometry(path, pattern)
             if (dashed) {
@@ -3211,6 +3355,49 @@ export class DxfScene {
             yield new Entity({type: Entity.Type.TRIANGLES, vertices: ribbon.vertices,
                               indices: ribbon.indices, layer, color})
         }
+    }
+
+    /** Corners of the diamond ◆ for AutoCAD's filled dot arrowhead polyline, null otherwise.
+     *
+     * The dot is a closed, constant-width polyline of two vertices with bulge ±1 on both
+     * segments (two semicircles; outer radius = chord/2 + width/2). v2.2 tessellated it into a
+     * 36-gon ribbon, which read as a circle ●. The reference CAD app shows the dot as ◆, so the
+     * same bounding size is rendered as a 4-corner diamond oriented along the chord.
+     *
+     * @param {Array<object>} vertices Raw polyline vertices (closed path, no repeated end).
+     * @param {boolean} closed
+     * @param {?object} path Result of _BuildPolylinePath().
+     * @returns {?Array<{x: number, y: number}>} Four diamond corners, null when not a dot.
+     */
+    _GetDotArrowDiamond(vertices, closed, path) {
+        if (!closed || vertices.length !== 2 || !path || !path.hasWidth) {
+            return null
+        }
+        const b0 = Number(vertices[0].bulge), b1 = Number(vertices[1].bulge)
+        if (!(Math.abs(Math.abs(b0) - 1) < 1e-6 && Math.abs(Math.abs(b1) - 1) < 1e-6) ||
+            Math.sign(b0) !== Math.sign(b1)) {
+            return null
+        }
+        const w0 = path.wS[0], w1 = path.wE[0]
+        if (!(w0 > 0) || Math.abs(w0 - w1) > 1e-6) {
+            return null
+        }
+        const a = vertices[0], b = vertices[1]
+        const dx = b.x - a.x, dy = b.y - a.y
+        const chord = Math.hypot(dx, dy)
+        if (!(chord > 1e-9)) {
+            return null
+        }
+        const r = chord * 0.5 + w0 * 0.5
+        const cx = (a.x + b.x) * 0.5, cy = (a.y + b.y) * 0.5
+        const ux = dx / chord, uy = dy / chord
+        const vx = -uy, vy = ux
+        return [
+            {x: cx + ux * r, y: cy + uy * r},
+            {x: cx + vx * r, y: cy + vy * r},
+            {x: cx - ux * r, y: cy - uy * r},
+            {x: cx - vx * r, y: cy - vy * r}
+        ]
     }
 
     *_DecomposePolyfaceMesh(entity, blockCtx = null) {

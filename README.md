@@ -6,7 +6,7 @@
 - 🌐 웹에서 바로 열기: **https://ttakdev.github.io/ttakdomyeon/**
 - 💻 소스 코드: **https://github.com/ttakdev/ttakdomyeon**
 
-한국 현장(반도체·케미컬 배관 등)에서 쓰기 좋게 만든 1단계 MVP에, **기기 내부 보관함(최근 연 파일·즐겨찾기·마지막 시점/레이어/배경 기억)** 과 샘플 도면 여백·치수선 다듬기를 더한 2단계, 그리고 2026-12-29 **v2.1 긴급 수정(XCLIP·MINSERT·대형 도면 지연 인덱스·레이어 검색)** 과 **v2.2 표시 버그 5종 수정(미러 텍스트·글자 위/선 뒤·굵은 파란 대시 테두리·TrueColor/레이어0 색 상속·글자 폭 계수 41)** · **v2.3 그리기 계층(회색 배경 글자 위에 흰/유채색 글자·선) 과 미러 블록 내부 TEXT 인스턴스별 보정** · **v2.4 ACAD_TABLE 표 렌더링 · 한자(對外秘) 글꼴 · 세로 글자 정렬(MTEXT 부착점·widthFactor)** 을 반영했습니다.
+한국 현장(반도체·케미컬 배관 등)에서 쓰기 좋게 만든 1단계 MVP에, **기기 내부 보관함(최근 연 파일·즐겨찾기·마지막 시점/레이어/배경 기억)** 과 샘플 도면 여백·치수선 다듬기를 더한 2단계, 그리고 2026-12-29 **v2.1 긴급 수정(XCLIP·MINSERT·대형 도면 지연 인덱스·레이어 검색)** 과 **v2.2 표시 버그 5종 수정(미러 텍스트·글자 위/선 뒤·굵은 파란 대시 테두리·TrueColor/레이어0 색 상속·글자 폭 계수 41)** · **v2.3 그리기 계층(회색 배경 글자 위에 흰/유채색 글자·선) 과 미러 블록 내부 TEXT 인스턴스별 보정** · **v2.4 ACAD_TABLE 표 렌더링 · 한자(對外秘) 글꼴 · 세로 글자 정렬(MTEXT 부착점·widthFactor)** · **v2.5 숨김 객체(60=1·블록 내부 꺼진 레이어·비가시 ATTRIB/ATTDEF) · 겹침 글자(ATTDEF 비노출·상수 중복 방지) · 치수 마커 ◆ 마름모** 을 반영했습니다.
 같은 `dist/`를 나중에 **Capacitor**로 감싸 Android 앱(`com.ttakdev.ttakdomyeon`)으로 낼 수 있는 구조입니다.
 
 ---
@@ -18,7 +18,7 @@
 | 파일 열기 | `.dwg` / `.dxf` (버튼·드래그&드롭), 오류 시 친절한 한국어 안내 |
 | 기기 보관함 | 연 도면을 **이 기기 브라우저(IndexedDB)에만** 자동 저장 — 최근 연 파일 · ★ 즐겨찾기 · 도면별 마지막 시점/레이어/배경 기억, 즐겨찾기는 목록 상단 고정. 서버 전송 0, 최대 10개 · 총 500MB · 파일당 150MB |
 | DWG 파싱 | `@mlightcad/libredwg-web` (GNU LibreDWG **WebAssembly**) — Web Worker 안에서 DWG → DXF 변환 |
-| DXF 렌더 | `dxf-viewer` + `three.js` (WebGL) — 한 손가락 이동, 두 손가락 핀치 줌, 마우스 휠 줌, `맞춤` 버튼(도면 둘레 약 8% 여백). **v2.1: XCLIP(SPATIAL_FILTER) 클리핑 · MINSERT 배열 · 60=1 숨김/동결 레이어 필터** 를 패치로 지원. **v2.2: 글자 항상 맨 위 · 미러 텍스트 바로 세움(TEXT/ATTRIB 71 플래그·OCS 음수 법선) · 굵은 폴리라인 리본(40/41/43) · LTYPE 대시 · TrueColor 우선/블록 레이어0 → INSERT 레이어 색 상속 · ATTRIB 글자 폭 계수(41)**. **v2.3: 그리기 계층(중립 채움 < 회색 배경 글자 < 선·유채색 채움 < 흰 글자 < 유채색 글자) · 미러 블록(최상위 INSERT 음수 스케일·반전 OCS·중첩 미러) 안 TEXT/ATTRIB 인스턴스별 바로 세움**. **v2.4: ACAD_TABLE 표(익명 블록 *T… 참조형 + 블록 없는 셀 합성형) · MTEXT 부착점을 글자 높이 기준으로 계산(90°/270° 세로 글자가 선 옆으로 밀리던 문제) · 대각·세로 ALIGNED/FIT 글자 폭(distance) · 정규 웨이트 한글 글꼴 + 한자 대체 글꼴** |
+| DXF 렌더 | `dxf-viewer` + `three.js` (WebGL) — 한 손가락 이동, 두 손가락 핀치 줌, 마우스 휠 줌, `맞춤` 버튼(도면 둘레 약 8% 여백). **v2.1: XCLIP(SPATIAL_FILTER) 클리핑 · MINSERT 배열 · 60=1 숨김/동결 레이어 필터** 를 패치로 지원. **v2.2: 글자 항상 맨 위 · 미러 텍스트 바로 세움(TEXT/ATTRIB 71 플래그·OCS 음수 법선) · 굵은 폴리라인 리본(40/41/43) · LTYPE 대시 · TrueColor 우선/블록 레이어0 → INSERT 레이어 색 상속 · ATTRIB 글자 폭 계수(41)**. **v2.3: 그리기 계층(중립 채움 < 회색 배경 글자 < 선·유채색 채움 < 흰 글자 < 유채색 글자) · 미러 블록(최상위 INSERT 음수 스케일·반전 OCS·중첩 미러) 안 TEXT/ATTRIB 인스턴스별 바로 세움**. **v2.4: ACAD_TABLE 표(익명 블록 *T… 참조형 + 블록 없는 셀 합성형) · MTEXT 부착점을 글자 높이 기준으로 계산(90°/270° 세로 글자가 선 옆으로 밀리던 문제) · 대각·세로 ALIGNED/FIT 글자 폭(distance) · 정규 웨이트 한글 글꼴 + 한자 대체 글꼴** · **v2.5: 블록 안 꺼진 레이어(자기 레이어 유지)·중첩 블록 60=1 필터·숨긴 INSERT 의 ATTRIB·비가시 ATTRIB/ATTDEF(60·70 OR)·상수 ATTDEF 1회(중복 방지)·점 화살촉 마름모 ◆** |
 | 한글 인코딩 | UTF-8(엄격 검출) → `$DWGCODEPAGE`(ANSI_949 등) → euc-kr(CP949) 자동 판별. 번들 TTF(나눔고딕 Regular + Liberation Sans + Noto Sans CJK KR 한자 부분집합)로 렌더 |
 | 내장 샘플 | `배관 평면 샘플` DXF — 한글 라벨·치수·5개 레이어(배관·플랜지·치수·문자·중심선). `1,580` 세로 치수 숫자와 치수선을 분리해 겹침 없이 표기 |
 | 레이어 | 시트에서 레이어별 ON/OFF + 전체 켜기/끄기. **v2.1: 레이어 이름 검색 + `검색 결과만 켜기/끄기`**(135개 레이어 대응), DXF에서 꺼진 레이어(62<0)는 기본 숨김 |
@@ -87,7 +87,7 @@ npm run verify    # dist/ 실측 E2E (Playwright headless Chromium + 내장 HTTP
 - 샘플 도면을 고치면 `npm run sample` → `npm run build`.
 - PWA 아이콘은 `npm run icons` (Python Pillow, `scripts/make-icons.py`).
 - `npm run verify` 준비물: `npx playwright install chromium` (또는 `--with-deps`, root 환경). `test-fixtures/*.dwg`가 없으면 DWG 검증 5개는 자동으로 건너뜁니다.
-- `npm run verify` 는 시작할 때 `scripts/gen-stress-dxf.mjs` 로 재현 픽스처(`test-fixtures/xclip-basic.dxf`, `test-fixtures/stress-135layers.dxf`, `test-fixtures/v22-display.dxf`, `test-fixtures/v23-display.dxf`, `test-fixtures/v24-display.dxf`)를 새로 만듭니다. `v24-display.dxf` 는 v2.4 3종(ACAD_TABLE 블록 참조형·셀 합성형 · 한자 對外秘/機密/圖面 + 대조군 ??? · 90°/270° 세로 글자 정렬·widthFactor·MTEXT 부착점)을 익명 도형으로 재현한 검증 전용 도면입니다. `v23-display.dxf` 는 v2.3 3종(회색 배경 글자 가림·텍스트 높이 스케일 감사·미러 블록 내부 TEXT)을 익명 도형으로 재현한 검증 전용 도면입니다. `v22-display.dxf` 는 v2.2 표시 버그 5종(미러 텍스트·글자 위/선 뒤·굵은 파란 대시 테두리·TrueColor/레이어0 색·글자 폭 계수)을 모두 익명 도형으로 재현한 검증 전용 도면입니다. `node scripts/gen-stress-dxf.mjs --big` 은 성능 실측용 31.8MB·23만 엔티티 변형(`stress-270k.dxf`)도 만듭니다(모두 `.gitignore` 대상, 커밋 안 함).
+- `npm run verify` 는 시작할 때 `scripts/gen-stress-dxf.mjs` 로 재현 픽스처(`test-fixtures/xclip-basic.dxf`, `test-fixtures/stress-135layers.dxf`, `test-fixtures/v22-display.dxf`, `test-fixtures/v23-display.dxf`, `test-fixtures/v24-display.dxf`, `test-fixtures/v25-display.dxf`)를 새로 만듭니다. `v25-display.dxf` 는 v2.5 숨김 객체·겹침 글자·치수 마커 2종(파이프랙 블록 안 60=1 중첩 라벨·블록 내부 꺼진 레이어 글자·ATTRIB 비가시 플래그/60+70 순서/자기 레이어 OFF/숨긴 INSERT·상수·비상수 ATTDEF·`_DOT` 마름모 치수 마커)을 익명 도형(`RACK-A`·`L:500 (Q00/00/2.0)`·`H-OFF-BLK` 등)으로 재현한 검증 전용 도면입니다. `v24-display.dxf` 는 v2.4 3종(ACAD_TABLE 블록 참조형·셀 합성형 · 한자 對外秘/機密/圖面 + 대조군 ??? · 90°/270° 세로 글자 정렬·widthFactor·MTEXT 부착점)을 익명 도형으로 재현한 검증 전용 도면입니다. `v23-display.dxf` 는 v2.3 3종(회색 배경 글자 가림·텍스트 높이 스케일 감사·미러 블록 내부 TEXT)을 익명 도형으로 재현한 검증 전용 도면입니다. `v22-display.dxf` 는 v2.2 표시 버그 5종(미러 텍스트·글자 위/선 뒤·굵은 파란 대시 테두리·TrueColor/레이어0 색·글자 폭 계수)을 모두 익명 도형으로 재현한 검증 전용 도면입니다. `node scripts/gen-stress-dxf.mjs --big` 은 성능 실측용 31.8MB·23만 엔티티 변형(`stress-270k.dxf`)도 만듭니다(모두 `.gitignore` 대상, 커밋 안 함).
 
 ---
 
@@ -235,6 +235,19 @@ npx cap open android     # Android Studio에서 APK/AAB 빌드
 
 ---
 
+## v2.5 숨김 객체 · 겹침 글자 · 치수 마커 ◆ (2026-12-29)
+
+v2.4 배포 뒤 현장 비교 캡처에서 나온 결함 2가지 — ① 원래 CAD 앱에서는 안 보이는 파이프랙 위 노란/흰 겹침 라벨 글자+흰 테두리가 딱도면에서만 노출(Layer 0 OFF 하면 함께 사라짐), ② 분홍 치수 마커가 원래 앱은 마름모 ◆ 인데 딱도면은 원 ● — 을 `dxf-viewer@1.0.51` 소스에서 원인별로 고쳤습니다. 현장 캡처·원본 DWG 는 저장소에 넣지 않고 **익명 재현 픽스처 `test-fixtures/v25-display.dxf`** 로만 검증했습니다.
+
+| # | 증상 | ① 실제 원인 (`dxf-viewer` v1.0.51 + 앱) | ② 수정 | ③ 남은 한계 |
+| --- | --- | --- | --- | --- |
+| 1 | 원래 CAD 에선 숨는 겹침 라벨 글자(노란/흰 두 겹)+흰 테두리가 딱도면에서 노출, Layer 0 OFF 시 파이프랙과 함께 사라짐 | (a) **블록 내부 레이어 상실**: `_FlattenBatch` 와 `Batch._CreateObjects` 가 INSERT 레이어를 블록 정의 엔티티의 자기 레이어보다 우선해, 블록 안의 꺼진 레이어(62<0) 엔티티가 INSERT 레이어(0)로 옮겨져 보였다 — 그래서 레이어 0 토글로만 꺼졌다. (b) **중첩 블록 필터 누락**: `_ProcessInsert` 중첩 분기가 `_FilterEntity` 를 건너뛰어 블록 속 블록의 `60=1` 숨김 글자·테두리가 그려졌다. (c) **ATTRIB 이 소유 INSERT 를 안 따라감**: ATTRIB 은 group 330 으로 INSERT 에 붙는 별도 최상위 엔티티인데, 숨긴 INSERT 의 ATTRIB 은 그대로 그려지고 자기 레이어도 무시했다. (d) **60 vs 70 덮어쓰기**: `attribute.js`/`attdef.js` 의 70(비가시 플래그)이 `60=1`(그룹 60)을 덮어써 `60=1` 뒤 `70=0` 이면 `hidden=false` 가 됐다. (e) **ATTDEF 미처리**: dxf-viewer 는 ATTDEF 를 아예 그리지 않아 상수(constant, 70&2) 속성 기본값이 빠졌고, ATTDEF 와 ATTRIB 을 함께 그리게 되면 같은 글자가 두 번 겹친다 | (a) 레이어 상속을 AutoCAD 규약대로 — 블록 정의 안 **레이어 0 엔티티만 INSERT 레이어**를 따르고 나머지는 자기 레이어 유지(`_FlattenBatch`, `Batch._CreateObjects`, `_ProcessClippedInsert`). 꺼진 레이어는 기본 숨김 + 레이어 토글 대상. (b) 중첩 분기에 `_FilterEntity` 적용. (c) `allInserts`·`filteredInsertHandles` 로 **숨긴 INSERT(60=1·동결·종이공간)의 ATTRIB 도 함께 숨김**, ATTRIB 자기 레이어(0 이 아니면) 반영. (d) `ParseHelpers` group 60 과 ATTRIB/ATTDEF 70&1 을 분리해 OR 로 `hidden` 유지. (e) `_DecomposeAttDef()` 신규: **비상수 ATTDEF 는 블록 삽입 시 절대 그리지 않고**(ATTRIB 값만), **상수 ATTDEF 는 블록 값으로 한 번**, 같은 태그 ATTRIB 가 함께 오면 중복 제거. 최상위 ATTDEF 는 TEXT 처럼 표시 | 동적 블록 가시성 상태(`BLOCKVISIBILITYPARAMETER`)·`VPLAYER`·`WIPEOUT` 마스크는 여전히 미지원(이번 현장 원인이 그런 구조였는지는 원본 21MB DWG 가 없어 미확인). 꺼진 레이어(OFF)는 지우지 않고 화면 토글(기본 숨김)로 둔다. 원본 DWG 로 최종 대조는 하지 못했다 |
+| 2 | 같은 1050/350 치수선 끝의 분홍 마커가 딱도면은 동그라미 ●, 원래 CAD 앱은 마름모 ◆ | 치수 익명 블록(`*D…`) 안의 표준 `_DOT` 화살촉 블록은 **닫힌 2정점 bulge=1 상수폭 LWPOLYLINE**(AutoCAD 의 채운 점 표현)이고, v2.2 의 굵은 폴리라인 리본 렌더가 이를 10° 각도로 쪼갠 36각형 원반 ●으로 그렸다. 참조 앱은 같은 점을 마름모 ◆ 로 표시한다. 또 `*D…` 블록 없이 합성하는 치수(`LinearDimension.GetArrowHead`)는 `_DOT`·`_DOTSMALL`·`_DOTBLANK`·`_SMALL` 을 인식하지 못해 기본 삼각 화살로 대체했다 | `DxfScene._GetDotArrowDiamond()` — 닫힌 2정점 bulge ±1 상수폭 폴리라인(점 화살촉)을 외접 크기 같은 **마름모 ◆(삼각형 2개)** 로 렌더. `LinearDimension` — `_DOT`/`_DOTSMALL`(채운 마름모)·`_DOTBLANK`/`_SMALL`(빈 마름모) 화살촉 추가. 그 밖의 굵은 폴리라인은 종전 리본 유지 | ◆ 는 참조 앱 표시 기준(classic AutoCAD 는 원 ●). 현장 `_DOT` 블록의 실제 크기·정의는 원본 DWG 없이 미확인(표준 AutoCAD `_DOT` 정의로 익명 재현). 사용자 정의 화살촉 블록은 종전처럼 `*D…` 블록 내용을 그대로 그린다 |
+- `scripts/gen-stress-dxf.mjs` 에 **`v25-display.dxf`**(익명: `RACK-BLK`·`LBL-BLK`·`TAG-BLK`·`CONST-BLK`·`_DOT`·`*D1`, 레이어 `H-TXT`·`H-OFF`·`H-OFF-BLK`·`H-FROZ`·`H-DIM`·`H-CTRL`, 문자열 `RACK-A`·`L:500 (Q00/00/2.0)`·`CONST-TEXT`·`VAR-TEXT` 등) 생성 추가 — 매 `npm run verify` 때 재생성.
+- `e2e/verify.mjs` v2.5 신규 17개 체크: 픽스처 로드(엔티티 27·문자 5·경고 0) / 중첩 블록 60=1 라벨 정점 0·파이프랙 대조군 존재 / 블록 안 꺼진 레이어 2글자 자기 레이어 유지·visible=false·레이어 0 누출 0 / 최상위 60=1 7종(LINE·CIRCLE·LWPOLYLINE·TEXT·MTEXT·ARC·SOLID) 정점 0 / ATTRIB — 비가시 70&1·`60=1`+`70=0` 순서·자기 레이어 OFF·숨긴 INSERT 소속 비노출 + 보이는 ATTRIB 존재 / ATTDEF — 비상수 비노출 · 상수 1회 표시 · 같은 태그 ATTRIB 중복 0 / 치수 마커 — `_DOT` 2개가 정확히 반지름 25 마름모 정점 4개(`(cx±25,cy)`·`(cx,cy±25)`) · H-DIM 삼각형 정점 12개 · 단독 점 폴리라인 마름모 · 대조군 굵은 폴리라인 리본 8정점 유지 / 픽셀 — 마름모 대각 모서리(0.65r,0.65r) 0·중심/꼭짓점 마젠타(◆ 픽셀) · 숨김 화면 노란 글자 0·흰 테두리 0·파이프랙 초록/`RACK-A` 보임. 검수 캡처: `downloads/ttakdomyeon-v25-hidden-entities.png`, `ttakdomyeon-v25-dim-marker.png`
+
+---
+
 ## v2.4 ACAD_TABLE · 한자 글꼴 · 세로 글자 정렬 (2026-12-29)
 
 v2.3 배포 뒤 현장 비교 캡처에서 나온 신규 결함 3가지 — ① AutoCAD 표(`ACAD_TABLE`)가 통째로 사라짐, ② 한자 `對外秘` 가 `???` 로 깨짐, ③ 90°/270° 세로 글자가 치수선·다른 글자 쪽으로 밀리고 두껍게 보임 — 을 원인별로 고쳤습니다. 현장 캡처·도면은 저장소에 넣지 않고 **익명 재현 픽스처 `test-fixtures/v24-display.dxf`** 로만 검증했습니다.
@@ -335,7 +348,12 @@ v2.2 배포 뒤 현장 스크린샷에서 **거대한 회색 글자(큰 라벨 �
 
 ---
 
-## 검증 결과 (2026-12-29 v2.4, `npm run verify`)
+## 검증 결과 (2026-12-29 v2.5, `npm run verify`)
+
+- **v2.5: 212 / 212 체크 통과** (v2.4 195개 유지 + 신규 17개), 콘솔 에러 0 · 페이지 에러 0 · 실패 요청 0 · HTTP 4xx/5xx 0 · 외부 도메인 요청 0 · POST/PUT 0
+- v2.5 신규 17개: `v25-display.dxf` 로 엔티티 27·문자 5·경고 0 / 숨김(중첩 60=1 정점 0·파이프랙 대조군·블록 내부 꺼진 레이어 자기 레이어 유지 `offBlkVerts` 1119·`0` 레이어 누출 0·최상위 60=1 7종 정점 0) / ATTRIB(보임 226·70&1 0·60+70 0·자기 레이어 OFF 숨김 593·숨긴 INSERT 0) / ATTDEF(비상수 0·상수 B202 341 정점·B201 ATTDEF 위치 341·ATTRIB 위치 0·ATTRIB 값 192/290) / 치수 마커(`_DOT` 꼭짓점 `[14975,15025]×[975,1025]`·`[16475,16525]×[975,1025]`·삼각형 정점 12·단독 점 폴리라인 4정점·대조군 리본 8정점·픽셀 중심 25/꼭짓점 18·16·대각 모서리 0) / 숨김 화면 픽셀(노란 0·흰 테두리 0·`RACK-A` 흰 1878·초록 2331). 캡처: `downloads/ttakdomyeon-v25-hidden-entities.png`, `ttakdomyeon-v25-dim-marker.png`
+
+### v2.4 검증 (참고)
 
 - **v2.4: 195 / 195 체크 통과** (v2.3 176개 유지 + 신규 19개; 글꼴 교체로 정점 수·픽셀 임계값 일부 조정), 콘솔 에러 0 · 페이지 에러 0 · 실패 요청 0 · HTTP 4xx/5xx 0 · 외부 도메인 요청 0 · POST/PUT 0
 - v2.4 신규 19개: `v24-display.dxf` 로 엔티티 42·문자 39(표 셀 17 포함) / ACAD_TABLE — 블록 참조형(*T1) 선 7줄·합성형(블록 없음)테두리 9줄·셀 17칸 글자 유무·픽셀(표1 291 · 표2 4510 · 격자선 충전 1.0) / 한자 — `hasMissingChars=false` · `對外秘` 폭 815·정점 379(대조군 `???` 403·210) · 픽셀 2926 vs 620 · 로컬 한자 글꼴 요청 · Bold 미요청 / 세로 글자 — 열 18개·maxTop 14960≤15000(침범 0)·최소 간격 49.5(겹침 0) · widthFactor 0.800/0.700 · 90° hAlign(우 14960·중앙 14322.5·좌 13000) · vAlign(MIDDLE 6655.8·TOP 6900·BOTTOM 7150) · 270°(중앙 14298·꼭대기 14960·길이비 1.000·띠 중심 8194.3) · MTEXT MIDDLE_CENTER 띠 중심 8501.7/8898.3 · BOTTOM_LEFT/TOP_LEFT · 2줄 간격 133.3 · 픽셀(치수선 위 흰 0·아래 10456·획 두께 중앙값 1px). 검수 캡처: `downloads/ttakdomyeon-v24-acad-table.png`, `ttakdomyeon-v24-hanja.png`, `ttakdomyeon-v24-vertical-text.png`

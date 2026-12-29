@@ -61,11 +61,16 @@ EntityParser.prototype.parseEntity = function(scanner, curr) {
         case 63:
             entity.backgroundFillColor = curr.value
             break
-        case 70:
-            entity.hidden = !!(curr.value & 0x01)
+        case 70: // attribute flags: 1 invisible, 2 constant, 4 verify, 8 preset
+            /* v2.5: group 60 (entity visibility) may have arrived before this group. Keep both:
+             * the invisible attribute flag must not clear an invisible entity (60=1) and vice versa.
+             */
+            entity.attributeFlags = curr.value
+            entity.attributeInvisible = !!(curr.value & 0x01)
             entity.constant = !!(curr.value & 0x02)
             entity.verificationRequired = !!(curr.value & 0x04)
             entity.preset = !!(curr.value & 0x08)
+            entity.hidden = !!entity.hidden || entity.attributeInvisible
             break
         case 71: // Text generation flags: 2 = backward (mirrored in X), 4 = upside down (mirrored in Y)
             entity.textGenerationFlags = curr.value

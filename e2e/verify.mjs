@@ -2324,6 +2324,261 @@ print(json.dumps(r))
 }
 
 // ===========================================================================
+// 4.9) v2.5 픽스처: 숨김 객체·겹침 글자(60=1 · 블록 내부 꺼진 레이어 · ATTRIB 가시성 ·
+//      ATTDEF/상수 중복) · 치수 마커(마름모 ◆)
+// ===========================================================================
+{
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 })
+  const page = await ctx.newPage()
+  wire(page, bucket, 'v25-display')
+  await page.goto(BASE, { waitUntil: 'load' })
+  await page.waitForSelector('[data-testid="empty-state"]', { timeout: 20000 })
+  await page.locator('[data-testid="file-input"]').setInputFiles(path.join(FIX, 'v25-display.dxf'))
+  await waitLoaded(page)
+
+  const metaV25 = await page.evaluate(() => window.__ttakdomyeon.getMeta())
+  check(
+    'v2.5 픽스처 로드: 엔티티 27 · 문자 5 · 경고 없음',
+    metaV25 && metaV25.fileName === 'v25-display.dxf' && metaV25.entityCount === 27 && metaV25.textCount === 5 && (metaV25.warnings?.length ?? 0) === 0,
+    JSON.stringify({ ent: metaV25?.entityCount, txt: metaV25?.textCount, warn: metaV25?.warnings })
+  )
+
+  const sceneV25 = await page.evaluate(() => {
+    const v = window.__ttakdomyeon.getViewer()
+    const o = v.GetOrigin()
+    const objs = []
+    v.GetScene().traverse((obj) => {
+      const g = obj.geometry
+      if (!g || !g.attributes || !g.attributes.position) return
+      const pos = g.attributes.position
+      let mnX = 1e18, mxX = -1e18, mnY = 1e18, mxY = -1e18
+      const verts = []
+      for (let k = 0; k < pos.count; k++) {
+        const x = pos.getX(k) + o.x, y = pos.getY(k) + o.y
+        if (x < mnX) mnX = x
+        if (x > mxX) mxX = x
+        if (y < mnY) mnY = y
+        if (y > mxY) mxY = y
+        verts.push([x, y])
+      }
+      objs.push({
+        layer: obj._dxfViewerLayer?.name ?? '',
+        text: !!obj._dxfViewerText,
+        visible: !!obj.visible,
+        nv: pos.count,
+        verts,
+        bbox: [mnX, mxX, mnY, mxY],
+      })
+    })
+    return {
+      objs,
+      layers: Array.from(v.GetLayers(true)).map((l) => ({ name: l.name, visible: l.visible })),
+    }
+  })
+  const objs25 = sceneV25.objs
+  /* 영역 안의 정점 수 — 텍스트/비텍스트, 표시/숨김 객체 구분 */
+  const inBox = (x, y, box) => x >= box[0] && x <= box[1] && y >= box[2] && y <= box[3]
+  const count25 = (pred, box) => {
+    let n = 0
+    for (const o of objs25) {
+      if (!pred(o)) continue
+      for (const [x, y] of o.verts) if (inBox(x, y, box)) n++
+    }
+    return n
+  }
+  const textV = (o) => o.text && o.visible
+  const geomV = (o) => !o.text && o.visible
+  const hiddenLayer = (name) => (o) => o.layer === name && !o.visible
+
+  // ---- (A) 중첩 블록(LBL-BLK) 안 60=1 숨김 라벨 + 꺼진 레이어 글자 ---------------------
+  // RACK-BLK 안에 중첩 INSERT 된 LBL-BLK(테두리·글자 전부 60=1) — 어느 레이어에도 그려지면 안 된다
+  check(
+    'v2.5 중첩 블록(LBL-BLK) 안 60=1 숨김 라벨(노란 글자·테두리·원·MTEXT)이 그려지지 않는다 — [350,1550]×[250,760] 정점 0',
+    count25(() => true, [350, 1550, 250, 760]) === 0,
+    JSON.stringify({ verts: count25(() => true, [350, 1550, 250, 760]) })
+  )
+  check(
+    'v2.5 파이프랙(RACK-BLK) 보이는 내용은 그대로: 초록 선 2개·원·RACK-A 글자와 VIS-CTRL 등 대조군이 존재',
+    count25(geomV, [0, 3000, 0, 140]) >= 4 && count25(textV, [150, 700, 900, 1100]) > 20 && count25(textV, [5550, 6200, 2380, 2520]) > 20,
+    JSON.stringify({ rack: count25(geomV, [0, 3000, 0, 140]), rackA: count25(textV, [150, 700, 900, 1100]), vis: count25(textV, [5550, 6200, 2380, 2520]) })
+  )
+  // 블록 내부 꺼진 레이어(H-OFF-BLK) 위 글자 2개(F115 + ATTRIB B114): 자기 레이어 유지 + 숨김
+  const offBlkVerts = count25(hiddenLayer('H-OFF-BLK'), [0, 6000, 0, 2000])
+  const offBlkOnZero = count25((o) => o.layer === '0', [400, 1400, 770, 920])
+  check(
+    'v2.5 블록 안 꺼진 레이어(H-OFF-BLK) 글자 2개는 자기 레이어(visible=false)에 속하고 INSERT 레이어 0 으로 새지 않는다',
+    offBlkVerts > 200 && offBlkOnZero === 0 && sceneV25.layers.some((l) => l.name === 'H-OFF-BLK' && l.visible === false),
+    JSON.stringify({ offBlkVerts, offBlkOnZero, layer: sceneV25.layers.find((l) => l.name === 'H-OFF-BLK') })
+  )
+
+  // ---- (B) 최상위 60=1 숨김 엔티티 회귀 ----------------------------------------------
+  const hiddenTop = count25(() => true, [3900, 5300, 2000, 4100])
+  check(
+    'v2.5 최상위 60=1 숨김 엔티티 7종(LINE·CIRCLE·LWPOLYLINE·TEXT·MTEXT·ARC·SOLID) 모두 비노출 — [3900,5300]×[2000,4100] 정점 0',
+    hiddenTop === 0,
+    JSON.stringify({ hiddenTop })
+  )
+
+  // ---- (C) ATTRIB 가시성 ---------------------------------------------------------------
+  const txt = (box) => count25(textV, box)
+  check(
+    'v2.5 ATTRIB 가시성: 보이는 ATTR-VIS 는 그리고, 비가시 플래그(70&1) ATTR-INV70 · 60=1+70=0 순서 ATTR-60 은 숨긴다',
+    txt([3990, 4600, 300, 400]) > 20 &&
+      txt([3990, 4900, 600, 700]) === 0 &&
+      txt([3990, 4600, 900, 1000]) === 0,
+    JSON.stringify({ vis: txt([3990, 4600, 300, 400]), inv70: txt([3990, 4900, 600, 700]), h60: txt([3990, 4600, 900, 1000]) })
+  )
+  check(
+    'v2.5 자기 레이어가 꺼진 ATTRIB(ATTR-OWNLAYEROFF)은 H-OFF-BLK 숨김 객체로만 존재하고 H-TXT(보임) 쪽에는 없다',
+    txt([3990, 5400, 1200, 1310]) === 0 && count25(hiddenLayer('H-OFF-BLK'), [3990, 5400, 1190, 1310]) > 30,
+    JSON.stringify({ onVisible: txt([3990, 5400, 1200, 1310]), onOffLayer: count25(hiddenLayer('H-OFF-BLK'), [3990, 5400, 1190, 1310]) })
+  )
+  check(
+    'v2.5 숨긴 INSERT(60=1, B102) 와 그 ATTRIB(OWNER-HIDDEN) 은 함께 비노출(블록 원 포함 [6400,7600]×[-200,420] 정점 0)',
+    count25(() => true, [6400, 7600, -200, 420]) === 0,
+    JSON.stringify({ verts: count25(() => true, [6400, 7600, -200, 420]) })
+  )
+
+  // ---- (D) ATTDEF / 상수 중복 ---------------------------------------------------------
+  check(
+    'v2.5 비상수 ATTDEF(DEFTEXT·VAR-TEXT)는 블록 삽입 시 비노출 — ATTRIB 값(VAR-ONLY)만 그린다',
+    txt([3950, 4700, -130, -10]) === 0 && txt([12950, 13550, -130, -10]) === 0 && txt([12950, 13550, 300, 400]) > 20,
+    JSON.stringify({ b101: txt([3950, 4700, -130, -10]), b203: txt([12950, 13550, -130, -10]), varOnly: txt([12950, 13550, 300, 400]) })
+  )
+  check(
+    'v2.5 상수 ATTDEF(C1)는 ATTRIB 없는 INSERT(B202, x 11500)에서 기본값 CONST-TEXT 를 한 번 그린다',
+    txt([11450, 12200, -20, 110]) > 60,
+    JSON.stringify({ constB202: txt([11450, 12200, -20, 110]) })
+  )
+  check(
+    'v2.5 상수 중복 방지: 같은 태그 ATTRIB 가 붙은 B201(x 10000)은 ATTDEF 위치(y 0~100)에만 CONST-TEXT 를 그리고 ATTRIB 위치(y 300~400)에는 그리지 않는다(겹침 0)',
+    txt([9950, 10700, -20, 110]) > 60 && txt([9950, 10700, 290, 410]) === 0,
+    JSON.stringify({ attdefPos: txt([9950, 10700, -20, 110]), attribPos: txt([9950, 10700, 290, 410]) })
+  )
+  check(
+    'v2.5 비상수 ATTDEF 블록(TAG-BLK) + 다른 값 ATTRIB(VAR-ONLY) — ATTDEF 기본값 DEFTEXT 는 그리고 ATTRIB 값은 그린다(중복 없음)',
+    txt([12950, 13550, 300, 400]) > 20 && txt([9950, 10700, 590, 710]) > 20,
+    JSON.stringify({ varOnly: txt([12950, 13550, 300, 400]), varTxt1: txt([9950, 10700, 590, 710]) })
+  )
+
+  // ---- (E) 치수 마커 ◆ ----------------------------------------------------------------
+  const dimTri = objs25.find((o) => o.layer === 'H-DIM' && !o.text && o.visible && o.nv === 12)
+  const dotVerts = (cx, cy, r) => {
+    const got = []
+    if (!dimTri) return got
+    for (const [x, y] of dimTri.verts) {
+      if (Math.abs(x - cx) <= r + 0.01 && Math.abs(y - cy) <= r + 0.01) got.push([Math.round(x * 100) / 100, Math.round(y * 100) / 100])
+    }
+    return got.sort((a, b) => a[0] - b[0] || a[1] - b[1])
+  }
+  const dot1 = dotVerts(15000, 1000, 30)
+  const dot2 = dotVerts(16500, 1000, 30)
+  const dotIsDiamond = (v, cx, cy, r) => {
+    if (v.length !== 4) return false
+    const want = [[cx - r, cy], [cx, cy - r], [cx, cy + r], [cx + r, cy]].map((p) => p.join(',')).sort()
+    return JSON.stringify(v.map((p) => p.join(',')).sort()) === JSON.stringify(want)
+  }
+  check(
+    'v2.5 치수 마커(_DOT INSERT 2개, 스케일 200): 각 점이 반지름 25 마름모 ◆(정점 4개 (cx±25,cy)·(cx,cy±25))로 그려진다 — 원(36각형) 아님',
+    dotIsDiamond(dot1, 15000, 1000, 25) && dotIsDiamond(dot2, 16500, 1000, 25),
+    JSON.stringify({ dot1, dot2 })
+  )
+  check(
+    'v2.5 치수 마커 도형: H-DIM TRIANGLES 배치 정점 12개 = 치수 마커 2개(4×2) + 단독 점 폴리라인(4) — 대조군 굵은 폴리라인(리본 8정점)은 마름모로 바뀌지 않는다',
+    !!dimTri && dimTri.nv === 12 &&
+      count25((o) => o.layer === 'H-DIM' && !o.text && o.visible, [15050, 15350, -550, -250]) === 4 &&
+      count25((o) => o.layer === 'H-CTRL' && !o.text, [15900, 16600, -700, -200]) === 8,
+    JSON.stringify({ dimTriNv: dimTri?.nv, standalone: count25((o) => o.layer === 'H-DIM' && !o.text && o.visible, [15050, 15350, -550, -250]), ctrl: count25((o) => o.layer === 'H-CTRL' && !o.text, [15900, 16600, -700, -200]) })
+  )
+  // 단독 점 폴리라인(E201, (15200,-400), r=100) 도 마름모 꼭짓점
+  const solo = []
+  for (const o of objs25) if (o.layer === 'H-DIM' && !o.text && o.visible) for (const [x, y] of o.verts) if (Math.abs(x - 15200) <= 101 && Math.abs(y + 400) <= 101) solo.push([Math.round(x * 100) / 100, Math.round(y * 100) / 100])
+  check(
+    'v2.5 단독 점 폴리라인(E201): 닫힌 2정점 bulge=1 상수폭 100 → 반지름 100 마름모(정점 (15100,-400)·(15200,-500)·(15300,-400)·(15200,-300))',
+    solo.length === 4 && JSON.stringify(solo.map((p) => p.join(',')).sort()) === JSON.stringify(['15100,-400', '15200,-300', '15200,-500', '15300,-400'].sort()),
+    JSON.stringify({ solo })
+  )
+
+  // ---- (E/F) 픽셀: 치수 마커 ◆ (원이면 칠해질 대각 모서리 픽셀이 비어 있어야 한다) ----------
+  await setWorldView(page, 15750, 1000, 2400)
+  const ptsM = await page.evaluate(() => {
+    const v = window.__ttakdomyeon.getViewer()
+    const o = v.GetOrigin()
+    const P = (x, y) => v.SceneToCanvasCoord(x - o.x, y - o.y)
+    const r = 25
+    return {
+      c1: P(15000, 1000), tipL: P(15000 - 0.85 * r, 1000), tipT: P(15000, 1000 + 0.85 * r),
+      diag1: P(15000 + 0.65 * r, 1000 + 0.65 * r), diag2: P(15000 - 0.65 * r, 1000 - 0.65 * r),
+      in1: P(15000 + 0.35 * r, 1000 + 0.35 * r),
+      c2: P(16500, 1000), diag3: P(16500 + 0.65 * r, 1000 + 0.65 * r),
+    }
+  })
+  const fileM = await shotViewerCanvas(page, 'v25-dim-marker.png')
+  fs.copyFileSync(fileM, path.join(DL, 'ttakdomyeon-v25-dim-marker.png'))
+  const pyM = `
+import json,sys
+import numpy as np
+from PIL import Image
+p=json.load(sys.stdin)
+im=np.asarray(Image.open(p['file']).convert('RGB')).astype(np.int32)
+H,W,_=im.shape
+mag=(im[...,0]>150)&(im[...,1]<130)&(im[...,2]>150)
+def at(q,r=2):
+    x=int(round(q['x'])); y=int(round(q['y']))
+    return int(mag[max(0,y-r):min(H,y+r+1), max(0,x-r):min(W,x+r+1)].sum())
+A=p['A']
+r={'c1':at(A['c1']),'tipL':at(A['tipL']),'tipT':at(A['tipT']),'diag1':at(A['diag1'],1),'diag2':at(A['diag2'],1),'in1':at(A['in1'],1),
+   'c2':at(A['c2']),'diag3':at(A['diag3'],1)}
+print(json.dumps(r))
+`
+  const resM = runPyJson(pyM, { file: fileM, A: ptsM })
+  check(
+    'v2.5 치수 마커 픽셀(스크린샷 ttakdomyeon-v25-dim-marker.png): 중심·꼭짓점은 마젠타인데 원이면 칠해질 대각 모서리(0.65r,0.65r) 픽셀은 비어 있다 → ◆',
+    resM.c1 > 20 && resM.tipL > 3 && resM.tipT > 3 && resM.in1 > 0 && resM.diag1 === 0 && resM.diag2 === 0 &&
+      resM.c2 > 20 && resM.diag3 === 0,
+    JSON.stringify(resM)
+  )
+
+  // ---- (A) 픽셀: 숨김 객체 화면 (스크린샷 ttakdomyeon-v25-hidden-entities.png) -------------
+  await setWorldView(page, 900, 500, 2400)
+  const ptsH = await page.evaluate(() => {
+    const v = window.__ttakdomyeon.getViewer()
+    const o = v.GetOrigin()
+    const P = (x, y) => v.SceneToCanvasCoord(x - o.x, y - o.y)
+    return { labelTL: P(380, 740), labelBR: P(1520, 280), rackA: P(180, 1040), rackB: P(620, 920) }
+  })
+  const fileH = await shotViewerCanvas(page, 'v25-hidden-entities.png')
+  fs.copyFileSync(fileH, path.join(DL, 'ttakdomyeon-v25-hidden-entities.png'))
+  const pyH = `
+import json,sys
+import numpy as np
+from PIL import Image
+p=json.load(sys.stdin)
+im=np.asarray(Image.open(p['file']).convert('RGB')).astype(np.int32)
+H,W,_=im.shape
+r=im[...,0]; g=im[...,1]; b=im[...,2]
+yellow=(r>150)&(g>150)&(b<110)
+green=(g>130)&(r<130)&(b<130)
+white=(r>200)&(g>200)&(b>200)
+A=p['A']
+def box(mask,a,bb):
+    x0,x1=sorted([int(round(a['x'])),int(round(bb['x']))]); y0,y1=sorted([int(round(a['y'])),int(round(bb['y']))])
+    return int(mask[max(0,y0):min(H,y1),max(0,x0):min(W,x1)].sum())
+rr={'labelYellow':box(yellow,A['labelTL'],A['labelBR']),'labelWhite':box(white,A['labelTL'],A['labelBR']),
+    'rackAWhite':box(white,A['rackA'],A['rackB']),'green':int(green.sum()),'yellowAll':int(yellow.sum())}
+print(json.dumps(rr))
+`
+  const resH = runPyJson(pyH, { file: fileH, A: ptsH })
+  check(
+    'v2.5 숨김 객체 픽셀(스크린샷 ttakdomyeon-v25-hidden-entities.png): 파이프랙 초록 선·RACK-A 글자는 보이지만, 겹침 라벨 영역에 노란 글자·흰 테두리 픽셀 0',
+    resH.labelYellow === 0 && resH.labelWhite === 0 && resH.rackAWhite > 20 && resH.green > 100,
+    JSON.stringify(resH)
+  )
+
+  await ctx.close()
+}
+
+// ===========================================================================
 // 5) 전체 세션 실측: 외부 네트워크 요청 0 · POST/PUT 0 · 콘솔/페이지 에러 0
 // ===========================================================================
 {

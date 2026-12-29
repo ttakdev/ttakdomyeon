@@ -1103,8 +1103,13 @@ class Batch {
         const color = instanceBatch ?
             instanceBatch._GetInstanceColor(this) : this.key.color
 
-        /* INSERT layer (if specified) takes precedence over layer specified in block definition. */
-        const layer = instanceBatch?.layer ?? this.layer
+        /* AutoCAD layer inheritance: a block definition entity on its own layer keeps that layer
+         * (this.key.layerName is set -> this.layer); only layer "0" entities (key.layerName is
+         * null) take the INSERT's layer from the instance batch. Keeping the own layer lets an OFF
+         * layer hide the block content and lets ShowLayer() toggle it (v2.5).
+         */
+        const layer = (this.key.layerName !== null ? this.layer : null) ??
+            instanceBatch?.layer ?? this.layer
 
         //XXX line type
         const materialFactory =
