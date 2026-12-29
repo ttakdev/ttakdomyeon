@@ -59,30 +59,34 @@ function fmt(n) {
 // ---------------------------------------------------------------------------
 // 엔티티 작성기
 // ---------------------------------------------------------------------------
-function writeCommon(w, { handle, layer, color, hidden }) {
+function writeCommon(w, { handle, layer, color, trueColor, hidden, linetype }) {
   w.g(5, handle)
   w.g(100, 'AcDbEntity')
   w.g(8, layer)
+  if (linetype) w.g(6, linetype)
   if (color !== undefined) w.g(62, color)
+  if (trueColor !== undefined) w.g(420, trueColor)
   if (hidden) w.g(60, 1)
 }
 function line(w, layer, x1, y1, x2, y2, opts = {}) {
   w.g(0, 'LINE')
-  writeCommon(w, { handle: opts.handle ?? w.nextHandle(), layer, color: opts.color, hidden: opts.hidden })
+  writeCommon(w, { handle: opts.handle ?? w.nextHandle(), layer, color: opts.color, trueColor: opts.trueColor, hidden: opts.hidden, linetype: opts.linetype })
   w.g(100, 'AcDbLine')
   w.g(10, fmt(x1)); w.g(20, fmt(y1)); w.g(30, '0.0')
   w.g(11, fmt(x2)); w.g(21, fmt(y2)); w.g(31, '0.0')
 }
 function circle(w, layer, cx, cy, r, opts = {}) {
   w.g(0, 'CIRCLE')
-  writeCommon(w, { handle: opts.handle ?? w.nextHandle(), layer, color: opts.color, hidden: opts.hidden })
+  writeCommon(w, { handle: opts.handle ?? w.nextHandle(), layer, color: opts.color, trueColor: opts.trueColor, hidden: opts.hidden, linetype: opts.linetype })
   w.g(100, 'AcDbCircle')
   w.g(10, fmt(cx)); w.g(20, fmt(cy)); w.g(30, '0.0')
   w.g(40, fmt(r))
 }
+// TEXT — opts: rot, width(widthFactor 41), flags(71), color, trueColor, linetype, hAlign(72), vAlign(73),
+// ax/ay(11/21 정렬점), ocs(210 법선: [x,y,z])
 function textEnt(w, layer, str, x, y, h, opts = {}) {
   w.g(0, 'TEXT')
-  writeCommon(w, { handle: opts.handle ?? w.nextHandle(), layer, color: opts.color, hidden: opts.hidden })
+  writeCommon(w, { handle: opts.handle ?? w.nextHandle(), layer, color: opts.color, trueColor: opts.trueColor, hidden: opts.hidden, linetype: opts.linetype })
   w.g(100, 'AcDbText')
   w.g(10, fmt(x)); w.g(20, fmt(y)); w.g(30, '0.0')
   w.g(40, fmt(h))
@@ -90,23 +94,30 @@ function textEnt(w, layer, str, x, y, h, opts = {}) {
   if (opts.rot) w.g(50, fmt(opts.rot))
   if (opts.width !== undefined) w.g(41, fmt(opts.width))
   w.g(7, 'STANDARD')
+  if (opts.flags !== undefined) w.g(71, opts.flags)
   if (opts.hAlign !== undefined) {
     w.g(72, opts.hAlign)
     if (opts.vAlign !== undefined) w.g(73, opts.vAlign)
     // 정렬 문자는 두 번째 정렬점(11/21)이 기준점이다
     w.g(11, fmt(opts.ax ?? x)); w.g(21, fmt(opts.ay ?? y)); w.g(31, '0.0')
   }
+  if (opts.ocs) {
+    w.g(210, fmt(opts.ocs[0])); w.g(220, fmt(opts.ocs[1])); w.g(230, fmt(opts.ocs[2]))
+  }
   w.g(100, 'AcDbText')
 }
+// LWPOLYLINE — pts: [x, y] 또는 [x, y, startWidth(40), endWidth(41)], opts.width = 43 상수폭
 function lwpoly(w, layer, pts, closed, opts = {}) {
   w.g(0, 'LWPOLYLINE')
-  writeCommon(w, { handle: opts.handle ?? w.nextHandle(), layer, color: opts.color, hidden: opts.hidden })
+  writeCommon(w, { handle: opts.handle ?? w.nextHandle(), layer, color: opts.color, trueColor: opts.trueColor, hidden: opts.hidden, linetype: opts.linetype })
   w.g(100, 'AcDbPolyline')
   w.g(90, pts.length)
   w.g(70, closed ? 1 : 0)
-  w.g(43, '0.0')
-  for (const [x, y] of pts) {
-    w.g(10, fmt(x)); w.g(20, fmt(y))
+  w.g(43, fmt(opts.width ?? 0))
+  for (const p of pts) {
+    w.g(10, fmt(p[0])); w.g(20, fmt(p[1]))
+    if (p[2] !== undefined) w.g(40, fmt(p[2]))
+    if (p[3] !== undefined) w.g(41, fmt(p[3]))
   }
 }
 function insert(w, layer, name, x, y, opts = {}) {
@@ -140,12 +151,24 @@ function insert(w, layer, name, x, y, opts = {}) {
 }
 function attrib(w, ownerHandle, tag, str, x, y, h, opts = {}) {
   w.g(0, 'ATTRIB')
-  writeCommon(w, { handle: opts.handle ?? w.nextHandle(), layer: opts.layer ?? '0' })
+  writeCommon(w, { handle: opts.handle ?? w.nextHandle(), layer: opts.layer ?? '0', color: opts.color, trueColor: opts.trueColor })
+  w.g(330, ownerHandle)
   w.g(100, 'AcDbText')
   w.g(10, fmt(x)); w.g(20, fmt(y)); w.g(30, '0.0')
   w.g(40, fmt(h))
   w.g(1, str)
+  if (opts.rot) w.g(50, fmt(opts.rot))
+  if (opts.width !== undefined) w.g(41, fmt(opts.width))
   w.g(7, 'STANDARD')
+  if (opts.flags !== undefined) w.g(71, opts.flags)
+  if (opts.hAlign !== undefined) w.g(72, opts.hAlign)
+  if (opts.vAlign !== undefined) w.g(74, opts.vAlign)
+  if (opts.hAlign !== undefined || opts.vAlign !== undefined) {
+    w.g(11, fmt(opts.ax ?? x)); w.g(21, fmt(opts.ay ?? y)); w.g(31, '0.0')
+  }
+  if (opts.ocs) {
+    w.g(210, fmt(opts.ocs[0])); w.g(220, fmt(opts.ocs[1])); w.g(230, fmt(opts.ocs[2]))
+  }
   w.g(100, 'AcDbAttribute')
   w.g(2, tag)
   w.g(70, opts.invisible ? 1 : 0)
@@ -230,12 +253,13 @@ function inverseInsertMatrix({ pos, sx, sy, rotDeg, base }) {
   return [i00, i01, 0, tx, i10, i11, 0, ty, 0, 0, 1, 0]
 }
 
-function writeHeader(w, { acadver = 'AC1021', insunits = 4 } = {}) {
+function writeHeader(w, { acadver = 'AC1021', insunits = 4, ltscale = 1 } = {}) {
   w.section('HEADER')
   w.g(9, '$ACADVER'); w.g(1, acadver)
   w.g(9, '$DWGCODEPAGE'); w.g(3, 'ANSI_949')
   w.g(9, '$INSUNITS'); w.g(70, insunits)
   w.g(9, '$MEASUREMENT'); w.g(70, 1)
+  w.g(9, '$LTSCALE'); w.g(40, fmt(ltscale))
   // 현장 파일처럼 EXTMIN/EXTMAX 가 실제 기하와 어긋나 있어도 화면 맞춤이 기하 기준이어야 한다
   w.g(9, '$EXTMIN'); w.g(10, '-9999999.0'); w.g(20, '-9999999.0'); w.g(30, '0.0')
   w.g(9, '$EXTMAX'); w.g(10, '9999999.0'); w.g(20, '9999999.0'); w.g(30, '0.0')
@@ -243,8 +267,33 @@ function writeHeader(w, { acadver = 'AC1021', insunits = 4 } = {}) {
   w.endsec()
 }
 
-function writeLayerTable(w, layers) {
+// LTYPE 테이블 — lineTypes: [{name, pattern:[dash, -gap, ...]}] (pattern은 도면 단위)
+function writeLtypeTable(w, lineTypes) {
+  const all = [{ name: 'Continuous', pattern: [] }, ...lineTypes]
+  w.g(0, 'TABLE'); w.g(2, 'LTYPE'); w.g(5, w.nextHandle()); w.g(330, '0'); w.g(100, 'AcDbSymbolTable'); w.g(70, all.length)
+  for (const lt of all) {
+    w.g(0, 'LTYPE')
+    w.g(5, w.nextHandle())
+    w.g(330, '2')
+    w.g(100, 'AcDbSymbolTableRecord')
+    w.g(100, 'AcDbLinetypeTableRecord')
+    w.g(2, lt.name)
+    w.g(70, 0)
+    w.g(3, lt.pattern.length ? 'Dashed __ __ __ __' : 'Solid line')
+    w.g(72, 65)
+    w.g(73, lt.pattern.length)
+    w.g(40, fmt(lt.pattern.reduce((s, v) => s + Math.abs(v), 0)))
+    for (const v of lt.pattern) {
+      w.g(49, fmt(v))
+      w.g(74, 0)
+    }
+  }
+  w.g(0, 'ENDTAB')
+}
+
+function writeLayerTable(w, layers, lineTypes = []) {
   w.section('TABLES')
+  if (lineTypes.length) writeLtypeTable(w, lineTypes)
   w.g(0, 'TABLE'); w.g(2, 'LAYER'); w.g(5, w.nextHandle()); w.g(330, '0'); w.g(100, 'AcDbSymbolTable'); w.g(70, layers.length)
   for (const l of layers) {
     w.g(0, 'LAYER')
@@ -255,7 +304,7 @@ function writeLayerTable(w, layers) {
     w.g(2, l.name)
     w.g(70, l.frozen ? 1 : 0)
     w.g(62, l.color)
-    w.g(6, 'Continuous')
+    w.g(6, l.linetype ?? 'Continuous')
   }
   w.g(0, 'ENDTAB')
   w.endsec()
@@ -596,14 +645,127 @@ export function buildStress135(scale = 1) {
   return w.text()
 }
 
+// ===========================================================================
+// 3) v22-display.dxf — 딱도면 v2.2 5대 표시 버그 재현용 익명 픽스처
+//
+//    (1) 노란 텍스트 미러   : OCS (0,0,-1)+회전 180+71=4 (AutoCAD 미러 블록 속성이 쓰는 형태)와 플래그만 있는 경우
+//    (2) 텍스트가 선 뒤에   : 흰 텍스트를 회색 넓은 폴리라인 위에 교차시켜 캔버스 픽셀 샘플링
+//    (3) 굵은 파란 테두리   : LWPOLYLINE 상수폭 43 + LTYPE 대시(DASH) + 가변폭 40/41
+//    (4) 배관 색상 회색 눌림: TrueColor(420)+ByLayer(62=256), 블록 레이어0 → INSERT 레이어 색 상속
+//    (5) 글자 폭 계수 41   : ATTRIB/TEXT widthFactor 0.65 vs 1.0
+//
+//    모든 이름·문자열은 익명(A동 / PS-00-001 / S-STR-000)만 쓴다.
+// ===========================================================================
+export function buildV22Display() {
+  const w = new DxfWriter()
+  writeHeader(w, { ltscale: 1 })
+  writeLayerTable(w, [
+    { name: '0', color: 7 },
+    { name: 'V22-YEL', color: 2 },
+    { name: 'V22-REF', color: 2 },
+    { name: 'V22-LINE', color: 8 },
+    { name: 'V22-TEXTW', color: 7 },
+    { name: 'V22-BORDER', color: 5 },
+    { name: 'V22-TAPER', color: 4 },
+    { name: 'V22-CLR-GREY', color: 8 },
+    { name: 'V22-CLR-RED', color: 1 },
+    { name: 'V22-TEXT', color: 7 },
+  ], [
+    { name: 'SHEET_DASH', pattern: [1500, -400] },
+    { name: 'DASH_THIN', pattern: [600, -300] },
+  ])
+
+  w.section('BLOCKS')
+  beginBlock(w, '*Model_Space', [0, 0])
+  endBlock(w)
+
+  // ATTRIB 미러 검증용 블록 (속성은 INSERT 뒤 ATTRIB 엔티티로 붙는다)
+  beginBlock(w, 'V22-ATTRBLK', [0, 0])
+  circle(w, '0', 0, 0, 150)
+  attdef(w, '0', 'NO', 'Number?', 0, 0, 120)
+  endBlock(w)
+
+  // 폭 계수 검증용 블록
+  beginBlock(w, 'V22-TAG', [0, 0])
+  circle(w, '0', 0, 0, 100)
+  attdef(w, '0', 'NO', 'Number?', 0, 0, 120)
+  endBlock(w)
+
+  // 레이어 0(ByLayer) 선 하나 — INSERT 레이어 색을 물려받아야 한다
+  beginBlock(w, 'V22-BLKPIPE', [0, 0])
+  line(w, '0', 0, 0, 2000, 0)
+  endBlock(w)
+
+  w.endsec() // BLOCKS
+
+  w.section('ENTITIES')
+
+  // ---- (1) 미러 텍스트 --------------------------------------------------
+  // (1b) 기준: 일반 TEXT
+  textEnt(w, 'V22-REF', 'L:500 (Q00/00/2.0)', 2000, 2000, 250, { handle: 'D101' })
+  // (1a) OCS (0,0,-1) + 회전 180 + 71=4 (뒤집힘 미러) → 바로 세워져야 한다
+  textEnt(w, 'V22-YEL', 'L:500 (Q00/00/2.0)', -2000, 4000, 250, {
+    handle: 'D102', rot: 180, flags: 4, ocs: [0, 0, -1],
+  })
+  // (1e) 기준: 일반 TEXT (ATTRIB 와 같은 문자열)
+  textEnt(w, 'V22-REF', 'PS-0A-001 / TOS. FL. 3', 6000, 2000, 250, { handle: 'D103' })
+  // (1d) ATTRIB: OCS (0,0,-1) + 회전 180 + 71=4
+  insert(w, 'V22-YEL', 'V22-ATTRBLK', 6000, 4000, { handle: 'D104', hasAttrib: true })
+  attrib(w, 'D104', 'NO', 'PS-0A-001 / TOS. FL. 3', -6000, 4000, 250, {
+    handle: 'D105', layer: 'V22-YEL', rot: 180, flags: 4, ocs: [0, 0, -1],
+  })
+  seqend(w, 'D104')
+
+  // ---- (2) 텍스트가 선 뒤에 파뭍힘 ----------------------------------------
+  // 회색(ACI 8) 굵은 폴리라인(폭 120) 두 개가 흰 텍스트를 관통한다
+  lwpoly(w, 'V22-LINE', [[21000, 1250], [23500, 1250]], false, { handle: 'D201', width: 120 })
+  lwpoly(w, 'V22-LINE', [[22250, 700], [22250, 1800]], false, { handle: 'D202', width: 120 })
+  textEnt(w, 'V22-TEXTW', 'PS-00-001', 21500, 1000, 500, { handle: 'D203' })
+
+  // ---- (3) 굵은 파란 테두리 (상수폭 43 + 대시 LTYPE) ----------------------
+  lwpoly(w, 'V22-BORDER', [[30000, 500], [36000, 500], [36000, 4000], [30000, 4000]], true, {
+    handle: 'D301', width: 80, linetype: 'SHEET_DASH',
+  })
+  // 가변폭(40/41): 시작 300 → 끝 30
+  lwpoly(w, 'V22-TAPER', [[30500, -1000, 300, 30], [32500, -1000]], false, { handle: 'D302' })
+
+  // ---- (4) 컬러 눌림 ----------------------------------------------------
+  // TrueColor(420) 가 ByLayer(62=256) 보다 우선해야 한다
+  line(w, 'V22-CLR-GREY', 41000, 1000, 43000, 1000, { handle: 'D401', color: 256, trueColor: 0xff0000 })
+  line(w, 'V22-CLR-GREY', 41000, 1400, 43000, 1400, { handle: 'D402', color: 256, trueColor: 0x00ff00 })
+  // 대조군: TrueColor 없이 ByLayer → 회색 그대로
+  line(w, 'V22-CLR-GREY', 41000, 1700, 43000, 1700, { handle: 'D403', color: 256 })
+  // 블록 레이어 0 → INSERT 레이어(V22-CLR-RED) 색을 물려받아야 한다
+  insert(w, 'V22-CLR-RED', 'V22-BLKPIPE', 41000, 2000, { handle: 'D404' })
+
+  // ---- (5) 글자 폭 계수(41) ------------------------------------------
+  // ATTRIB 0.65 / 1.0
+  insert(w, 'V22-TEXT', 'V22-TAG', 50000, 1000, { handle: 'D501', hasAttrib: true })
+  attrib(w, 'D501', 'NO', 'PS-00-001', 50000, 1000, 400, { handle: 'D502', layer: 'V22-TEXT', width: 0.65 })
+  seqend(w, 'D501')
+  insert(w, 'V22-TEXT', 'V22-TAG', 50000, 2000, { handle: 'D503', hasAttrib: true })
+  attrib(w, 'D503', 'NO', 'PS-00-001', 50000, 2000, 400, { handle: 'D504', layer: 'V22-TEXT', width: 1.0 })
+  seqend(w, 'D503')
+  // TEXT 0.65 / 1.0 (회기: 기존에도 적용되던 경로)
+  textEnt(w, 'V22-TEXT', 'PS-00-001', 50000, 3000, 400, { handle: 'D505', width: 0.65 })
+  textEnt(w, 'V22-TEXT', 'PS-00-001', 50000, 4000, 400, { handle: 'D506', width: 1.0 })
+
+  w.endsec() // ENTITIES
+  w.g(0, 'EOF')
+  return w.text()
+}
+
 // CLI
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const a = buildXclipBasic()
   fs.writeFileSync(path.join(FIX, 'xclip-basic.dxf'), a)
   const b = buildStress135()
   fs.writeFileSync(path.join(FIX, 'stress-135layers.dxf'), b)
+  const d = buildV22Display()
+  fs.writeFileSync(path.join(FIX, 'v22-display.dxf'), d)
   console.log(`[gen-stress-dxf] xclip-basic.dxf ${(a.length / 1024).toFixed(1)} KB`)
   console.log(`[gen-stress-dxf] stress-135layers.dxf ${(b.length / 1024 / 1024).toFixed(2)} MB`)
+  console.log(`[gen-stress-dxf] v22-display.dxf ${(d.length / 1024).toFixed(1)} KB`)
   // --big: 성능 실측용 대형 변형(약 27만 엔티티, 21MB급 현장 DWG 의 DXF 규모에 가깝게)
   if (process.argv.includes('--big')) {
     const c = buildStress135(10)

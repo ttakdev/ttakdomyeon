@@ -129,6 +129,39 @@ print(json.dumps(res))
   return JSON.parse(execFileSync('python3', ['-c', py], { encoding: 'utf8' }).trim())
 }
 
+// python3 스크립트에 JSON을 stdin으로 넘기고 마지막 JSON 줄을 돌려받는다 (v2.2 픽셀 샘플 검증용).
+function runPyJson(py, payload) {
+  const out = execFileSync('python3', ['-c', py], { encoding: 'utf8', input: JSON.stringify(payload), maxBuffer: 16 * 1024 * 1024 })
+  const lines = out.trim().split('\n')
+  return JSON.parse(lines[lines.length - 1])
+}
+
+// 도면 월드좌표 기준으로 카메라를 옮기고 다시 그린다.
+async function setWorldView(page, cx, cy, width) {
+  await page.evaluate(([cx, cy, width]) => {
+    const v = window.__ttakdomyeon.getViewer()
+    const o = v.GetOrigin()
+    v.SetView({ x: cx - o.x, y: cy - o.y }, width)
+    v.Render()
+  }, [cx, cy, width])
+  await page.waitForTimeout(150)
+}
+
+// 현재 카메라의 viewer-host 캔버스만 PNG로 저장한다.
+async function shotViewerCanvas(page, name) {
+  const file = path.join(OUT, name)
+  await page.evaluate(() => {
+    try {
+      const v = window.__ttakdomyeon.getViewer()
+      if (v && typeof v.Render === 'function') v.Render()
+    } catch {
+      /* 무시 */
+    }
+  })
+  await page.locator('[data-testid="viewer-host"] canvas').first().screenshot({ path: file })
+  return file
+}
+
 // 딱도면 보관함(IndexedDB ttakdomyeon-local)을 페이지 밖에서 직접 읽어 확인한다
 async function readVaultDb(page) {
   return page.evaluate(async () => {
@@ -1333,8 +1366,8 @@ const bucket = { consoleErrors: [], consoleWarnings: [], pageErrors: [], failedR
   const layerRowsX = await page.locator('[data-testid="layers-sheet"] .layer-row').evaluateAll((els) => els.map((e) => e.getAttribute('data-testid')))
   const offChecked = await page.locator('[data-testid="layer-toggle-X-OFF"]').isChecked()
   check(
-    '레이어: 동결(X-FROZEN) 제외 5개(0·GRID·FRAME·TEXT·X-OFF) · 꺼진 레이어(X-OFF)는 기본 숨김',
-    layerRowsX.length === 5 && !layerRowsX.some((n) => n.includes('X-FROZEN')) && layerRowsX.some((n) => n.includes('X-OFF')) && layerRowsX.some((n) => n.includes('FRAME')) && layerRowsX.some((n) => n.includes('TEXT')) && offChecked === false,
+    '레이어: 동결(X-FROZEN) 제외 4개(GRID·FRAME·TEXT·X-OFF) · 블록 레이어0 내용은 INSERT 레이어를 따름(0 비어 있음) · 꺼진 레이어(X-OFF)는 기본 숨김',
+    layerRowsX.length === 4 && !layerRowsX.some((n) => n.includes('X-FROZEN')) && layerRowsX.some((n) => n.includes('X-OFF')) && layerRowsX.some((n) => n.includes('FRAME')) && layerRowsX.some((n) => n.includes('TEXT')) && layerRowsX.some((n) => n.includes('GRID')) && offChecked === false,
     `${layerRowsX.join(',')} offChecked=${offChecked}`
   )
   await page.locator('[data-testid="layers-sheet"] button[aria-label="닫기"]').click()
@@ -1424,6 +1457,317 @@ const bucket = { consoleErrors: [], consoleWarnings: [], pageErrors: [], failedR
   await page.waitForTimeout(250)
   await page.screenshot({ path: path.join(OUT, 'stress-search.png') })
   await page.locator('[data-testid="search-sheet"] button[aria-label="닫기"]').click()
+
+  await ctx.close()
+}
+
+// ===========================================================================
+// 4.6) v2.2 표시 버그 재현 픽스처: 미러 텍스트 · 글자 위/선 뒤 · 굵은 파란 대시 테두리 ·
+//      TrueColor/레이어0 색 상속 · 글자 폭 계수(41)
+// ===========================================================================
+{
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 })
+  const page = await ctx.newPage()
+  wire(page, bucket, 'v22-display')
+  await page.goto(BASE, { waitUntil: 'load' })
+  await page.waitForSelector('[data-testid="empty-state"]', { timeout: 20000 })
+  await page.locator('[data-testid="file-input"]').setInputFiles(path.join(FIX, 'v22-display.dxf'))
+  await waitLoaded(page)
+
+  const metaV = await page.evaluate(() => window.__ttakdomyeon.getMeta())
+  check(
+    'v2.2 픽스처 로드: 엔티티 20 · 문자 9 · AC1021 · mm',
+    metaV && metaV.fileName === 'v22-display.dxf' && metaV.entityCount === 20 && metaV.textCount === 9 && metaV.acadver === 'AC1021' && metaV.insunits === 4,
+    JSON.stringify({ ent: metaV?.entityCount, txt: metaV?.textCount })
+  )
+
+  // 씬 객체(배치) 목록 · 세계좌표 정점 · 재질 색 · renderOrder
+  const sceneInfo = await page.evaluate(() => {
+    const v = window.__ttakdomyeon.getViewer()
+    const o = v.GetOrigin()
+    const objs = []
+    v.GetScene().traverse((obj) => {
+      const g = obj.geometry
+      if (!g || !g.attributes || !g.attributes.position) return
+      const pos = g.attributes.position
+      const verts = []
+      let minX = 1e18, maxX = -1e18, minY = 1e18, maxY = -1e18
+      for (let k = 0; k < pos.count; k++) {
+        const x = pos.getX(k) + o.x, y = pos.getY(k) + o.y
+        verts.push([x, y])
+        if (x < minX) minX = x
+        if (x > maxX) maxX = x
+        if (y < minY) minY = y
+        if (y > maxY) maxY = y
+      }
+      objs.push({
+        kind: obj.isMesh ? 'mesh' : obj.isLineSegments ? 'lines' : obj.isPoints ? 'points' : 'other',
+        layer: obj._dxfViewerLayer?.name ?? null,
+        renderOrder: obj.renderOrder ?? 0,
+        color: obj.material?.uniforms?.color?.value?.getHexString?.() ?? null,
+        indexed: !!g.index,
+        count: pos.count,
+        minX, maxX, minY, maxY,
+        verts,
+      })
+    })
+    return { objs }
+  })
+  const objs = sceneInfo.objs
+  const textObjs = objs.filter((o) => o.renderOrder === 1)
+
+  // ---- (1) 미러 텍스트: OCS(0,0,-1)+회전180+71=4 (TEXT·ATTRIB)가 바로 선다 ------
+  const refBatch = textObjs.find((o) => o.layer === 'V22-REF')
+  const yelBatch = textObjs.find((o) => o.layer === 'V22-YEL')
+  const cloudSim = (() => {
+    if (!refBatch || !yelBatch) return null
+    const norm = (arr) => {
+      let minX = 1e18, minY = 1e18
+      for (const [x, y] of arr) { if (x < minX) minX = x; if (y < minY) minY = y }
+      return arr.map(([x, y]) => `${Math.round((x - minX) * 10) / 10},${Math.round((y - minY) * 10) / 10}`)
+    }
+    const A = norm(refBatch.verts), B = norm(yelBatch.verts)
+    const setB = new Set(B)
+    let match = 0
+    for (const k of A) if (setB.has(k)) match++
+    let maxY = -1e18
+    for (const k of B) { const y = Number(k.split(',')[1]); if (y > maxY) maxY = y }
+    const setF = new Set(B.map((k) => { const [x, y] = k.split(','); return `${x},${Math.round((maxY - Number(y)) * 10) / 10}` }))
+    let matchFlip = 0
+    for (const k of A) if (setF.has(k)) matchFlip++
+    return { n: A.length, match, matchFlip }
+  })()
+  check(
+    'v2.2 미러 텍스트(TEXT+ATTRIB, OCS(0,0,-1)·회전180·71=4)가 일반 TEXT와 같은 바로 선 정점 분포 (뒤집힘 0)',
+    cloudSim && refBatch.count === 1530 && yelBatch.count === 1530 && cloudSim.match / cloudSim.n > 0.97 && cloudSim.matchFlip / cloudSim.n < 0.05,
+    JSON.stringify(cloudSim)
+  )
+
+  // ---- (2) 텍스트가 선 뒤에 파묻힘 — 실제 캔버스 픽셀 샘플링 --------------------
+  await setWorldView(page, 22500, 1250, 3600)
+  const pts2 = await page.evaluate(() => {
+    const v = window.__ttakdomyeon.getViewer()
+    const o = v.GetOrigin()
+    const P = (x, y) => v.SceneToCanvasCoord(x - o.x, y - o.y)
+    return {
+      hLeft: P(21100, 1250), hRight: P(23450, 1250),
+      hTop: P(22500, 1310), hBot: P(22500, 1190),
+      hcLeft: P(21050, 1250), hcRight: P(21430, 1250),
+      vTop: P(22250, 1700), vBot: P(22250, 1050),
+      vLeft: P(22190, 1250), vRight: P(22310, 1250),
+      vcTop: P(22250, 960), vcBot: P(22250, 800),
+    }
+  })
+  const boxPx = (a, b, c, d) => [Math.min(a, c), Math.min(b, d), Math.max(a, c), Math.max(b, d)]
+  const file2 = await shotViewerCanvas(page, 'v22-text-over-line.png')
+  const py2 = `
+import json,sys
+import numpy as np
+from PIL import Image
+p=json.load(sys.stdin)
+im=np.asarray(Image.open(p['file']).convert('RGB')).astype(np.int32)
+H,W,_=im.shape
+res={}
+for name,box in p['regions'].items():
+    x0,y0,x1,y1=[int(round(v)) for v in box]
+    x0=max(0,min(W,x0)); x1=max(0,min(W,x1)); y0=max(0,min(H,y0)); y1=max(0,min(H,y1))
+    c=im[y0:y1,x0:x1]
+    r,g,b=c[...,0],c[...,1],c[...,2]
+    white=((r>200)&(g>200)&(b>200))
+    grey=((r>90)&(r<185)&(abs(r-g)<25)&(abs(g-b)<25))
+    e={'px':int(c.shape[0]*c.shape[1]),'white':int(white.sum()),'grey':int(grey.sum())}
+    if white.sum()>0:
+        ys,xs=np.where(white)
+        e['sample']=[int(xs[0]+x0),int(ys[0]+y0)]
+    res[name]=e
+print(json.dumps(res))
+`
+  const reg2 = {
+    hband: boxPx(pts2.hLeft.x, pts2.hTop.y, pts2.hRight.x, pts2.hBot.y),
+    hcontrol: boxPx(pts2.hcLeft.x, pts2.hTop.y, pts2.hcRight.x, pts2.hBot.y),
+    vband: boxPx(pts2.vLeft.x, pts2.vTop.y, pts2.vRight.x, pts2.vBot.y),
+    vcontrol: boxPx(pts2.vLeft.x, pts2.vcTop.y, pts2.vRight.x, pts2.vcBot.y),
+  }
+  const res2 = runPyJson(py2, { file: file2, regions: reg2 })
+  fs.copyFileSync(file2, path.join(DL, 'ttakdomyeon-v22-text-over-line.png'))
+  check(
+    'v2.2 글자 위/선 뒤(가로): 회색 띠(폭 120) 안에서 흰 글자 픽셀이 이긴다 — 교차 픽셀이 흰색',
+    res2.hband && res2.hband.white > 300 && res2.hband.grey > 100 && !!res2.hband.sample,
+    JSON.stringify({ band: res2.hband, control: res2.hcontrol })
+  )
+  check(
+    'v2.2 글자 위/선 뒤(가로) 대조군: 글자 없는 띠 구간은 회색 그대로',
+    res2.hcontrol && res2.hcontrol.white === 0 && res2.hcontrol.grey > 100,
+    JSON.stringify(res2.hcontrol)
+  )
+  check(
+    'v2.2 글자 위/선 뒤(세로): 세로 회색 띠 안에서도 흰 글자 픽셀이 이긴다',
+    res2.vband && res2.vband.white > 30 && res2.vband.grey > 30,
+    JSON.stringify(res2.vband)
+  )
+  check(
+    'v2.2 글자 위/선 뒤(세로) 대조군: 글자 아래 띠 구간은 회색 그대로',
+    res2.vcontrol && res2.vcontrol.white === 0 && res2.vcontrol.grey > 20,
+    JSON.stringify(res2.vcontrol)
+  )
+
+  // 레이어 토글: V22-LINE 끄면 회색 띠는 사라지고 흰 글자는 남는다
+  await page.locator('[data-testid="btn-layers"]').click()
+  await page.waitForSelector('[data-testid="layers-sheet"]')
+  await page.locator('[data-testid="layer-row-V22-LINE"]').click()
+  await page.waitForTimeout(300)
+  await page.evaluate(() => {
+    document.querySelectorAll('.sheet-backdrop').forEach((el) => { el.dataset.prevVis = el.style.visibility; el.style.visibility = 'hidden' })
+  })
+  await page.waitForTimeout(120)
+  const file2b = await shotViewerCanvas(page, 'v22-text-over-line-lineoff.png')
+  await page.evaluate(() => {
+    document.querySelectorAll('.sheet-backdrop').forEach((el) => { el.style.visibility = el.dataset.prevVis || '' })
+  })
+  const res2b = runPyJson(py2, { file: file2b, regions: reg2 })
+  check(
+    'v2.2 레이어 토글: V22-LINE OFF → 회색 띠 사라지고(회색 픽셀 < ON 의 5%) 흰 글자는 유지',
+    res2b.hband && res2.hband && res2b.hband.grey < res2.hband.grey * 0.05 && res2b.hband.white > 300,
+    JSON.stringify({ off: res2b.hband, onGrey: res2.hband.grey })
+  )
+  await page.locator('[data-testid="layer-row-V22-LINE"]').click()
+  await page.waitForTimeout(200)
+  await page.locator('[data-testid="layers-sheet"] button[aria-label="닫기"]').click()
+  await page.waitForTimeout(150)
+
+  // ---- (3) 굵은 파란 대시 테두리 (LWPOLYLINE 상수폭 43 + LTYPE 대시) -----------
+  const border = objs.find((o) => o.layer === 'V22-BORDER')
+  check(
+    'v2.2 굵은 파란 테두리: 상수폭 80 LWPOLYLINE이 리본(TRIANGLES)으로 — 경계 ±40 두께 정점',
+    border && border.kind === 'mesh' && border.indexed && border.count >= 48 && border.maxY >= 4035 && border.minY <= 465 && border.maxX >= 36035 && border.minX <= 29965 && border.color === '0000ff',
+    JSON.stringify(border ? { kind: border.kind, count: border.count, minX: +border.minX.toFixed(1), maxX: +border.maxX.toFixed(1), minY: +border.minY.toFixed(1), maxY: +border.maxY.toFixed(1), color: border.color } : null)
+  )
+  const taper = objs.find((o) => o.layer === 'V22-TAPER')
+  const taperSpans = (() => {
+    if (!taper) return null
+    const near = (lo, hi) => {
+      const ys = taper.verts.filter(([x]) => x >= lo && x <= hi).map(([, y]) => y)
+      return ys.length ? Math.max(...ys) - Math.min(...ys) : 0
+    }
+    return { start: +near(30400, 30600).toFixed(1), end: +near(32400, 32600).toFixed(1) }
+  })()
+  check(
+    'v2.2 가변폭(40/41): 시작 폭 300 → 끝 폭 30 (정점 스팬)',
+    taperSpans && taperSpans.start > 290 && taperSpans.start < 310 && taperSpans.end > 25 && taperSpans.end < 35,
+    JSON.stringify(taperSpans)
+  )
+
+  await setWorldView(page, 33000, 2250, 9500)
+  const pts3 = await page.evaluate(() => {
+    const v = window.__ttakdomyeon.getViewer()
+    const o = v.GetOrigin()
+    const P = (x, y) => v.SceneToCanvasCoord(x - o.x, y - o.y)
+    return {
+      top: P(33000, 4000), bandTop: P(33000, 4080), bandBot: P(33000, 3920),
+      left: P(30200, 4000), right: P(35800, 4000),
+    }
+  })
+  const file3 = await shotViewerCanvas(page, 'v22-blue-border.png')
+  const py3 = `
+import json,sys
+import numpy as np
+from PIL import Image
+p=json.load(sys.stdin)
+im=np.asarray(Image.open(p['file']).convert('RGB')).astype(np.int32)
+r,g,b=im[...,0],im[...,1],im[...,2]
+blue=(b>150)&(r<110)&(g<130)
+res={'totalBlue':int(blue.sum())}
+x0=int(round(p['left'])); x1=int(round(p['right']))
+yT=int(round(min(p['bandTop'],p['bandBot']))); yB=int(round(max(p['bandTop'],p['bandBot'])))
+xc=int(round(p['top']))
+col=blue[max(0,yT):yB, max(0,xc-3):xc+4]
+res['thicknessPx']=int(col.any(axis=1).sum())
+band=blue[max(0,yT):yB, max(0,x0):min(im.shape[1],x1)]
+cols=band.any(axis=0)
+res['dashFraction']=round(float(cols.mean()),3) if cols.size else 0
+print(json.dumps(res))
+`
+  const res3 = runPyJson(py3, { file: file3, left: pts3.left.x, right: pts3.right.x, bandTop: pts3.bandTop.y, bandBot: pts3.bandBot.y, top: pts3.top.x })
+  fs.copyFileSync(file3, path.join(DL, 'ttakdomyeon-v22-blue-border.png'))
+  check(
+    'v2.2 굵은 파란 테두리(픽셀): 위쪽 변 두께 ≥ 4px (80 도면단위 → 10px급) · 파란 픽셀 다수',
+    res3.thicknessPx >= 4 && res3.totalBlue > 1500,
+    JSON.stringify(res3)
+  )
+  check(
+    'v2.2 굵은 파란 테두리: LTYPE 대시가 적용돼 위쪽 변이 60~93%만 채워짐 (끊김 있음)',
+    res3.dashFraction > 0.6 && res3.dashFraction < 0.93,
+    `dashFraction=${res3.dashFraction}`
+  )
+
+  // ---- (4) 컬러 눌림: TrueColor(420) 우선 · 블록 레이어0 → INSERT 레이어 색 상속 -----
+  const clr = objs.filter((o) => o.layer === 'V22-CLR-GREY' || o.layer === 'V22-CLR-RED')
+  const colorAtRow = (lo, hi) => { const hit = clr.find((o) => o.minY >= lo && o.maxY <= hi && o.count === 2); return hit ? hit.color : null }
+  const cRed = colorAtRow(999, 1001), cGreen = colorAtRow(1399, 1401), cGrey = colorAtRow(1699, 1701), cBlock = colorAtRow(1999, 2001)
+  check(
+    'v2.2 컬러: TrueColor(420)가 ByLayer(62=256)보다 우선 — 빨강/초록, 대조군은 회색',
+    cRed === 'ff0000' && cGreen === '00ff00' && cGrey === '808080',
+    JSON.stringify({ red: cRed, green: cGreen, grey: cGrey })
+  )
+  check(
+    'v2.2 컬러: 블록 정의 레이어 0(ByLayer)은 INSERT 레이어(V22-CLR-RED) 색을 상속 → 빨강',
+    cBlock === 'ff0000', `color=${cBlock}`
+  )
+  await setWorldView(page, 42000, 1500, 3200)
+  const file4 = await shotViewerCanvas(page, 'v22-colors.png')
+  const py4 = `
+import json,sys
+import numpy as np
+from PIL import Image
+p=json.load(sys.stdin)
+im=np.asarray(Image.open(p['file']).convert('RGB')).astype(np.int32)
+r,g,b=im[...,0],im[...,1],im[...,2]
+res={
+ 'red':int(((r>170)&(g<90)&(b<90)).sum()),
+ 'green':int(((g>170)&(r<90)&(b<90)).sum()),
+ 'grey':int(((r>90)&(r<180)&(abs(r-g)<20)&(abs(g-b)<20)).sum()),
+}
+print(json.dumps(res))
+`
+  const res4 = runPyJson(py4, { file: file4 })
+  fs.copyFileSync(file4, path.join(DL, 'ttakdomyeon-v22-colors.png'))
+  check(
+    'v2.2 컬러(픽셀): 빨강·초록 선과 회색 대조군이 실제 캔버스에 그 색으로 그려짐',
+    res4.red > 300 && res4.green > 150 && res4.grey > 150,
+    JSON.stringify(res4)
+  )
+
+  // ---- (5) 글자 폭 계수(41) — 정점 폭 비율 ------------------------------------
+  const textRow = textObjs.find((o) => o.layer === 'V22-TEXT')
+  const rowExtent = (yBase) => {
+    if (!textRow) return null
+    let minX = 1e18, maxX = -1e18, minY = 1e18, maxY = -1e18, n = 0
+    for (const [x, y] of textRow.verts) {
+      if (y > yBase - 480 && y < yBase + 480) {
+        if (x < minX) minX = x
+        if (x > maxX) maxX = x
+        if (y < minY) minY = y
+        if (y > maxY) maxY = y
+        n++
+      }
+    }
+    return n ? { w: maxX - minX, h: maxY - minY, n } : null
+  }
+  const rA65 = rowExtent(1000), rA10 = rowExtent(2000), rT65 = rowExtent(3000), rT10 = rowExtent(4000)
+  const ratioA = rA65 && rA10 ? rA65.w / rA10.w : 0
+  const ha = rA65 && rA10 ? rA65.h / rA10.h : 0
+  const ratioT = rT65 && rT10 ? rT65.w / rT10.w : 0
+  const ht = rT65 && rT10 ? rT65.h / rT10.h : 0
+  check(
+    'v2.2 글자 폭 계수(41) ATTRIB: 0.65 vs 1.0 정점 폭 비율 ≈ 0.65, 높이는 그대로(≈1.0)',
+    ratioA > 0.60 && ratioA < 0.70 && ha > 0.95 && ha < 1.05,
+    JSON.stringify({ ratio: +ratioA.toFixed(3), heightRatio: +ha.toFixed(3), w065: +(rA65?.w ?? 0).toFixed(1), w100: +(rA10?.w ?? 0).toFixed(1) })
+  )
+  check(
+    'v2.2 글자 폭 계수(41) TEXT 회귀: 0.65 vs 1.0 정점 폭 비율 ≈ 0.65, 높이 그대로',
+    ratioT > 0.60 && ratioT < 0.70 && ht > 0.95 && ht < 1.05,
+    JSON.stringify({ ratio: +ratioT.toFixed(3), heightRatio: +ht.toFixed(3), w065: +(rT65?.w ?? 0).toFixed(1), w100: +(rT10?.w ?? 0).toFixed(1) })
+  )
 
   await ctx.close()
 }

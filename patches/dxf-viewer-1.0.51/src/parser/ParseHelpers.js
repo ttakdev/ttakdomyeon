@@ -157,6 +157,10 @@ export function checkCommonEntityProperties(entity, curr, scanner) {
         // the marker in place splits render batches, because the same visible color reached
         // through group 62 and through here yields two different batching keys.
         entity.color = curr.value & 0xffffff
+        /* TrueColor overrides the ACI value of group 62 (which may be 0 (ByBlock) or 256
+         * (ByLayer) at the same time). Keep it separately so _GetEntityColor can let it win.
+         */
+        entity.trueColor = curr.value & 0xffffff
         break
     default:
         return false

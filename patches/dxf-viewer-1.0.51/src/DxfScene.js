@@ -88,6 +88,69 @@ function TransformVertices(vertices, transform) {
     return vertices.map(v => new Vector2(v.x, v.y).applyMatrix3(transform))
 }
 
+/** Determinant of the linear 2x2 part of a Matrix3 (column-major elements). */
+function Det2(matrix) {
+    const e = matrix.elements
+    return e[0] * e[4] - e[1] * e[3]
+}
+
+/** Apply the linear part of a Matrix3 to a direction vector (translation ignored). */
+function TransformDirection(matrix, x, y) {
+    const e = matrix.elements
+    return {x: e[0] * x + e[3] * y, y: e[1] * x + e[4] * y}
+}
+
+/**
+ * Pick the readable-text correction for a TEXT / ATTRIB whose final orientation is mirrored.
+ *
+ * Glyph layout ends up in the plane through OCS (group 210), rotation (group 50), the text
+ * generation flags (group 71: 2 = backward, 4 = upside down) and, inside a block definition, the
+ * block context transform. A mirrored composite (det < 0) is what AutoCAD writes for mirrored
+ * blocks and for text on an inverted extrusion plane; AutoCAD shows such text upright when
+ * MIRRTEXT is 0, and so do commercial DWG viewers. The correction is one more mirror about the
+ * centre line of the text box, which leaves the box - and the alignment point - in place.
+ *
+ * @param {object} entity Raw DXF TEXT / ATTRIB entity.
+ * @param {number} rotation Rotation in degrees (group 50).
+ * @param {?Matrix3} blockTransform Block definition transform, null at top level.
+ * @returns {number} 0 = none, 1 = mirror in X about the box centre, 2 = mirror in Y.
+ */
+function ReadableTextMirrorFix(entity, rotation, blockTransform) {
+    const flags = Number(entity.textGenerationFlags) || 0
+    const fx = (flags & 2) ? -1 : 1
+    const fy = (flags & 4) ? -1 : 1
+    const rad = (Number(rotation) || 0) * Math.PI / 180
+    /* Image of the glyph baseline direction under F(flags) then R(rotation) then OCS then block. */
+    let dx = Math.cos(rad) * fx
+    let dy = Math.sin(rad) * fx
+    let det = fx * fy
+    const ocs = OcsToWcsMatrix(OcsBasis(entity.extrusionDirection), 0)
+    if (ocs) {
+        const v = TransformDirection(ocs, dx, dy)
+        dx = v.x
+        dy = v.y
+        det *= Det2(ocs)
+    }
+    if (blockTransform) {
+        const v = TransformDirection(blockTransform, dx, dy)
+        dx = v.x
+        dy = v.y
+        det *= Det2(blockTransform)
+    }
+    if (det > 0) {
+        return 0
+    }
+    /* Both choices of a box-centre mirror give a proper rotation; pick the one that leaves the
+     * text upright (baseline direction within +/-90 degrees of the X axis).
+     */
+    const angle = Math.atan2(dy, dx) * 180 / Math.PI
+    if (angle > 90 || angle <= -90) {
+        /* Mirror in X reverses the baseline: angle + 180. */
+        return 1
+    }
+    return 2
+}
+
 /* ---------------------------------------------------------------------------------------------
  * XCLIP (SPATIAL_FILTER) clipping helpers.
  *
@@ -309,6 +372,13 @@ export class DxfScene {
         /** Indexed by variable name (without leading '$'). */
         this.vars = new Map()
         this.fontStyles = new Map()
+        /* LTYPE table entries by upper-case name: {name, pattern: [dash, -gap, ...], ...}. */
+        this.lineTypes = new Map()
+        this.ltScale = 1
+        /* Remaining number of dash pieces the whole scene may generate; guards against a tiny
+         * linetype pattern over a huge drawing exploding the vertex count.
+         */
+        this._dashBudget = 2000000
         /* Indexed by entity handle. */
         this.inserts = new Map()
         this.bounds = null
@@ -369,6 +439,16 @@ export class DxfScene {
                 this.fontStyles.set(style.styleName, style)
             }
         }
+
+        if (dxf.tables && dxf.tables.lineType && dxf.tables.lineType.lineTypes) {
+            for (const [, lt] of Object.entries(dxf.tables.lineType.lineTypes)) {
+                if (lt && lt.name) {
+                    this.lineTypes.set(String(lt.name).toUpperCase(), lt)
+                }
+            }
+        }
+        const ltScaleVar = Number(this.vars.get("LTSCALE"))
+        this.ltScale = Number.isFinite(ltScaleVar) && ltScaleVar > 0 ? ltScaleVar : 1
 
         if (dxf.blocks) {
             for (const [, block] of Object.entries(dxf.blocks)) {
@@ -448,6 +528,7 @@ export class DxfScene {
         delete this.blocks
         delete this.textRenderer
         delete this.clips
+        delete this.lineTypes
     }
 
     /** @returns {boolean} False to suppress the specified entity, true to permit rendering. */
@@ -672,15 +753,127 @@ export class DxfScene {
      * @returns {number}
      */
     _GetLineType(entity, vertex = null, blockCtx = null) {
-        //XXX lookup
+        /* Dashed lines are split into visible pieces when they are decomposed (see
+         * _GetLineTypePattern), so the batch line type stays 0.
+         */
         return 0
     }
 
     /** Check if start/end with are not specified. */
     _IsPlainLine(entity) {
-        //XXX until shaped polylines rendering implemented
         return true
-        // return !Boolean(entity.startWidth || entity.endWidth)
+    }
+
+    /** Linetype dash pattern of an entity in drawing units, null for a solid line.
+     *
+     * The linetype comes from the entity (group 6) or, for BYLAYER / absent, from its layer. The
+     * LTYPE table pattern (group 49 elements) is scaled by $LTSCALE and the entity's own linetype
+     * scale (group 48).
+     *
+     * @param {object} entity Raw DXF entity.
+     * @param {?string} layerName Resolved layer name, undefined to resolve from the entity.
+     * @param {?BlockContext} blockCtx
+     * @returns {?number[]}
+     */
+    _GetLineTypePattern(entity, layerName, blockCtx = null) {
+        if (!this.lineTypes || this.lineTypes.size === 0) {
+            return null
+        }
+        let name = entity.lineType
+        if (!name || /^BYLAYER$/i.test(String(name))) {
+            const ln = layerName !== undefined && layerName !== null ? layerName
+                : this._GetEntityLayer(entity, blockCtx)
+            const layer = ln ? this.layers.get(ln) : null
+            name = layer ? layer.lineType : null
+        }
+        if (!name || /^(BYLAYER|BYBLOCK|CONTINUOUS)$/i.test(String(name))) {
+            return null
+        }
+        const lt = this.lineTypes.get(String(name).toUpperCase())
+        if (!lt || !Array.isArray(lt.pattern) || lt.pattern.length === 0) {
+            return null
+        }
+        const entityScale = Number(entity.lineTypeScale)
+        const scale = (Number.isFinite(entityScale) && entityScale > 0 ? entityScale : 1) *
+            (this.ltScale || 1)
+        const pattern = []
+        for (const raw of lt.pattern) {
+            const v = Number(raw) * scale
+            if (!Number.isFinite(v) || v === 0) {
+                continue
+            }
+            pattern.push(v)
+        }
+        if (pattern.length === 0 || !pattern.some(v => v > 0)) {
+            return null
+        }
+        return pattern
+    }
+
+    _CreateDashState(pattern) {
+        return {pattern, idx: 0, remain: Math.abs(pattern[0]), on: pattern[0] > 0}
+    }
+
+    _AdvanceDashState(st) {
+        st.idx = (st.idx + 1) % st.pattern.length
+        st.remain = Math.abs(st.pattern[st.idx])
+        st.on = st.pattern[st.idx] > 0
+    }
+
+    /** Visible [t0, t1] intervals of the straight segment a→b for the linetype pattern state.
+     * @returns {?Array<number[]>} Null when the dash budget is exhausted.
+     */
+    _DashIntervals(a, b, st) {
+        const dx = b.x - a.x, dy = b.y - a.y
+        const len = Math.hypot(dx, dy)
+        if (!(len > 1e-12)) {
+            return []
+        }
+        if (this._dashBudget <= 0) {
+            return null
+        }
+        const out = []
+        let t = 0
+        let guard = 0
+        while (t < len - 1e-9) {
+            if (++guard > 100000) {
+                return null
+            }
+            const step = Math.min(st.remain, len - t)
+            if (st.on && step > 1e-12) {
+                out.push([t / len, (t + step) / len])
+            }
+            t += step
+            st.remain -= step
+            if (st.remain <= 1e-9) {
+                this._AdvanceDashState(st)
+            }
+        }
+        this._dashBudget -= out.length
+        return out
+    }
+
+    /** Visible segment pairs (flat vertex pairs) of a dashed thin polyline.
+     * @returns {?Array<{x: number, y: number}>} Null when the dash budget is exhausted.
+     */
+    _DashThinPolyline(vertices, closed, pattern) {
+        const st = this._CreateDashState(pattern)
+        const n = vertices.length
+        const segCount = closed ? n : n - 1
+        const pairs = []
+        for (let i = 0; i < segCount; i++) {
+            const a = vertices[i], b = vertices[(i + 1) % n]
+            const intervals = this._DashIntervals(a, b, st)
+            if (intervals === null) {
+                return null
+            }
+            const dx = b.x - a.x, dy = b.y - a.y
+            for (const [t0, t1] of intervals) {
+                pairs.push({x: a.x + dx * t0, y: a.y + dy * t0},
+                           {x: a.x + dx * t1, y: a.y + dy * t1})
+            }
+        }
+        return pairs
     }
 
     *_DecomposeLine(entity, blockCtx) {
@@ -690,6 +883,26 @@ export class DxfScene {
         }
         const layer = this._GetEntityLayer(entity, blockCtx)
         const color = this._GetEntityColor(entity, blockCtx)
+        const pattern = this._GetLineTypePattern(entity, layer, blockCtx)
+        if (pattern) {
+            const [a, b] = entity.vertices
+            const st = this._CreateDashState(pattern)
+            const intervals = this._DashIntervals(a, b, st)
+            if (intervals && intervals.length > 0) {
+                const dx = b.x - a.x, dy = b.y - a.y
+                const vertices = []
+                for (const [t0, t1] of intervals) {
+                    vertices.push({x: a.x + dx * t0, y: a.y + dy * t0},
+                                  {x: a.x + dx * t1, y: a.y + dy * t1})
+                }
+                yield new Entity({
+                    type: Entity.Type.LINE_SEGMENTS,
+                    vertices,
+                    layer, color, lineType: 0
+                })
+                return
+            }
+        }
         yield new Entity({
             type: Entity.Type.LINE_SEGMENTS,
             vertices: entity.vertices,
@@ -857,10 +1070,21 @@ export class DxfScene {
         const vertices = []
         this._GenerateArcVertices({vertices, center: entity.center, radius: entity.radius,
                                    startAngle: entity.startAngle, endAngle: entity.endAngle})
+        const closed = entity.endAngle === undefined
+        const pattern = this._GetLineTypePattern(entity, layer, blockCtx)
+        if (pattern) {
+            const pairs = this._DashThinPolyline(vertices, closed, pattern)
+            if (pairs) {
+                if (pairs.length > 0) {
+                    yield new Entity({type: Entity.Type.LINE_SEGMENTS, vertices: pairs, layer, color})
+                }
+                return
+            }
+        }
         yield new Entity({
             type: Entity.Type.POLYLINE,
             vertices, layer, color, lineType,
-            shape: entity.endAngle === undefined
+            shape: closed
         })
     }
 
@@ -870,6 +1094,16 @@ export class DxfScene {
         const lineType = this._GetLineType(entity, null, blockCtx)
         const vertices = []
         this._GenerateArcVertices({vertices, center: entity.center, radius: entity.radius})
+        const pattern = this._GetLineTypePattern(entity, layer, blockCtx)
+        if (pattern) {
+            const pairs = this._DashThinPolyline(vertices, true, pattern)
+            if (pairs) {
+                if (pairs.length > 0) {
+                    yield new Entity({type: Entity.Type.LINE_SEGMENTS, vertices: pairs, layer, color})
+                }
+                return
+            }
+        }
         yield new Entity({
             type: Entity.Type.POLYLINE,
             vertices, layer, color, lineType,
@@ -915,6 +1149,16 @@ export class DxfScene {
                                    yRadius: yR,
                                    transform})
 
+        const pattern = this._GetLineTypePattern(entity, layer, blockCtx)
+        if (pattern) {
+            const pairs = this._DashThinPolyline(vertices, isClosed, pattern)
+            if (pairs) {
+                if (pairs.length > 0) {
+                    yield new Entity({type: Entity.Type.LINE_SEGMENTS, vertices: pairs, layer, color})
+                }
+                return
+            }
+        }
         yield new Entity({
             type: Entity.Type.POLYLINE,
             vertices, layer, color, lineType,
@@ -989,14 +1233,20 @@ export class DxfScene {
 
         //XXX lookup font style attributes
 
+        const fontSize = Number(entity.textHeight) > 0 ? Number(entity.textHeight) : 1
+        const widthFactor = Number(entity.widthFactor) > 0 ? Number(entity.widthFactor) : 1
+        const flags = Number(entity.textGenerationFlags) || 0
         yield* this.textRenderer.Render({
             text: ParseSpecialChars(entity.text),
-            fontSize: (entity.textHeight > 0 ? entity.textHeight : 1) * (entity.scale || 1),
+            fontSize,
             startPos: entity.startPoint,
             endPos: entity.endPoint,
             rotation: entity.rotation,
             hAlign: entity.horizontalJustification,
             vAlign: entity.verticalJustification,
+            widthFactor,
+            flags,
+            mirrorFix: ReadableTextMirrorFix(entity, entity.rotation, blockCtx?.transform ?? null),
             color,
             layer
         })
@@ -1197,6 +1447,8 @@ export class DxfScene {
          */
         const entityHeight = Number(entity.textHeight)
         const fontSize = entityHeight > 0 ? entityHeight : (fixedHeight > 0 ? fixedHeight : 1)
+        const widthFactor = Number(entity.xScale) > 0 ? Number(entity.xScale) : 1
+        const flags = Number(entity.textGenerationFlags) || 0
         yield* this.textRenderer.Render({
             text: ParseSpecialChars(entity.text),
             fontSize,
@@ -1205,7 +1457,9 @@ export class DxfScene {
             rotation: entity.rotation,
             hAlign: entity.halign,
             vAlign: entity.valign,
-            widthFactor: entity.xScale,
+            widthFactor,
+            flags,
+            mirrorFix: ReadableTextMirrorFix(entity, entity.rotation, blockCtx?.transform ?? null),
             color, layer
         })
     }
@@ -1226,7 +1480,18 @@ export class DxfScene {
         let direction = entity.direction
         let transform = null
         const basis = OcsBasis(entity.extrusionDirection)
-        if (basis) {
+        if (basis && basis.az.z < 0) {
+            /* Inverted extrusion (mirrored plane, e.g. (0, 0, -1)): MTEXT is a WCS entity, so keep
+             * it readable instead of mirroring the glyphs. A direction vector is already a WCS
+             * direction; an angle is measured in the OCS, where the X axis points to -WCS X.
+             */
+            if (direction) {
+                rotation = Math.atan2(direction.y, direction.x) * 180 / Math.PI
+                direction = null
+            } else if (Number.isFinite(rotation)) {
+                rotation = 180 - rotation
+            }
+        } else if (basis) {
             /* The text plane is tilted. The insertion point and direction are in WCS, while a
              * rotation angle is measured from the OCS X axis. The text is laid out unrotated at
              * zero, and that layout frame is projected onto WCS XY.
@@ -2097,7 +2362,9 @@ export class DxfScene {
             color = blockBatch.key.color
         }
         //XXX line type
-        const key = new BatchingKey(layerName, null, blockBatch.key.geometryType, color, lineType)
+        /* Text keeps its own batch key and render order when a block is flattened. */
+        const key = new BatchingKey(layerName, null, blockBatch.key.geometryType, color, lineType,
+                                    blockBatch.key.isText)
         const batch = this._GetBatch(key)
         batch.Merge(blockBatch, transform)
     }
@@ -2290,7 +2557,7 @@ export class DxfScene {
             const gtype = blockBatch.key.geometryType
             if (gtype === BatchingKey.GeometryType.POINTS) {
                 const out = this._GetBatch(new BatchingKey(layerName, null,
-                    BatchingKey.GeometryType.POINTS, color, 0))
+                    BatchingKey.GeometryType.POINTS, color, 0, blockBatch.key.isText))
                 const buf = blockBatch.vertices
                 for (let i = 0; i + 1 < buf.size; i += 2) {
                     const x = buf.Get(i), y = buf.Get(i + 1)
@@ -2301,7 +2568,8 @@ export class DxfScene {
                 }
             } else if (gtype === BatchingKey.GeometryType.LINES) {
                 const out = this._GetBatch(new BatchingKey(layerName, null,
-                    BatchingKey.GeometryType.LINES, color, blockBatch.key.lineType ?? 0))
+                    BatchingKey.GeometryType.LINES, color, blockBatch.key.lineType ?? 0,
+                    blockBatch.key.isText))
                 const buf = blockBatch.vertices
                 for (let i = 0; i + 3 < buf.size; i += 4) {
                     this._EmitClippedSegment(storedClip, buf.Get(i), buf.Get(i + 1),
@@ -2309,7 +2577,8 @@ export class DxfScene {
                 }
             } else if (gtype === BatchingKey.GeometryType.INDEXED_LINES) {
                 const out = this._GetBatch(new BatchingKey(layerName, null,
-                    BatchingKey.GeometryType.LINES, color, blockBatch.key.lineType ?? 0))
+                    BatchingKey.GeometryType.LINES, color, blockBatch.key.lineType ?? 0,
+                    blockBatch.key.isText))
                 for (const chunk of blockBatch.chunks) {
                     const vbuf = chunk.vertices, ibuf = chunk.indices
                     for (let i = 0; i + 1 < ibuf.size; i += 2) {
@@ -2320,7 +2589,7 @@ export class DxfScene {
                 }
             } else if (gtype === BatchingKey.GeometryType.TRIANGLES) {
                 const out = this._GetBatch(new BatchingKey(layerName, null,
-                    BatchingKey.GeometryType.TRIANGLES, color, 0))
+                    BatchingKey.GeometryType.TRIANGLES, color, 0, blockBatch.key.isText))
                 const buf = blockBatch.vertices
                 for (let i = 0; i + 5 < buf.size; i += 6) {
                     this._EmitClippedTriangle(storedClip, buf.Get(i), buf.Get(i + 1),
@@ -2328,7 +2597,7 @@ export class DxfScene {
                 }
             } else if (gtype === BatchingKey.GeometryType.INDEXED_TRIANGLES) {
                 const out = this._GetBatch(new BatchingKey(layerName, null,
-                    BatchingKey.GeometryType.TRIANGLES, color, 0))
+                    BatchingKey.GeometryType.TRIANGLES, color, 0, blockBatch.key.isText))
                 for (const chunk of blockBatch.chunks) {
                     const vbuf = chunk.vertices, ibuf = chunk.indices
                     for (let i = 0; i + 2 < ibuf.size; i += 3) {
@@ -2383,6 +2652,203 @@ export class DxfScene {
         })
     }
 
+    /** Flatten a POLYLINE / LWPOLYLINE into ordered segment data: bulge arcs tessellated and
+     * per-vertex widths (groups 40/41, or constant width 43) carried along them.
+     *
+     * @param {object} entity Raw DXF polyline entity.
+     * @param {Array<object>} entityVertices Vertices, closing duplicate already removed.
+     * @param {boolean} closed True for a closed polyline.
+     * @returns {?{pts: Array<{x: number, y: number}>, wS: number[], wE: number[], closed: boolean,
+     *  hasWidth: boolean}} `pts` holds the start point of every segment; a closed path's last
+     *  segment ends at pts[0], an open path's extra last entry is the end point. wS[i] / wE[i]
+     *  are the widths at the start and end of segment i.
+     */
+    _BuildPolylinePath(entity, entityVertices, closed) {
+        const is3d = !!(entity.is3dPolyline || entity.is3dPolygonMesh)
+        const constWidth = !is3d && Number(entity.width) > 0 ? Number(entity.width) : 0
+        const defStart = !is3d && Number(entity.startWidth) > 0 ? Number(entity.startWidth) : constWidth
+        const defEnd = !is3d && Number(entity.endWidth) > 0 ? Number(entity.endWidth) : constWidth
+        const startW = v => {
+            if (is3d) {
+                return 0
+            }
+            const w = Number(v.startWidth) || 0
+            return w > 0 ? w : defStart
+        }
+        const endW = v => {
+            if (is3d) {
+                return 0
+            }
+            const w = Number(v.endWidth) || 0
+            return w > 0 ? w : defEnd
+        }
+        const pts = []
+        const wS = []
+        const wE = []
+        const n = entityVertices.length
+        const segCount = closed ? n : n - 1
+        for (let i = 0; i < segCount; i++) {
+            const a = entityVertices[i]
+            const b = entityVertices[(i + 1) % n]
+            const w1 = startW(a)
+            const w2 = endW(a)
+            if (a.bulge && !is3d) {
+                /* _GenerateBulgeVertices fills the interior vertices and the end point. */
+                const arc = []
+                this._GenerateBulgeVertices(arc, a, b, a.bulge)
+                if (arc.length === 0) {
+                    continue
+                }
+                let prev = {x: a.x, y: a.y}
+                const count = arc.length
+                for (let k = 0; k < count; k++) {
+                    const cur = arc[k]
+                    const f0 = k / count
+                    const f1 = (k + 1) / count
+                    if (Math.hypot(cur.x - prev.x, cur.y - prev.y) > 1e-12) {
+                        pts.push(prev)
+                        wS.push(w1 + (w2 - w1) * f0)
+                        wE.push(w1 + (w2 - w1) * f1)
+                    }
+                    prev = cur
+                }
+            } else {
+                pts.push({x: a.x, y: a.y})
+                wS.push(w1)
+                wE.push(w2)
+            }
+        }
+        if (pts.length === 0) {
+            return null
+        }
+        if (!closed) {
+            /* End point of the last segment. */
+            pts.push({x: entityVertices[n - 1].x, y: entityVertices[n - 1].y})
+        }
+        let hasWidth = false
+        for (let i = 0; i < wS.length; i++) {
+            if (wS[i] > 0 || wE[i] > 0) {
+                hasWidth = true
+                break
+            }
+        }
+        return {pts, wS, wE, closed, hasWidth}
+    }
+
+    /** Filled ribbon geometry for a wide polyline: one quad per segment with mitred joins. */
+    _BuildRibbonGeometry(path) {
+        const {pts, wS, wE, closed} = path
+        const segCount = closed ? pts.length : pts.length - 1
+        if (segCount < 1) {
+            return null
+        }
+        const normals = new Array(segCount)
+        let lastNormal = null
+        for (let i = 0; i < segCount; i++) {
+            const a = pts[i], b = pts[(i + 1) % pts.length]
+            const dx = b.x - a.x, dy = b.y - a.y
+            const len = Math.hypot(dx, dy)
+            if (len > 1e-12) {
+                lastNormal = {x: -dy / len, y: dx / len}
+            }
+            normals[i] = lastNormal ?? {x: 0, y: 1}
+        }
+        const vertexCount = pts.length
+        const left = new Array(vertexCount)
+        const right = new Array(vertexCount)
+        for (let v = 0; v < vertexCount; v++) {
+            const inSeg = closed ? (v - 1 + segCount) % segCount : v - 1
+            const outSeg = closed ? v % segCount : v
+            const hasIn = inSeg >= 0 && inSeg < segCount
+            const hasOut = outSeg >= 0 && outSeg < segCount
+            let n, halfW
+            if (hasIn && hasOut) {
+                const nA = normals[inSeg], nB = normals[outSeg]
+                const w = Math.max(wE[inSeg], wS[outSeg])
+                let mx = nA.x + nB.x, my = nA.y + nB.y
+                const ml = Math.hypot(mx, my)
+                let cosHalf = 0
+                if (ml > 1e-9) {
+                    mx /= ml
+                    my /= ml
+                    cosHalf = mx * nA.x + my * nA.y
+                }
+                if (cosHalf < 0.25) {
+                    n = nB
+                    halfW = w / 2
+                } else {
+                    n = {x: mx, y: my}
+                    halfW = w / 2 / cosHalf
+                }
+            } else if (hasOut) {
+                n = normals[outSeg]
+                halfW = wS[outSeg] / 2
+            } else if (hasIn) {
+                n = normals[inSeg]
+                halfW = wE[inSeg] / 2
+            } else {
+                continue
+            }
+            const p = pts[v]
+            left[v] = {x: p.x + n.x * halfW, y: p.y + n.y * halfW}
+            right[v] = {x: p.x - n.x * halfW, y: p.y - n.y * halfW}
+        }
+        const vertices = []
+        for (let v = 0; v < vertexCount; v++) {
+            vertices.push(left[v] ?? pts[v], right[v] ?? pts[v])
+        }
+        const indices = []
+        for (let s = 0; s < segCount; s++) {
+            const a = s * 2
+            const b = s * 2 + 1
+            const j = closed ? (s + 1) % vertexCount : s + 1
+            const c = j * 2 + 1
+            const d = j * 2
+            indices.push(a, b, c, a, c, d)
+        }
+        return {vertices, indices}
+    }
+
+    /** Ribbon geometry of a dashed wide polyline: one quad per visible dash piece. */
+    _BuildDashedRibbonGeometry(path, pattern) {
+        const {pts, wS, wE, closed} = path
+        const segCount = closed ? pts.length : pts.length - 1
+        const st = this._CreateDashState(pattern)
+        const vertices = []
+        const indices = []
+        for (let i = 0; i < segCount; i++) {
+            const a = pts[i], b = pts[(i + 1) % pts.length]
+            const dx = b.x - a.x, dy = b.y - a.y
+            const len = Math.hypot(dx, dy)
+            if (!(len > 1e-12)) {
+                continue
+            }
+            const intervals = this._DashIntervals(a, b, st)
+            if (intervals === null) {
+                return null
+            }
+            if (intervals.length === 0) {
+                continue
+            }
+            const nx = -dy / len, ny = dx / len
+            for (const [t0, t1] of intervals) {
+                const p0 = {x: a.x + dx * t0, y: a.y + dy * t0}
+                const p1 = {x: a.x + dx * t1, y: a.y + dy * t1}
+                const w0 = (wS[i] + (wE[i] - wS[i]) * t0) / 2
+                const w1 = (wS[i] + (wE[i] - wS[i]) * t1) / 2
+                const base = vertices.length
+                vertices.push(
+                    {x: p0.x + nx * w0, y: p0.y + ny * w0},
+                    {x: p0.x - nx * w0, y: p0.y - ny * w0},
+                    {x: p1.x - nx * w1, y: p1.y - ny * w1},
+                    {x: p1.x + nx * w1, y: p1.y + ny * w1}
+                )
+                indices.push(base, base + 1, base + 2, base, base + 2, base + 3)
+            }
+        }
+        return {vertices, indices}
+    }
+
     *_DecomposePolyline(entity, blockCtx = null) {
 
         if (entity.isPolyfaceMesh) {
@@ -2415,101 +2881,49 @@ export class DxfScene {
         }
         const color = this._GetEntityColor(entity, blockCtx)
         const layer = this._GetEntityLayer(entity, blockCtx)
-        const _this = this
-        let startIdx = 0
-        let curPlainLine = this._IsPlainLine(entityVertices[0])
-        let curLineType = this._GetLineType(entity, entityVertices[0], blockCtx)
-        let curVertices = null
+        const closed = !!entity.shape
+        const path = this._BuildPolylinePath(entity, entityVertices, closed)
+        if (!path) {
+            return
+        }
+        const pattern = this._GetLineTypePattern(entity, layer, blockCtx)
 
-        function *CommitSegment(endIdx) {
-            if (endIdx === startIdx) {
-                return
-            }
-            let isClosed = false
-            let vertices = curVertices
-            if (endIdx === verticesCount && startIdx === 0) {
-                isClosed = true
-                if (vertices === null) {
-                    vertices = entityVertices
-                } else {
-                    /* Generated vertices include the closing segment, so they end back at the
-                     * first vertex - which a closed shape returns to by itself.
-                     */
-                    const first = vertices[0]
-                    const last = vertices[vertices.length - 1]
-                    if (last.x === first.x && last.y === first.y) {
-                        vertices.pop()
+        if (!path.hasWidth) {
+            if (pattern) {
+                const pairs = this._DashThinPolyline(path.pts, closed, pattern)
+                if (pairs) {
+                    if (pairs.length > 0) {
+                        yield new Entity({type: Entity.Type.LINE_SEGMENTS, vertices: pairs,
+                                          layer, color})
                     }
-                }
-            } else if (endIdx === verticesCount - 1 && startIdx === 0) {
-                if (vertices === null) {
-                    vertices = entityVertices
-                }
-            } else if (endIdx === verticesCount) {
-                if (vertices === null) {
-                    vertices = entityVertices.slice(startIdx, endIdx)
-                    vertices.push(entityVertices[0])
-                }
-            } else {
-                if (vertices === null) {
-                    vertices = entityVertices.slice(startIdx, endIdx + 1)
+                    return
                 }
             }
-
-            if (curPlainLine) {
-                yield new Entity({
-                                     type: Entity.Type.POLYLINE,
-                                     vertices, layer, color,
-                                     lineType: curLineType,
-                                     shape: isClosed
-                })
-            } else {
-                yield* _this._GenerateShapedPolyline(vertices, layer, color, curLineType, isClosed)
-            }
-
-            startIdx = endIdx
-            if (endIdx !== verticesCount) {
-                curPlainLine = _this._IsPlainLine(entityVertices[endIdx])
-                curLineType = _this._GetLineType(entity, entityVertices[endIdx], blockCtx)
-            }
-            curVertices = null
+            yield new Entity({
+                type: Entity.Type.POLYLINE,
+                vertices: path.pts,
+                layer, color,
+                lineType: 0,
+                shape: closed
+            })
+            return
         }
 
-        for (let vIdx = 1; vIdx <= verticesCount; vIdx++) {
-            const prevVtx = entityVertices[vIdx - 1]
-            let vtx
-            if (vIdx === verticesCount) {
-                if (!entity.shape) {
-                    yield* CommitSegment(vIdx - 1)
-                    break
+        /* Wide polyline: draw the ribbon (filled triangles) instead of the centre line. */
+        if (pattern) {
+            const dashed = this._BuildDashedRibbonGeometry(path, pattern)
+            if (dashed) {
+                if (dashed.indices.length > 0) {
+                    yield new Entity({type: Entity.Type.TRIANGLES, vertices: dashed.vertices,
+                                      indices: dashed.indices, layer, color})
                 }
-                vtx = entityVertices[0]
-            } else {
-                vtx = entityVertices[vIdx]
+                return
             }
-
-            if (Boolean(prevVtx.bulge) && curPlainLine) {
-                if (curVertices === null) {
-                    curVertices = entityVertices.slice(startIdx, vIdx)
-                }
-                this._GenerateBulgeVertices(curVertices, prevVtx, vtx, prevVtx.bulge)
-            } else if (curVertices !== null) {
-                curVertices.push(vtx)
-            }
-
-            if (vIdx === verticesCount) {
-                yield* CommitSegment(vIdx)
-                break
-            }
-
-            const isPlainLine = this._IsPlainLine(vtx)
-            const lineType = this._GetLineType(entity, vtx, blockCtx)
-            if (isPlainLine !== curPlainLine ||
-                /* Line type is accounted for plain lines only. */
-                (curPlainLine && lineType !== curLineType)) {
-
-                yield* CommitSegment(vIdx)
-            }
+        }
+        const ribbon = this._BuildRibbonGeometry(path)
+        if (ribbon) {
+            yield new Entity({type: Entity.Type.TRIANGLES, vertices: ribbon.vertices,
+                              indices: ribbon.indices, layer, color})
         }
     }
 
@@ -2895,7 +3309,7 @@ export class DxfScene {
         }
         const key = new BatchingKey(entity.layer, blockCtx?.name,
                                     BatchingKey.GeometryType.INDEXED_TRIANGLES,
-                                    entity.color, 0)
+                                    entity.color, 0, entity.text)
         const batch = this._GetBatch(key)
         /* A large solid hatch may exceed the chunk limit. */
         for (const triChunk of entity._IterateTriangleChunks()) {
@@ -2918,14 +3332,22 @@ export class DxfScene {
      *  which are resolved on block instantiation.
      */
     _GetEntityColor(entity, blockCtx = null) {
+        /* TrueColor (group 420) overrides the ACI value of group 62, which is often still
+         * written as 256 (ByLayer) or 0 (ByBlock) next to it. Letting the ACI branch decide
+         * would paint such an entity with its layer color instead of the explicit TrueColor.
+         */
+        if (entity.trueColor !== undefined && entity.trueColor !== null) {
+            return entity.trueColor
+        }
         let color = ColorCode.BY_LAYER
         if (entity.colorIndex === 0) {
             color = ColorCode.BY_BLOCK
         } else if (entity.colorIndex === 256) {
             /* Resolve color instantly if the entity has layer assigned, otherwise the layer is
-             * is taken from `INSERT` layer when rendering.
+             * is taken from `INSERT` layer when rendering. An entity on layer "0" inside a block
+             * definition takes the layer of the INSERT, so it must stay BY_LAYER.
              */
-            if (entity.hasOwnProperty("layer")) {
+            if (entity.hasOwnProperty("layer") && !(blockCtx && entity.layer === "0")) {
                 const layer = this.layers.get(entity.layer)
                 if (layer) {
                     return layer.color
@@ -2963,6 +3385,12 @@ export class DxfScene {
     /** @returns {?string} Layer name, null for block entity. */
     _GetEntityLayer(entity, blockCtx = null) {
         if (entity.hasOwnProperty("layer") && entity.layer != null) {
+            /* Layer "0" inside a block definition is special in AutoCAD: its entities appear on the
+             * layer of the INSERT (and take its color and visibility), not on layer 0 itself.
+             */
+            if (blockCtx && entity.layer === "0") {
+                return null
+            }
             return entity.layer
         }
         /* For block definition missing layer means taking layer from corresponding `INSERT` entity,
@@ -3624,7 +4052,7 @@ export class Entity {
      * @param {Boolean} params.shape true if closed shape.
      */
     constructor({type, vertices, indices = null, layer = null, color, lineType = 0,
-                 shape = false}) {
+                 shape = false, text = false}) {
         this.type = type
         this.vertices = vertices
         this.indices = indices
@@ -3632,6 +4060,8 @@ export class Entity {
         this.color = color
         this.lineType = lineType
         this.shape = shape
+        /* True for text glyph triangles, which are drawn above all other geometry. */
+        this.text = !!text
     }
 
     /** Check the entity can be written to a batch. A non-finite vertex would otherwise poison the

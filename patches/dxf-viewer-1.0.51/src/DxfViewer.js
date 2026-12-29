@@ -1066,6 +1066,12 @@ class Batch {
             throw new Error("Unexpected geometry type:" + this.key.geometryType)
         }
 
+        /* Every material has depthTest off, so what covers what is decided by draw order. Text
+         * glyph batches are given renderOrder 1 so they always land above lines, hatches and
+         * solids, whichever layer they are on.
+         */
+        const renderOrder = this.key.isText ? 1 : 0
+
         function CreateObject(vertices, indices) {
             const geometry = instanceBatch ?
                 new three.InstancedBufferGeometry() : new three.BufferGeometry()
@@ -1077,6 +1083,7 @@ class Batch {
             const obj = new objConstructor(geometry, material)
             obj.frustumCulled = false
             obj.matrixAutoUpdate = false
+            obj.renderOrder = renderOrder
             obj._dxfViewerLayer = layer
             return obj
         }
