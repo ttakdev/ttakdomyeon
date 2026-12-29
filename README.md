@@ -6,7 +6,7 @@
 - 🌐 웹에서 바로 열기: **https://ttakdev.github.io/ttakdomyeon/**
 - 💻 소스 코드: **https://github.com/ttakdev/ttakdomyeon**
 
-한국 현장(반도체·케미컬 배관 등)에서 쓰기 좋게 만든 1단계 MVP에, **기기 내부 보관함(최근 연 파일·즐겨찾기·마지막 시점/레이어/배경 기억)** 과 샘플 도면 여백·치수선 다듬기를 더한 2단계, 그리고 2026-12-29 **v2.1 긴급 수정(XCLIP·MINSERT·대형 도면 지연 인덱스·레이어 검색)** 과 **v2.2 표시 버그 5종 수정(미러 텍스트·글자 위/선 뒤·굵은 파란 대시 테두리·TrueColor/레이어0 색 상속·글자 폭 계수 41)** 을 반영했습니다.
+한국 현장(반도체·케미컬 배관 등)에서 쓰기 좋게 만든 1단계 MVP에, **기기 내부 보관함(최근 연 파일·즐겨찾기·마지막 시점/레이어/배경 기억)** 과 샘플 도면 여백·치수선 다듬기를 더한 2단계, 그리고 2026-12-29 **v2.1 긴급 수정(XCLIP·MINSERT·대형 도면 지연 인덱스·레이어 검색)** 과 **v2.2 표시 버그 5종 수정(미러 텍스트·글자 위/선 뒤·굵은 파란 대시 테두리·TrueColor/레이어0 색 상속·글자 폭 계수 41)** · **v2.3 그리기 계층(회색 배경 글자 위에 흰/유채색 글자·선) 과 미러 블록 내부 TEXT 인스턴스별 보정** 을 반영했습니다.
 같은 `dist/`를 나중에 **Capacitor**로 감싸 Android 앱(`com.ttakdev.ttakdomyeon`)으로 낼 수 있는 구조입니다.
 
 ---
@@ -18,7 +18,7 @@
 | 파일 열기 | `.dwg` / `.dxf` (버튼·드래그&드롭), 오류 시 친절한 한국어 안내 |
 | 기기 보관함 | 연 도면을 **이 기기 브라우저(IndexedDB)에만** 자동 저장 — 최근 연 파일 · ★ 즐겨찾기 · 도면별 마지막 시점/레이어/배경 기억, 즐겨찾기는 목록 상단 고정. 서버 전송 0, 최대 10개 · 총 500MB · 파일당 150MB |
 | DWG 파싱 | `@mlightcad/libredwg-web` (GNU LibreDWG **WebAssembly**) — Web Worker 안에서 DWG → DXF 변환 |
-| DXF 렌더 | `dxf-viewer` + `three.js` (WebGL) — 한 손가락 이동, 두 손가락 핀치 줌, 마우스 휠 줌, `맞춤` 버튼(도면 둘레 약 8% 여백). **v2.1: XCLIP(SPATIAL_FILTER) 클리핑 · MINSERT 배열 · 60=1 숨김/동결 레이어 필터** 를 패치로 지원. **v2.2: 글자 항상 맨 위 · 미러 텍스트 바로 세움(TEXT/ATTRIB 71 플래그·OCS 음수 법선) · 굵은 폴리라인 리본(40/41/43) · LTYPE 대시 · TrueColor 우선/블록 레이어0 → INSERT 레이어 색 상속 · ATTRIB 글자 폭 계수(41)**
+| DXF 렌더 | `dxf-viewer` + `three.js` (WebGL) — 한 손가락 이동, 두 손가락 핀치 줌, 마우스 휠 줌, `맞춤` 버튼(도면 둘레 약 8% 여백). **v2.1: XCLIP(SPATIAL_FILTER) 클리핑 · MINSERT 배열 · 60=1 숨김/동결 레이어 필터** 를 패치로 지원. **v2.2: 글자 항상 맨 위 · 미러 텍스트 바로 세움(TEXT/ATTRIB 71 플래그·OCS 음수 법선) · 굵은 폴리라인 리본(40/41/43) · LTYPE 대시 · TrueColor 우선/블록 레이어0 → INSERT 레이어 색 상속 · ATTRIB 글자 폭 계수(41)**. **v2.3: 그리기 계층(중립 채움 < 회색 배경 글자 < 선·유채색 채움 < 흰 글자 < 유채색 글자) · 미러 블록(최상위 INSERT 음수 스케일·반전 OCS·중첩 미러) 안 TEXT/ATTRIB 인스턴스별 바로 세움** |
 | 한글 인코딩 | UTF-8(엄격 검출) → `$DWGCODEPAGE`(ANSI_949 등) → euc-kr(CP949) 자동 판별. 번들 TTF(나눔고딕 Bold + Liberation Sans)로 렌더 |
 | 내장 샘플 | `배관 평면 샘플` DXF — 한글 라벨·치수·5개 레이어(배관·플랜지·치수·문자·중심선). `1,580` 세로 치수 숫자와 치수선을 분리해 겹침 없이 표기 |
 | 레이어 | 시트에서 레이어별 ON/OFF + 전체 켜기/끄기. **v2.1: 레이어 이름 검색 + `검색 결과만 켜기/끄기`**(135개 레이어 대응), DXF에서 꺼진 레이어(62<0)는 기본 숨김 |
@@ -87,7 +87,7 @@ npm run verify    # dist/ 실측 E2E (Playwright headless Chromium + 내장 HTTP
 - 샘플 도면을 고치면 `npm run sample` → `npm run build`.
 - PWA 아이콘은 `npm run icons` (Python Pillow, `scripts/make-icons.py`).
 - `npm run verify` 준비물: `npx playwright install chromium` (또는 `--with-deps`, root 환경). `test-fixtures/*.dwg`가 없으면 DWG 검증 5개는 자동으로 건너뜁니다.
-- `npm run verify` 는 시작할 때 `scripts/gen-stress-dxf.mjs` 로 재현 픽스처(`test-fixtures/xclip-basic.dxf`, `test-fixtures/stress-135layers.dxf`, `test-fixtures/v22-display.dxf`)를 새로 만듭니다. `v22-display.dxf` 는 v2.2 표시 버그 5종(미러 텍스트·글자 위/선 뒤·굵은 파란 대시 테두리·TrueColor/레이어0 색·글자 폭 계수)을 모두 익명 도형으로 재현한 검증 전용 도면입니다. `node scripts/gen-stress-dxf.mjs --big` 은 성능 실측용 31.8MB·23만 엔티티 변형(`stress-270k.dxf`)도 만듭니다(모두 `.gitignore` 대상, 커밋 안 함).
+- `npm run verify` 는 시작할 때 `scripts/gen-stress-dxf.mjs` 로 재현 픽스처(`test-fixtures/xclip-basic.dxf`, `test-fixtures/stress-135layers.dxf`, `test-fixtures/v22-display.dxf`, `test-fixtures/v23-display.dxf`)를 새로 만듭니다. `v23-display.dxf` 는 v2.3 3종(회색 배경 글자 가림·텍스트 높이 스케일 감사·미러 블록 내부 TEXT)을 익명 도형으로 재현한 검증 전용 도면입니다. `v22-display.dxf` 는 v2.2 표시 버그 5종(미러 텍스트·글자 위/선 뒤·굵은 파란 대시 테두리·TrueColor/레이어0 색·글자 폭 계수)을 모두 익명 도형으로 재현한 검증 전용 도면입니다. `node scripts/gen-stress-dxf.mjs --big` 은 성능 실측용 31.8MB·23만 엔티티 변형(`stress-270k.dxf`)도 만듭니다(모두 `.gitignore` 대상, 커밋 안 함).
 
 ---
 
@@ -111,13 +111,13 @@ ttakdomyeon/
 │  ├─ fonts/                   원본 TTF (public으로 복사됨)
 │  └─ licenses/OFL-1.1.txt
 ├─ patches/
-│  ├─ dxf-viewer-1.0.51/       dxf-viewer 원본 수정 파일(MPL-2.0 고지용 소스) — v2.2 기준 src/ 12개 파일(BatchingKey·DxfScene·DxfViewer·TextRenderer·index.d.ts·parser 7개)
+│  ├─ dxf-viewer-1.0.51/       dxf-viewer 원본 수정 파일(MPL-2.0 고지용 소스) — v2.3 기준 src/ 12개 파일(BatchingKey·DxfScene·DxfViewer·TextRenderer·index.d.ts·parser 7개)
 │  └─ dxf-viewer-1.0.51.diff   사람이 읽는 unified diff
 ├─ scripts/
 │  ├─ apply-patches.mjs        위 패치를 node_modules/dxf-viewer 로 복사(postinstall·build 전)
 │  ├─ prepare-assets.mjs       자산 복사·생성
 │  ├─ gen-sample-dxf.mjs       내장 샘플 배관 평면 DXF 생성기
-│  ├─ gen-stress-dxf.mjs       재현 픽스처(XCLIP·MINSERT·135레이어·수만 엔티티 + v2.2 표시 버그 5종) 생성기
+│  ├─ gen-stress-dxf.mjs       재현 픽스처(XCLIP·MINSERT·135레이어·수만 엔티티 + v2.2 표시 버그 5종 + v2.3 그리기 계층·높이 감사·미러 블록) 생성기
 │  ├─ postbuild-sw.mjs         dist/sw.js 프리캐시 Service Worker 생성
 │  └─ make-icons.py            PWA 아이콘 생성
 ├─ src/
@@ -142,7 +142,7 @@ ttakdomyeon/
 │     ├─ Sheet.tsx  LayersSheet.tsx  SearchSheet.tsx  Modal.tsx  InfoModal.tsx
 │     ├─ Promo.tsx             딱공수 ① 미니 배너 · ② 초슬림 바 · ③ 정보 카드 · 소개 팝업 · 스토어 안내
 │     └─ Icons.tsx
-├─ e2e/verify.mjs              165개 체크 실측 스크립트
+├─ e2e/verify.mjs              176개 체크 실측 스크립트
 ├─ test-fixtures/              공개 테스트 DWG 3종 + EUC-KR DXF + 잘못된 파일 + 생성 픽스처(xclip-basic·stress-135layers·v22-display, e2e용·gitignored·dist 미포함)
 ├─ LICENSE                     GPL-3.0 전문
 ├─ THIRD-PARTY-NOTICES.md
@@ -215,7 +215,7 @@ npx cap open android     # Android Studio에서 APK/AAB 빌드
 
 - **SHX 폰트 미지원**: DXF의 TXT/SHX 스타일은 무시되고 번들 TTF(나눔고딕 Bold → Liberation Sans 순 fallback)로 대체 렌더됩니다.
   글꼴에 없는 글자는 대체 문자로 그려지고 경고(토스트/콘솔 warn)만 남습니다. 한글 11,172자(나눔고딕)는 모두 포함, 그리스 문자(Φ 등)는 Liberation Sans가 보완합니다.
-- **dxf-viewer 자체 한계**: 선 굵기(lineweight)·투명도 미지원, 텍스트 스타일(굵기·폭·MTEXT 인라인 폰트)·고급 해치 옵션 미지원, Paper space/레이아웃/뷰포트 미지원. **v2.2**: LINE·POLYLINE·ARC·CIRCLE·ELLIPSE 의 LTYPE 대시와 폴리라인 폭(40/41/43)은 지원하지만 선 굵기(370)·문자 포함 복합 LTYPE·MTEXT 배경 마스크·WIPEOUT 은 미지원.
+- **dxf-viewer 자체 한계**: 선 굵기(lineweight)·투명도 미지원, 텍스트 스타일(굵기·폭·MTEXT 인라인 폰트)·고급 해치 옵션 미지원, Paper space/레이아웃/뷰포트 미지원. **v2.2**: LINE·POLYLINE·ARC·CIRCLE·ELLIPSE 의 LTYPE 대시와 폴리라인 폭(40/41/43)은 지원하지만 선 굵기(370)·문자 포함 복합 LTYPE·MTEXT 배경 마스크·WIPEOUT 은 미지원. **v2.3**: 그리기 순서는 색 분류 기반 고정 계층이다(회색 글자는 모든 선 아래). 미러 블록 안 **MTEXT** 는 바로 세우지 않고 그대로 미러된다(TEXT/ATTRIB 만 인스턴스별 보정).
 - **미지원/미검증 엔티티**: XREF, IMAGE/OLE, 3D 솔리드·ACIS(REGION/3DSOLID), 일부 동적 블록. DIMENSION은 선형 치수 위주로만 렌더.
 - **한글 실무 DWG 미검증**: DWG 변환은 공개 테스트 DWG 3종으로 검증했고(아래 표), 한글 텍스트는 DXF(UTF-8·CP949)로 검증했습니다. R2000(ANSI_949) 또는 R2007+ 유니코드 **한글 DWG 실물 도면**으로 추가 확인이 필요합니다.
 - **대형 도면(v2.1)**: 파싱·장면 준비는 워커에서 하고, 스냅/문자 인덱스는 측정·검색을 처음 쓸 때만 원본 DXF 바이트에서 만든다(23만 엔티티 기준 스냅 ~0.4초 · 문자 ~0.2초, PC/헤드리스 실측). 그래도 20MB급 DWG는 DXF로 바꾸면 수십~수백 MB이고 **장면 업로드·렌더 비용은 GPU 성능에 좌우**되므로, 어떤 도면이든 브라우저 탭 메모리 한도에 종속됩니다. 모바일 DPR 3에서는 렌더러 픽셀 비율을 도면 크기에 따라 2(소형) / 1.25(6만 엔티티 초과)로 제한합니다.
@@ -230,6 +230,22 @@ npx cap open android     # Android Studio에서 APK/AAB 빌드
 - **보관함 한계**: 브라우저 사이트 데이터를 지우거나 시크릿 모드로 쓰면 저장본이 사라지고, 기기·브라우저를 바꾸면 이어지지 않습니다(서버 전송 0 원칙의 대가).
   즐겨찾기 10개가 가득 차면 새 도면은 자동 저장되지 않으며, 저장 공간(브라우저 할당량)이 부족하면 한국어 안내만 표시되고 보관함에는 추가되지 않습니다.
   화면 비율이 다른 기기에서는 복원된 카메라의 세로 범위가 현재 화면 비율에 맞춰 다시 계산됩니다.
+
+---
+
+## v2.3 그리기 계층 · 미러 블록 내부 TEXT 인스턴스별 보정 (2026-12-29)
+
+v2.2 배포 뒤 현장 스크린샷에서 **거대한 회색 글자(큰 라벨 텍스트)가 흰색·유채색 글자와 마젠타·빨강·흰색 배관/심볼을 덮고**, 하단 노란 `L:500 (...)` 텍스트가 여전히 뒤집혀 보이는 증상 3가지를 `dxf-viewer` v1.0.51 소스에서 원인별로 수정했습니다. 원본 21MB DWG 와 현장 캡처는 작업 환경에 없어 **익명 재현 픽스처 `test-fixtures/v23-display.dxf`**(`ZONE 00`·`PS-00-001`·`TAG 7`·`C-MIR` 등)로 검증했습니다.
+
+| # | 증상 | ① 실제 원인 (`dxf-viewer` v1.0.51 + 앱) | ② 수정 | ③ 남은 한계 |
+| --- | --- | --- | --- | --- |
+| 1 | 거대한 회색 글자가 흰색·유채색 글자와 도면 선·심볼을 덮어 가림 | v2.2 의 `isText → renderOrder=1` 은 **동작하지 않았다** — 렌더러가 `sortObjects=false` 라 three.js 가 `renderOrder` 정렬을 하지 않고 `scene.children` 추가 순서가 곧 그리기 순서다. 배치 순서는 레이어 이름 → 블록 → 종류 → 색 순이라, 늦게 정렬되는 레이어의 큰 회색 글자 배치가 흰/유채색 글자·선 배치보다 나중에 그려져 그 위에 덮였다(v2.2 검증은 픽스처 레이어 이름이 우연히 유리해 통과함) | 씬 자식 순서를 5단계 그리기 계층으로 한 번 재배열(`DxfViewer._ApplyDrawOrder()`, 안정 정렬): **0 중립(흰·회색) 해치/솔리드/선폭 리본 < 1 회색 배경 글자(무채색 중간회색 ACI 8/9 등) < 2 선·점·유채색 채움(흰색·유채색 모두) < 3 흰/밝은 무채색 글자 < 4 유채색 글자**. `renderOrder` 는 진단용으로 tier 값을 유지 | 고정 계층이라 원 도면의 엔티티 생성 순서(`SORTENTS`)는 따르지 않는다. 중간회색 글자는 크기와 무관하게 배경 글자로 분류돼 모든 선·채움 위(단, 흰/유채색 글자 아래)에 온다. `MTEXT` 배경 마스크·`WIPEOUT` 미지원은 그대로 |
+| 2 | 회색 글자가 화면을 덮을 만큼 거대하게 보임 — 도면 자체의 큰 높이인지 스케일 중복 버그인지 판별 | **스케일 중복 버그 없음.** `TEXT`/`ATTRIB`/`MTEXT` 높이(40)는 각각 한 번만 사용되고(블록 TEXT·MTEXT 는 INSERT 변환에서 정확히 1회, ATTRIB 높이는 AutoCAD 가 이미 스케일을 반영해 저장하므로 그대로 사용), 중첩 INSERT(×10×2=20×)도 곱셈 1회씩만 적용됨을 픽스처로 확인했다. 도면 자체의 큰 글자(현장 도면의 치수·라벨 텍스트 높이)가 원인이며, 문제는 **가리는 순서**(#1)였다 | (수정 없음 — 코드 감사·검증으로 중복 스케일 부재 확인) `v23-display.dxf` 높이 감사 체크: 평문 TEXT 100 ≡ MTEXT 100 · 블록 TEXT ×25 → 25.00× · MTEXT 블록 ×25 → 25.00× · 중첩 블록 ×10·×2 → 20.00× · ATTRIB(INSERT ×50) → 1.00× | 원본 21MB DWG 로는 실물 글자 높이를 직접 확인하지 못했다(익명 픽스처로 파이프라인만 검증). 도면 자체가 큰 글자를 쓴 경우라 크기를 줄이려면 해당 레이어를 레이어 시트에서 끄는 것이 정답 |
+| 3 | 하단 노란 `L:500 (...)` 텍스트가 여전히 뒤집혀 보임 | v2.2 의 `ReadableTextMirrorFix()` 는 **블록 정의 내부** TEXT 를 만들 때의 컨텍스트 변환만 보고, 최상위 INSERT 의 변환(음수 스케일·반전 OCS(0,0,-1))은 보지 못했다. 블록 정의 배치는 인스턴스끼리 공유하므로 미러된 인스턴스 하나만 글자를 따로 접을 수 없었다 | 미러된 최상위 INSERT(`det < 0`) 이고 블록에 TEXT/ATTRIB 가 있으면 인스턴스별로 블록을 따로 분해(`DxfScene._ProcessMirroredInsertInstance()`) — 분해 컨텍스트 변환으로 최종 행렬을 넘겨 `ReadableTextMirrorFix()` 가 인스턴스마다 바로 세우게 하고, 결과 배치는 평탄화 블록처럼 최상위 배치로 기록. 비텍스트 지오메트리는 그대로 미러, 미러가 아닌 인스턴스는 기존 공유 배치 경로 유지 | 블록 안 **MTEXT** 는 미러 보정 대상이 아니고(TEXT/ATTRIB 만), 미러된 인스턴스는 공유 배치 대신 개별 평탄화되므로 미러 인스턴스가 매우 많은 도면에서는 장면 크기가 늘 수 있다. 현재 픽스처 기준 4개 미러 인스턴스(X 미러·Y 미러·중첩 미러·반전 OCS) 모두 기준 TEXT 와 정점 분포 일치(뒤집힘 0) |
+
+- `scripts/gen-stress-dxf.mjs` 에 **`v23-display.dxf`**(익명: `ZONE 00`·`PS-00-001`·`TAG 7`·`B-*`·`C-MIR`·`C-WRAP`) 생성 추가 — 매 `npm run verify` 때 재생성.
+- `e2e/verify.mjs` v2.3 신규 11개 체크: 그리기 계층 tier·트래버스 순서 단조 / **실제 캔버스 픽셀**로 늦은 레이어의 회색 큰 글자 위에 흰 글자(14104 vs 회색 7876)·노란 글자(10413 vs 6683)·마젠타 리본(열 충전율 1.0)이 이김 · 회색 글자 자체는 유지 / 텍스트 높이 감사 5종(±2% 이내) / 미러 블록 내부 TEXT 4개 인스턴스 정점 분포 일치·뒤집힘 0 · 비텍스트 선은 그대로 미러. 검수 캡처: `downloads/ttakdomyeon-v23-layer-order.png`, `ttakdomyeon-v23-text-scale.png`, `ttakdomyeon-v23-mirror-block-text.png`
+- **v2.2 체크 문구·기대값 갱신**: `renderOrder===1` 로 글자 배치를 찾던 곳을 새 플래그(`_dxfViewerText`)로 변경(계층 도입으로 글자 renderOrder 가 1~4로 나뉨).
 
 ---
 
@@ -302,7 +318,12 @@ npx cap open android     # Android Studio에서 APK/AAB 빌드
 
 ---
 
-## 검증 결과 (2026-12-29 v2.2, `npm run verify`)
+## 검증 결과 (2026-12-29 v2.3, `npm run verify`)
+
+- **v2.3: 176 / 176 체크 통과** (v2.2 165개 그대로 + 신규 11개), 콘솔 에러 0 · 페이지 에러 0 · 실패 요청 0 · HTTP 4xx/5xx 0 · 외부 도메인 요청 0 · POST/PUT 0
+- v2.3 신규 11개: `v23-display.dxf` 로 그리기 계층(0 채움 < 1 회색 글자 < 2 선·유채색 < 3 흰 글자 < 4 유채색 글자)·traverse 단조 / 픽셀 — 흰 글자 14104 > 회색 7876 · 노랑 10413 > 회색 6683 · 마젠타 리본 열 충전율 1.0 · 회색 90008 유지 / 텍스트 높이 감사(평문 104.7 · MTEXT 1.00× · 블록 TEXT 25.00× · MTEXT 25.00× · 중첩 20.00× · ATTRIB 1.00×) / 미러 블록 TEXT 4개 인스턴스 match 1.0·flip 0 · 비텍스트 선 4개 미러 위치 유지. 검수 캡처: `downloads/ttakdomyeon-v23-layer-order.png`, `ttakdomyeon-v23-text-scale.png`, `ttakdomyeon-v23-mirror-block-text.png`
+
+### v2.2 검증 (참고)
 
 - **165 / 165 체크 통과**, 콘솔 에러 0 · 페이지 에러 0 · 실패 요청 0 · HTTP 4xx/5xx 0 · 외부 도메인 요청 0 · POST/PUT 0
 - v2.2 신규 16개: `v22-display.dxf` 로 미러 텍스트(TEXT+ATTRIB, OCS(0,0,-1)·회전180·71=4) 정점 분포 일치(1530개 중 1519 일치·뒤집힘 0) / **캔버스 픽셀 샘플링** — 가로·세로 회색 띠(폭 120) 안 흰 글자 픽셀(11311·540) vs 대조군 흰 0 · 레이어 OFF 시 회색 24406→233 · 굵은 파란 테두리 두께 11px·대시 충전율 0.785·리본 정점 ±40 · 가변폭 300→30 / TrueColor(420) 우선 빨강·초록·회색 대조군 + 블록 레이어0 INSERT 색 상속 빨강(재질·픽셀) / ATTRIB·TEXT 폭 계수 41 비율 0.65·높이 1.0. 검수 캡처: `downloads/ttakdomyeon-v22-text-over-line.png`, `ttakdomyeon-v22-blue-border.png`, `ttakdomyeon-v22-colors.png`

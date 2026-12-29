@@ -296,6 +296,8 @@ export class DxfViewer {
             this._LoadBatch(scene, batch)
         }
 
+        this._ApplyDrawOrder()
+
         this._Emit("loaded")
 
         if (scene.bounds) {
@@ -631,6 +633,20 @@ export class DxfViewer {
         this.SetSize(Math.floor(entry.contentRect.width), Math.floor(entry.contentRect.height))
     }
 
+    /** Put the scene objects in paint order (see DrawTier). The renderer keeps sortObjects off,
+     * so the order in which objects appear in `scene.children` is the paint order; `renderOrder`
+     * is only kept as a mirror of the tier for diagnostics.
+     */
+    _ApplyDrawOrder() {
+        const children = this.scene.children
+        const order = children.map((obj, index) => ({obj, index, tier: obj._dxfViewerTier ?? 0}))
+        order.sort((a, b) => a.tier - b.tier || a.index - b.index)
+        children.length = 0
+        for (const entry of order) {
+            children.push(entry.obj)
+        }
+    }
+
     _LoadBatch(scene, batch) {
         if (batch.key.blockName !== null &&
             batch.key.geometryType !== BatchingKey.GeometryType.BLOCK_INSTANCE &&
@@ -942,6 +958,61 @@ const InstanceType = Object.freeze({
     MAX: 3
 })
 
+/** Paint order of the scene objects. The renderer draws in `scene.children` order (sortObjects is
+ * off), so _ApplyDrawOrder() sorts the children by these tiers after loading.
+ */
+const DrawTier = Object.freeze({
+    /** Neutral hatches, solid fills and wide-line ribbons: the drawing background. */
+    FILL: 0,
+    /** Achromatic mid-grey text (ACI 8 / 9 and other grey TrueColor): background labels. */
+    GRAY_TEXT: 1,
+    /** Line work — lines, points and colored fills — in every color, white included. */
+    LINEWORK: 2,
+    /** White / bright neutral text. */
+    TEXT: 3,
+    /** Text carrying a hue (yellow, red, cyan, magenta, green, ...). */
+    COLOR_TEXT: 4
+})
+
+/** Whether an RGB value has no hue (its channels are within a small tolerance). */
+function IsAchromaticColor(color) {
+    const r = (color >> 16) & 0xff, g = (color >> 8) & 0xff, b = color & 0xff
+    return Math.max(r, g, b) - Math.min(r, g, b) <= 24
+}
+
+/** Whether a color is an achromatic mid-grey (neither white nor near-black). */
+function IsBackgroundGray(color) {
+    if (!IsAchromaticColor(color)) {
+        return false
+    }
+    const max = Math.max((color >> 16) & 0xff, (color >> 8) & 0xff, color & 0xff)
+    return max >= 48 && max < 224
+}
+
+/** Paint tier of one batch object.
+ *
+ * @param {boolean} isText True for glyph geometry.
+ * @param {number} color RGB value as the drawing specifies it (before contrast correction).
+ * @param {number} geometryType One of BatchingKey.GeometryType.
+ * @returns {number} One of DrawTier.
+ */
+function ClassifyDrawTier(isText, color, geometryType) {
+    const valid = Number.isInteger(color) && color >= 0 && color <= 0xffffff
+    const achromatic = !valid || IsAchromaticColor(color)
+    if (isText) {
+        if (!achromatic) {
+            return DrawTier.COLOR_TEXT
+        }
+        return valid && IsBackgroundGray(color) ? DrawTier.GRAY_TEXT : DrawTier.TEXT
+    }
+    const isFill = geometryType === BatchingKey.GeometryType.TRIANGLES ||
+                   geometryType === BatchingKey.GeometryType.INDEXED_TRIANGLES
+    /* Neutral fills stay at the bottom; line work and colored fills go above grey background
+     * text so pipes, symbols and dimension lines are not covered by those labels.
+     */
+    return isFill && achromatic ? DrawTier.FILL : DrawTier.LINEWORK
+}
+
 class Batch {
     /**
      * @param {DxfViewer} viewer
@@ -1066,11 +1137,14 @@ class Batch {
             throw new Error("Unexpected geometry type:" + this.key.geometryType)
         }
 
-        /* Every material has depthTest off, so what covers what is decided by draw order. Text
-         * glyph batches are given renderOrder 1 so they always land above lines, hatches and
-         * solids, whichever layer they are on.
+        /* Every material has depthTest off, so what covers what is decided by draw order. The
+         * objects are laid out in DrawTier order by _ApplyDrawOrder(): neutral fills, grey
+         * background text, line work (lines, points, colored fills), normal text and colored text.
+         * This keeps grey background labels from covering colored or white text and line work,
+         * and keeps white and colored text above all lines.
          */
-        const renderOrder = this.key.isText ? 1 : 0
+        const tier = ClassifyDrawTier(this.key.isText, color, this.key.geometryType)
+        const isText = this.key.isText
 
         function CreateObject(vertices, indices) {
             const geometry = instanceBatch ?
@@ -1083,8 +1157,10 @@ class Batch {
             const obj = new objConstructor(geometry, material)
             obj.frustumCulled = false
             obj.matrixAutoUpdate = false
-            obj.renderOrder = renderOrder
+            obj.renderOrder = tier
             obj._dxfViewerLayer = layer
+            obj._dxfViewerTier = tier
+            obj._dxfViewerText = isText
             return obj
         }
 

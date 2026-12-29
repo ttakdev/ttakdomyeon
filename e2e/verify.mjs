@@ -1504,6 +1504,8 @@ const bucket = { consoleErrors: [], consoleWarnings: [], pageErrors: [], failedR
         kind: obj.isMesh ? 'mesh' : obj.isLineSegments ? 'lines' : obj.isPoints ? 'points' : 'other',
         layer: obj._dxfViewerLayer?.name ?? null,
         renderOrder: obj.renderOrder ?? 0,
+        tier: obj._dxfViewerTier ?? 0,
+        isText: !!obj._dxfViewerText,
         color: obj.material?.uniforms?.color?.value?.getHexString?.() ?? null,
         indexed: !!g.index,
         count: pos.count,
@@ -1514,7 +1516,7 @@ const bucket = { consoleErrors: [], consoleWarnings: [], pageErrors: [], failedR
     return { objs }
   })
   const objs = sceneInfo.objs
-  const textObjs = objs.filter((o) => o.renderOrder === 1)
+  const textObjs = objs.filter((o) => o.isText)
 
   // ---- (1) 미러 텍스트: OCS(0,0,-1)+회전180+71=4 (TEXT·ATTRIB)가 바로 선다 ------
   const refBatch = textObjs.find((o) => o.layer === 'V22-REF')
@@ -1768,6 +1770,258 @@ print(json.dumps(res))
     ratioT > 0.60 && ratioT < 0.70 && ht > 0.95 && ht < 1.05,
     JSON.stringify({ ratio: +ratioT.toFixed(3), heightRatio: +ht.toFixed(3), w065: +(rT65?.w ?? 0).toFixed(1), w100: +(rT10?.w ?? 0).toFixed(1) })
   )
+
+  await ctx.close()
+}
+
+// ===========================================================================
+// 4.7) v2.3 픽스처: 그리기 계층(회색 배경 글자 위에 흰/유채색 글자·선) · 텍스트 높이 감사 ·
+//      미러 블록 내부 TEXT 인스턴스별 보정
+// ===========================================================================
+{
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 })
+  const page = await ctx.newPage()
+  wire(page, bucket, 'v23-display')
+  await page.goto(BASE, { waitUntil: 'load' })
+  await page.waitForSelector('[data-testid="empty-state"]', { timeout: 20000 })
+  await page.locator('[data-testid="file-input"]').setInputFiles(path.join(FIX, 'v23-display.dxf'))
+  await waitLoaded(page)
+
+  const metaV = await page.evaluate(() => window.__ttakdomyeon.getMeta())
+  check(
+    'v2.3 픽스처 로드: 엔티티 18 · 문자 7',
+    metaV && metaV.fileName === 'v23-display.dxf' && metaV.entityCount === 18 && metaV.textCount === 7,
+    JSON.stringify({ ent: metaV?.entityCount, txt: metaV?.textCount })
+  )
+
+  // 씬 객체 목록 — traverse(그리기) 순서 order · tier · 정점(세계좌표 = 정점 + origin)
+  const sceneInfo = await page.evaluate(() => {
+    const v = window.__ttakdomyeon.getViewer()
+    const o = v.GetOrigin()
+    const objs = []
+    let order = 0
+    v.GetScene().traverse((obj) => {
+      const g = obj.geometry
+      if (!g || !g.attributes || !g.attributes.position) return
+      const pos = g.attributes.position
+      const verts = []
+      let minX = 1e18, maxX = -1e18, minY = 1e18, maxY = -1e18
+      for (let k = 0; k < pos.count; k++) {
+        const x = pos.getX(k) + o.x, y = pos.getY(k) + o.y
+        verts.push([x, y])
+        if (x < minX) minX = x
+        if (x > maxX) maxX = x
+        if (y < minY) minY = y
+        if (y > maxY) maxY = y
+      }
+      objs.push({
+        order: order++,
+        kind: obj.isMesh ? 'mesh' : obj.isLineSegments ? 'lines' : obj.isPoints ? 'points' : 'other',
+        layer: obj._dxfViewerLayer?.name ?? null,
+        tier: obj._dxfViewerTier ?? 0,
+        isText: !!obj._dxfViewerText,
+        color: obj.material?.uniforms?.color?.value?.getHexString?.() ?? null,
+        count: pos.count,
+        minX, maxX, minY, maxY,
+        verts,
+      })
+    })
+    return objs
+  })
+  const objs = sceneInfo
+  const textObjs = objs.filter((o) => o.isText)
+
+  // ---- (A) 그리기 계층: 회색 배경 글자가 흰/유채색 글자·선을 덮지 않는다 -----------------
+  const grayText = objs.find((o) => o.layer === 'ZZ-GRAY' && o.isText)
+  const whiteText = objs.find((o) => o.layer === 'A0-WHITE' && o.isText)
+  const yelText = objs.find((o) => o.layer === 'A1-YEL' && o.isText)
+  const magRibbon = objs.find((o) => o.layer === 'A2-MAG' && !o.isText)
+  const fillRibbon = objs.find((o) => o.layer === 'A3-FILL' && !o.isText)
+  check(
+    'v2.3 그리기 계층: 중립 채움 0 < 회색 글자 1 < 선·유채색 2 < 흰 글자 3 < 유채색 글자 4',
+    fillRibbon?.tier === 0 && grayText?.tier === 1 && magRibbon?.tier === 2 && whiteText?.tier === 3 && yelText?.tier === 4 &&
+      fillRibbon.order < grayText.order && grayText.order < magRibbon.order && magRibbon.order < whiteText.order && whiteText.order < yelText.order,
+    JSON.stringify({ fill: fillRibbon?.tier, gray: grayText?.tier, mag: magRibbon?.tier, white: whiteText?.tier, yel: yelText?.tier,
+      order: [fillRibbon?.order, grayText?.order, magRibbon?.order, whiteText?.order, yelText?.order] })
+  )
+  const tierSeq = [...objs].sort((a, b) => a.order - b.order).map((o) => o.tier)
+  check(
+    'v2.3 씬 자식 순서: traverse 순서대로 tier가 내려가지 않는다',
+    tierSeq.every((t, i) => i === 0 || tierSeq[i - 1] <= t),
+    JSON.stringify(tierSeq)
+  )
+
+  await setWorldView(page, 2700, 750, 5400)
+  const ptsA = await page.evaluate(() => {
+    const v = window.__ttakdomyeon.getViewer()
+    const o = v.GetOrigin()
+    const P = (x, y) => v.SceneToCanvasCoord(x - o.x, y - o.y)
+    return {
+      whiteTL: P(700, 830), whiteBR: P(2570, 430),
+      yelTL: P(2900, 790), yelBR: P(4420, 373),
+      grayTL: P(300, 1264), grayBR: P(5364, 280),
+      magTL: P(100, 855), magBR: P(4000, 785),
+    }
+  })
+  const fileA = await shotViewerCanvas(page, 'v23-layer-order.png')
+  const pyA = `
+import json,sys
+import numpy as np
+from PIL import Image
+p=json.load(sys.stdin)
+im=np.asarray(Image.open(p['file']).convert('RGB')).astype(np.int32)
+H,W,_=im.shape
+def box(a,b):
+    x0,x1=sorted([a['x'],b['x']]); y0,y1=sorted([a['y'],b['y']])
+    x0,x1,y0,y1=[max(0,min(W,int(round(v)))) for v in (x0,x1,y0,y1)]
+    y0=min(y0,H); y1=min(y1,H)
+    return im[y0:y1,x0:x1]
+def stat(c):
+    r,g,b=c[...,0],c[...,1],c[...,2]
+    return {'px':int(c.shape[0]*c.shape[1]),
+            'white':int(((r>200)&(g>200)&(b>200)).sum()),
+            'grey':int(((r>90)&(r<185)&(abs(r-g)<25)&(abs(g-b)<25)).sum()),
+            'yellow':int(((r>170)&(g>170)&(b<120)).sum()),
+            'magenta':int(((r>170)&(b>170)&(g<120)).sum())}
+A=p['A']
+res={k: stat(box(A[k+'TL'],A[k+'BR'])) for k in ('white','yel','gray','mag')}
+c=box(A['magTL'],A['magBR']); r,g,b=c[...,0],c[...,1],c[...,2]
+res['magColFrac']=round(float(((r>170)&(b>170)&(g<120)).any(axis=0).mean()),3)
+print(json.dumps(res))
+`
+  const resA = runPyJson(pyA, { file: fileA, A: ptsA })
+  fs.copyFileSync(fileA, path.join(DL, 'ttakdomyeon-v23-layer-order.png'))
+  check(
+    'v2.3 픽셀: 회색 큰 글자(ZZ-GRAY, 늦은 레이어) 위에 흰 글자(PS-00-001)가 이긴다',
+    resA.white && resA.white.white > 11000 && resA.white.white > resA.white.grey,
+    JSON.stringify(resA.white)
+  )
+  check(
+    'v2.3 픽셀: 회색 큰 글자 위에 유채색 글자(노랑 TAG 7)가 이긴다',
+    resA.yel && resA.yel.yellow > 7000 && resA.yel.yellow > resA.yel.grey,
+    JSON.stringify(resA.yel)
+  )
+  check(
+    'v2.3 픽셀: 회색 큰 글자 위에 마젠타 선(굵은 리본)이 끊김 없이 지난다',
+    resA.mag && resA.mag.magenta > 10000 && resA.magColFrac > 0.95,
+    JSON.stringify({ magenta: resA.mag?.magenta, magColFrac: resA.magColFrac })
+  )
+  check(
+    'v2.3 픽셀: 회색 글자 자체는 배경으로 그대로 보인다(회색 픽셀 다수)',
+    resA.gray && resA.gray.grey > 40000,
+    JSON.stringify({ grey: resA.gray?.grey })
+  )
+
+  // ---- (B) 텍스트 높이·스케일 감사 -------------------------------------------------
+  //  평문 TEXT 'H' 높이 100 → 기준 높이 h0. 블록 TEXT/MTEXT ×스케일은 “딱 한 번”만 곱해져야 한다.
+  const bText = textObjs.find((o) => o.layer === 'B-TEXT')
+  const bTxt = textObjs.find((o) => o.layer === 'B-TXT')
+  const hOf = (verts) => { let a = 1e18, b = -1e18; for (const [, y] of verts) { if (y < a) a = y; if (y > b) b = y } return b - a }
+  const hPlain = bText ? hOf(bText.verts.filter(([x]) => x < 3000)) : 0
+  const hMtext = bText ? hOf(bText.verts.filter(([x]) => x > 5000)) : 0
+  const clustersByX = (verts, gap) => {
+    const s = [...verts].sort((a, b) => a[0] - b[0])
+    const groups = []
+    let cur = [s[0]]
+    for (let i = 1; i < s.length; i++) {
+      if (s[i][0] - cur[cur.length - 1][0] > gap) { groups.push(cur); cur = [s[i]] } else cur.push(s[i])
+    }
+    groups.push(cur)
+    return groups.map((g) => ({ minX: Math.min(...g.map(([x]) => x)), maxX: Math.max(...g.map(([x]) => x)), h: hOf(g), n: g.length }))
+  }
+  const bClusters = bTxt ? clustersByX(bTxt.verts, 240) : []
+  const nearCluster = (x0, x1) => bClusters.find((c) => c.minX >= x0 && c.maxX <= x1)
+  const cAttr = nearCluster(4400, 4700)
+  const cScl25 = nearCluster(900, 3000)
+  const cMt25 = nearCluster(9200, 11300)
+  const cNest20 = nearCluster(11900, 13600)
+  const rScl25 = cScl25 ? cScl25.h / hPlain : 0
+  const rMt25 = cMt25 ? cMt25.h / hPlain : 0
+  const rNest20 = cNest20 ? cNest20.h / hPlain : 0
+  const rAttr = cAttr ? cAttr.h / hPlain : 0
+  const rMtext = hPlain > 0 ? hMtext / hPlain : 0
+  check(
+    'v2.3 텍스트 높이 감사: 평문 TEXT ≡ MTEXT(100) · 블록 TEXT INSERT ×25 → 25.00× · MTEXT 블록 ×25 → 25.00× (중복 스케일 0)',
+    hPlain > 90 && rMtext > 0.95 && rMtext < 1.05 && rScl25 > 24.5 && rScl25 < 25.5 && rMt25 > 24.5 && rMt25 < 25.5,
+    JSON.stringify({ hPlain: +hPlain.toFixed(1), mtext: +rMtext.toFixed(3), scl25: +rScl25.toFixed(3), mt25: +rMt25.toFixed(3) })
+  )
+  check(
+    'v2.3 텍스트 높이 감사: 중첩 블록(×10 안쪽 · ×2 바깥) → 20.00× · ATTRIB 높이(40)는 INSERT 스케일 ×50 과 무관하게 1.00×',
+    rNest20 > 19.6 && rNest20 < 20.4 && rAttr > 0.95 && rAttr < 1.05,
+    JSON.stringify({ nest20: +rNest20.toFixed(3), attrib: +rAttr.toFixed(3) })
+  )
+
+  await setWorldView(page, 6800, 5200, 14500)
+  const fileB = await shotViewerCanvas(page, 'v23-text-scale.png')
+  fs.copyFileSync(fileB, path.join(DL, 'ttakdomyeon-v23-text-scale.png'))
+
+  // ---- (C) 미러 블록 내부 TEXT: 최상위 INSERT 음수 스케일·반전 OCS·중첩 미러 ------------------
+  const cTexts = textObjs.filter((o) => o.layer === 'C-LBL')
+  const cRef = cTexts.find((o) => o.count === 711 && o.minX < 3000 && o.minY < 3000)
+  const cBig = cTexts.find((o) => o.count === 2844)
+  const normPts = (arr) => {
+    let mx = 1e18, my = 1e18
+    for (const [x, y] of arr) { if (x < mx) mx = x; if (y < my) my = y }
+    return arr.map(([x, y]) => [x - mx, y - my])
+  }
+  const matchRatio = (A, B, tol = 0.05) => {
+    if (!A || !B || !A.length || !B.length) return 0
+    const bs = [...B].sort((p, q) => p[0] - q[0])
+    let hit = 0
+    for (const p of A) {
+      let lo = 0, hi = bs.length
+      while (lo < hi) { const m = (lo + hi) >> 1; if (bs[m][0] < p[0] - tol) lo = m + 1; else hi = m }
+      let ok = false
+      for (let i = lo; i < bs.length && bs[i][0] <= p[0] + tol; i++) {
+        if (Math.abs(bs[i][1] - p[1]) <= tol) { ok = true; break }
+      }
+      if (ok) hit++
+    }
+    return hit / A.length
+  }
+  const mirrorCases = cRef && cBig ? {
+    F102: { box: [2000, 4100, 14200, 14700], label: 'X 미러' },
+    F103: { box: [6900, 8600, 13500, 13800], label: 'Y 미러' },
+    F104: { box: [8000, 10100, 14200, 14700], label: '중첩 미러' },
+    F105: { box: [-600, 1100, 18200, 18500], label: '반전 OCS' },
+  } : {}
+  const cRes = {}
+  let cAllOk = !!cRef && !!cBig
+  for (const [key, c] of Object.entries(mirrorCases)) {
+    const [x0, x1, y0, y1] = c.box
+    const sub = cBig.verts.filter(([x, y]) => x >= x0 && x <= x1 && y >= y0 && y <= y1)
+    const A = normPts(cRef.verts), B = normPts(sub)
+    const match = sub.length === 711 ? matchRatio(A, B) : 0
+    let maxX = -1e18; for (const [x] of sub) if (x > maxX) maxX = x
+    const flipped = normPts(sub.map(([x, y]) => [maxX - x, y]))
+    const flipMatch = sub.length === 711 ? matchRatio(A, flipped) : 0
+    cRes[key] = { n: sub.length, match: +match.toFixed(3), flip: +flipMatch.toFixed(3) }
+    if (!(sub.length === 711 && match > 0.97 && flipMatch < 0.05)) cAllOk = false
+  }
+  check(
+    'v2.3 미러 블록 내부 TEXT: X 미러 · Y 미러 · 중첩 미러 · 반전 OCS 4개 인스턴스 모두 기준 TEXT와 같은 바로 선 정점 분포 (뒤집힘 0)',
+    cAllOk,
+    JSON.stringify(cRes)
+  )
+  // 비텍스트 지오메트리는 그대로 미러돼야 한다 (블록 내부 선 0..400 → 거울 위치)
+  const cLines = objs.find((o) => o.layer === 'C-LBL' && !o.isText && o.kind === 'lines' && o.count === 8)
+  const wantSegs = [
+    [[3600, 14000], [4000, 14000]],
+    [[7000, 14000], [7400, 14000]],
+    [[9600, 14000], [10000, 14000]],
+    [[600, 18000], [1000, 18000]],
+  ]
+  const hasPt = (pt) => !!cLines && cLines.verts.some(([x, y]) => Math.abs(x - pt[0]) < 0.05 && Math.abs(y - pt[1]) < 0.05)
+  const segOk = !!cLines && wantSegs.every((s) => hasPt(s[0]) && hasPt(s[1]))
+  check(
+    'v2.3 미러 블록 비텍스트 지오메트리(선 4개)는 그대로 거울 위치에 남는다',
+    segOk,
+    JSON.stringify({ count: cLines?.count ?? null, ok: wantSegs.map((s) => hasPt(s[0]) && hasPt(s[1])) })
+  )
+
+  await setWorldView(page, 4800, 16200, 11000)
+  const fileC = await shotViewerCanvas(page, 'v23-mirror-block-text.png')
+  fs.copyFileSync(fileC, path.join(DL, 'ttakdomyeon-v23-mirror-block-text.png'))
 
   await ctx.close()
 }

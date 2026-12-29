@@ -396,6 +396,13 @@ export class DxfScene {
         this.usedBlocks = new Set()
         this.numTopEntities = 0
         this.numTextEntities = 0
+        /* Blocks whose definition has single-line text (TEXT / ATTRIB) that needs a readable
+         * correction when an INSERT mirrors the block (det < 0). Indexed by Block object, filled
+         * lazily by _BlockNeedsMirrorBake().
+         */
+        this._mirrorTextCache = new Map()
+        /* Serial for the temporary block names used by _ProcessMirroredInsertInstance(). */
+        this._mirrorBlockSerial = 0
     }
 
     /** Build the scene from the provided parsed DXF.
@@ -2291,7 +2298,6 @@ export class DxfScene {
             return
         }
 
-        this.usedBlocks.add(entity.name)
         const layer = this._GetEntityLayer(entity, null)
         const color = this._GetEntityColor(entity, null)
         const lineType = this._GetLineType(entity, null, null)
@@ -2329,6 +2335,16 @@ export class DxfScene {
                     this._UpdateBounds(new Vector2(bounds.minX, bounds.maxY).applyMatrix3(transform))
                     this._UpdateBounds(new Vector2(bounds.maxX, bounds.minY).applyMatrix3(transform))
                 }
+                /* A mirrored placement (det < 0) turns the block's shared glyph geometry inside
+                 * out, and shared batches have no per-placement correction. When the block
+                 * carries single-line text, decompose this placement on its own so
+                 * ReadableTextMirrorFix() can see the mirror (see _ProcessMirroredInsertInstance).
+                 */
+                if (Det2(transform) < 0 && this._BlockNeedsMirrorBake(block)) {
+                    this._ProcessMirroredInsertInstance(block, entity, transform)
+                    continue
+                }
+                this.usedBlocks.add(entity.name)
                 const matrix = new Matrix3().copy(transform)
                 MatrixTranslate(matrix, -this.origin.x, -this.origin.y)
                 //XXX grid instancing not supported yet
@@ -2367,6 +2383,101 @@ export class DxfScene {
                                     blockBatch.key.isText)
         const batch = this._GetBatch(key)
         batch.Merge(blockBatch, transform)
+    }
+
+    /** Whether the block definition (or a nested block it references) contains single-line text
+     * whose glyphs need a per-placement readable correction when an INSERT mirrors the block.
+     * MTEXT has no text generation flags and is left as the block defines it. Cached per block.
+     * @param {Block} block
+     * @returns {boolean}
+     */
+    _BlockNeedsMirrorBake(block) {
+        if (this._mirrorTextCache.has(block)) {
+            return this._mirrorTextCache.get(block)
+        }
+        /* Set first so a recursive block reference cannot re-enter this block. */
+        this._mirrorTextCache.set(block, false)
+        let result = false
+        const entities = block.data?.entities
+        if (Array.isArray(entities)) {
+            for (const entity of entities) {
+                if (!entity || typeof entity !== "object") {
+                    continue
+                }
+                if (entity.type === "TEXT" || entity.type === "ATTRIB") {
+                    result = true
+                    break
+                }
+                if (entity.type === "INSERT") {
+                    const nested = this.blocks.get(entity.name)
+                    if (nested && nested !== block && this._BlockNeedsMirrorBake(nested)) {
+                        result = true
+                        break
+                    }
+                }
+            }
+        }
+        this._mirrorTextCache.set(block, result)
+        return result
+    }
+
+    /** Draw one placement of a block whose insertion transform mirrors the block (det < 0).
+     *
+     * Text inside a block definition is laid out once in block coordinates and shared by every
+     * placement. A mirrored placement flips that shared glyph geometry, and a shared batch has no
+     * way to fix one placement without the others. So this placement is decomposed on its own
+     * with a context whose transform is the placement transform: ReadableTextMirrorFix() then sees
+     * the mirror and keeps each TEXT / ATTRIB upright (AutoCAD MIRRTEXT=0 style), while the rest
+     * of the geometry is still mirrored like the block reference asks. The batches produced are
+     * written to top-level batches the same way a flattened block is.
+     *
+     * @param {Block} block Block definition of the INSERT.
+     * @param {object} insertEntity Raw INSERT entity, its layer and color are inherited.
+     * @param {Matrix3} storedTransform Placement transform of the block definition batches
+     *  (block.offset already compensated), as GetInsertionTransform() returns it.
+     */
+    _ProcessMirroredInsertInstance(block, insertEntity, storedTransform) {
+        const layer = this._GetEntityLayer(insertEntity, null)
+        const color = this._GetEntityColor(insertEntity, null)
+        const offset = block.offset
+        /* Raw block entities are in block coordinates, before block.offset is subtracted. */
+        const transform = new Matrix3().copy(storedTransform)
+        transform.multiply(new Matrix3().makeTranslation(-offset.x, -offset.y))
+        /* Unique temporary block name so the temporary batches cannot collide with the block's
+         * own definition batches or with those of another mirrored placement.
+         */
+        const name = `\u0001mirror:${block.data.name}:${++this._mirrorBlockSerial}`
+        const tempBlock = new Block(Object.assign({}, block.data, { name }))
+        this.blocks.set(name, tempBlock)
+        try {
+            const ctx = tempBlock.DefinitionContext()
+            ctx.transform = transform
+            /* Keep the original name on the expansion path for recursive reference detection. */
+            ctx.blockPath = [block.data.name]
+            const entities = block.data?.entities ?? []
+            for (const entity of entities) {
+                if (!this._FilterEntity(entity)) {
+                    continue
+                }
+                this._ProcessDxfEntity(entity, ctx)
+            }
+            if (tempBlock.offset === null) {
+                return
+            }
+            /* Definition batches hold vertices shifted by tempBlock.offset. Move them to scene
+             * coordinates (origin-shifted) like a flattened block instance.
+             */
+            const matrix = new Matrix3().makeTranslation(tempBlock.offset.x - this.origin.x,
+                                                       tempBlock.offset.y - this.origin.y)
+            for (const batch of tempBlock.batches) {
+                this._FlattenBatch(batch, layer, color, 0, matrix)
+            }
+        } finally {
+            for (const batch of tempBlock.batches) {
+                this.batches.remove(batch)
+            }
+            this.blocks.delete(name)
+        }
     }
 
     /** Number of copies an INSERT draws (MINSERT columnCount x rowCount). */

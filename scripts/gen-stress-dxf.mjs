@@ -147,6 +147,9 @@ function insert(w, layer, name, x, y, opts = {}) {
     w.g(44, fmt(opts.colSpacing ?? 0))
     w.g(45, fmt(opts.rowSpacing ?? 0))
   }
+  if (opts.ocs) {
+    w.g(210, fmt(opts.ocs[0])); w.g(220, fmt(opts.ocs[1])); w.g(230, fmt(opts.ocs[2]))
+  }
   return handle
 }
 function attrib(w, ownerHandle, tag, str, x, y, h, opts = {}) {
@@ -194,6 +197,24 @@ function attdef(w, layer, tag, prompt, x, y, h, opts = {}) {
   w.g(3, prompt)
   w.g(2, tag)
   w.g(70, 0)
+}
+
+// MTEXT — opts: width(41), attachment(71), ocs(210 법선)
+function mtext(w, layer, str, x, y, h, opts = {}) {
+  w.g(0, 'MTEXT')
+  writeCommon(w, { handle: opts.handle ?? w.nextHandle(), layer, color: opts.color, trueColor: opts.trueColor, hidden: opts.hidden })
+  w.g(100, 'AcDbMText')
+  w.g(10, fmt(x)); w.g(20, fmt(y)); w.g(30, '0.0')
+  w.g(40, fmt(h))
+  w.g(41, fmt(opts.width ?? 0))
+  w.g(71, opts.attachment ?? 1)
+  w.g(72, 1)
+  w.g(1, str)
+  w.g(7, 'STANDARD')
+  w.g(50, '0.0')
+  if (opts.ocs) {
+    w.g(210, fmt(opts.ocs[0])); w.g(220, fmt(opts.ocs[1])); w.g(230, fmt(opts.ocs[2]))
+  }
 }
 
 // 3x4 아핀(파일 순서): x' = m0*x + m1*y + m3, y' = m4*x + m5*y + m7
@@ -755,6 +776,87 @@ export function buildV22Display() {
   return w.text()
 }
 
+/** v2.3 그림순서·텍스트 높이 감사·미러 블록 TEXT 픽스처. 전부 익명 이름만 쓴다. */
+export function buildV23Display() {
+  const w = new DxfWriter()
+  writeHeader(w, { ltscale: 1 })
+  writeLayerTable(w, [
+    { name: '0', color: 7 },
+    { name: 'A0-WHITE', color: 7 },
+    { name: 'A1-YEL', color: 2 },
+    { name: 'A2-MAG', color: 6 },
+    { name: 'A3-FILL', color: 8 },
+    { name: 'ZZ-GRAY', color: 8 },
+    { name: 'B-TEXT', color: 7 },
+    { name: 'B-TXT', color: 7 },
+    { name: 'C-LBL', color: 2 },
+  ])
+
+  w.section('BLOCKS')
+  beginBlock(w, '*Model_Space', [0, 0])
+  endBlock(w)
+
+  // (B) 높이·스케일 감사용 블록 — TEXT/MTEXT 높이 100, 블록은 INSERT 스케일을 한 번만 받아야 한다
+  beginBlock(w, 'B-SCL', [0, 0])
+  textEnt(w, '0', 'H', 0, 0, 100, { handle: 'E2B1' })
+  endBlock(w)
+  beginBlock(w, 'B-ATTR', [0, 0])
+  circle(w, '0', 0, 0, 20)
+  attdef(w, '0', 'NO', 'Number?', 0, 0, 100)
+  endBlock(w)
+  beginBlock(w, 'B-NEST', [0, 0])
+  insert(w, '0', 'B-SCL', 0, 0, { handle: 'E2B2', sx: 10, sy: 10 })
+  endBlock(w)
+  beginBlock(w, 'B-MT', [0, 0])
+  mtext(w, '0', 'H', 0, 100, 100, { handle: 'E2B3', width: 0, attachment: 1 })
+  endBlock(w)
+
+  // (C) 미러 블록 — 내부 TEXT 가 최상위 INSERT 의 음수 스케일(또는 반전 OCS)로 들어간다
+  beginBlock(w, 'C-MIR', [0, 0])
+  line(w, '0', 0, 0, 400, 0)
+  circle(w, '0', 200, 150, 80)
+  textEnt(w, '0', 'L:500 (Q00/00/2.0)', 0, 300, 120, { handle: 'F1B1' })
+  endBlock(w)
+  beginBlock(w, 'C-WRAP', [0, 0])
+  insert(w, '0', 'C-MIR', 0, 0, { handle: 'F1B2' })
+  endBlock(w)
+
+  w.endsec() // BLOCKS
+
+  w.section('ENTITIES')
+
+  // ---- (A1) 그리기 순서 — 늦게 정렬되는 레이어(ZZ-GRAY)의 큰 회색 글자가 흰/노란 글자와 마젠타 선을 덮지 않는다
+  textEnt(w, 'ZZ-GRAY', 'ZONE 00', 300, 300, 900, { handle: 'E101' })
+  textEnt(w, 'A0-WHITE', 'PS-00-001', 700, 430, 380, { handle: 'E102' })
+  textEnt(w, 'A1-YEL', 'TAG 7', 2900, 380, 380, { handle: 'E103' })
+  lwpoly(w, 'A2-MAG', [[100, 820], [4000, 820]], false, { handle: 'E104', width: 70 })
+
+  // ---- (A2) 회귀: 흰 글자 위 / 회색 두꺼운 리본 아래 (v2.2 #2)
+  lwpoly(w, 'A3-FILL', [[100, -1200], [4000, -1200]], false, { handle: 'E105', width: 120 })
+  textEnt(w, 'A0-WHITE', 'PS-00-001', 500, -1300, 500, { handle: 'E106' })
+
+  // ---- (B) 텍스트 높이·스케일 감사 ----
+  textEnt(w, 'B-TEXT', 'H', 0, 4200, 100, { handle: 'E201' })
+  insert(w, 'B-TXT', 'B-SCL', 1000, 4200, { handle: 'E202', sx: 25, sy: 25 })
+  insert(w, 'B-TXT', 'B-ATTR', 4500, 4200, { handle: 'E203', sx: 50, sy: 50, hasAttrib: true })
+  attrib(w, 'E203', 'NO', 'H', 4500, 4200, 100, { handle: 'E204', layer: 'B-TXT' })
+  seqend(w, 'E203')
+  insert(w, 'B-TXT', 'B-NEST', 12000, 4200, { handle: 'E205', sx: 2, sy: 2 })
+  mtext(w, 'B-TEXT', 'H', 6000, 4600, 100, { handle: 'E206', width: 0, attachment: 1 })
+  insert(w, 'B-TXT', 'B-MT', 9000, 4200, { handle: 'E207', sx: 25, sy: 25 })
+
+  // ---- (C) 미러 블록 내부 TEXT: 기준(F101) · X 미러(F102) · Y 미러(F103) · 중첩 미러(F104) · 반전 OCS(F105)
+  insert(w, 'C-LBL', 'C-MIR', 1000, 14000, { handle: 'F101' })
+  insert(w, 'C-LBL', 'C-MIR', 4000, 14000, { handle: 'F102', sx: -1, sy: 1 })
+  insert(w, 'C-LBL', 'C-MIR', 7000, 14000, { handle: 'F103', sx: 1, sy: -1 })
+  insert(w, 'C-LBL', 'C-WRAP', 10000, 14000, { handle: 'F104', sx: -1, sy: 1 })
+  insert(w, 'C-LBL', 'C-MIR', -1000, 18000, { handle: 'F105', ocs: [0, 0, -1] })
+
+  w.endsec() // ENTITIES
+  w.g(0, 'EOF')
+  return w.text()
+}
+
 // CLI
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const a = buildXclipBasic()
@@ -763,9 +865,12 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   fs.writeFileSync(path.join(FIX, 'stress-135layers.dxf'), b)
   const d = buildV22Display()
   fs.writeFileSync(path.join(FIX, 'v22-display.dxf'), d)
+  const e = buildV23Display()
+  fs.writeFileSync(path.join(FIX, 'v23-display.dxf'), e)
   console.log(`[gen-stress-dxf] xclip-basic.dxf ${(a.length / 1024).toFixed(1)} KB`)
   console.log(`[gen-stress-dxf] stress-135layers.dxf ${(b.length / 1024 / 1024).toFixed(2)} MB`)
   console.log(`[gen-stress-dxf] v22-display.dxf ${(d.length / 1024).toFixed(1)} KB`)
+  console.log(`[gen-stress-dxf] v23-display.dxf ${(e.length / 1024).toFixed(1)} KB`)
   // --big: 성능 실측용 대형 변형(약 27만 엔티티, 21MB급 현장 DWG 의 DXF 규모에 가깝게)
   if (process.argv.includes('--big')) {
     const c = buildStress135(10)

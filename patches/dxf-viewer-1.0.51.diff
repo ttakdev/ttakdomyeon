@@ -1,6 +1,6 @@
 diff -ruN a/src/BatchingKey.js b/src/BatchingKey.js
---- a/src/BatchingKey.js	2026-12-29 12:43:00.098861331 +0900
-+++ b/src/BatchingKey.js	2026-12-29 12:43:00.110861332 +0900
+--- a/src/BatchingKey.js	2026-12-29 17:49:00.493193013 +0900
++++ b/src/BatchingKey.js	2026-12-29 17:49:00.509193014 +0900
 @@ -10,13 +10,17 @@
       * @param {number} color Color ARGB value.
       * @param {?number} lineType Line type ID, null for non-lines. Zero is default type (solid
@@ -35,8 +35,8 @@ diff -ruN a/src/BatchingKey.js b/src/BatchingKey.js
  
      IsIndexed() {
 diff -ruN a/src/DxfScene.js b/src/DxfScene.js
---- a/src/DxfScene.js	2026-12-29 12:43:00.098861331 +0900
-+++ b/src/DxfScene.js	2026-12-29 12:43:00.106861332 +0900
+--- a/src/DxfScene.js	2026-12-29 17:49:00.493193013 +0900
++++ b/src/DxfScene.js	2026-12-29 17:49:00.497193013 +0900
 @@ -88,6 +88,236 @@
      return vertices.map(v => new Vector2(v.x, v.y).applyMatrix3(transform))
  }
@@ -288,7 +288,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
          /* Indexed by entity handle. */
          this.inserts = new Map()
          this.bounds = null
-@@ -150,6 +387,15 @@
+@@ -150,6 +387,22 @@
          this.numEntitiesFiltered = 0
          /* Entities dropped because they are malformed, see _ProcessDxfEntity(). */
          this.numEntitiesSkipped = 0
@@ -301,10 +301,17 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
 +        this.usedBlocks = new Set()
 +        this.numTopEntities = 0
 +        this.numTextEntities = 0
++        /* Blocks whose definition has single-line text (TEXT / ATTRIB) that needs a readable
++         * correction when an INSERT mirrors the block (det < 0). Indexed by Block object, filled
++         * lazily by _BlockNeedsMirrorBake().
++         */
++        this._mirrorTextCache = new Map()
++        /* Serial for the temporary block names used by _ProcessMirroredInsertInstance(). */
++        this._mirrorBlockSerial = 0
      }
  
      /** Build the scene from the provided parsed DXF.
-@@ -194,11 +440,23 @@
+@@ -194,11 +447,23 @@
              }
          }
  
@@ -328,7 +335,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
  
          this.textRenderer = new TextRenderer(fontFetchers, this.options.textOptions)
          this.hasMissingChars = false
-@@ -212,7 +470,15 @@
+@@ -212,7 +477,15 @@
              if (entity.type === "INSERT") {
                  this.inserts.set(entity.handle, entity)
                  const block = this.blocks.get(entity.name)
@@ -345,7 +352,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
  
              } else if (entity.type == "DIMENSION") {
                  if ((entity.block ?? null) !== null) {
-@@ -243,6 +509,10 @@
+@@ -243,6 +516,10 @@
                  this.numEntitiesFiltered++
                  continue
              }
@@ -356,7 +363,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
              this._ProcessDxfEntity(entity)
          }
          console.log(`${this.numEntitiesFiltered} entities filtered`)
-@@ -250,12 +520,15 @@
+@@ -250,12 +527,15 @@
              console.warn(`${this.numEntitiesSkipped} malformed entities skipped`)
          }
  
@@ -372,7 +379,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
      }
  
      /** @returns {boolean} False to suppress the specified entity, true to permit rendering. */
-@@ -480,15 +753,127 @@
+@@ -480,15 +760,127 @@
       * @returns {number}
       */
      _GetLineType(entity, vertex = null, blockCtx = null) {
@@ -503,7 +510,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
      }
  
      *_DecomposeLine(entity, blockCtx) {
-@@ -498,6 +883,26 @@
+@@ -498,6 +890,26 @@
          }
          const layer = this._GetEntityLayer(entity, blockCtx)
          const color = this._GetEntityColor(entity, blockCtx)
@@ -530,7 +537,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
          yield new Entity({
              type: Entity.Type.LINE_SEGMENTS,
              vertices: entity.vertices,
-@@ -665,10 +1070,21 @@
+@@ -665,10 +1077,21 @@
          const vertices = []
          this._GenerateArcVertices({vertices, center: entity.center, radius: entity.radius,
                                     startAngle: entity.startAngle, endAngle: entity.endAngle})
@@ -553,7 +560,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
          })
      }
  
-@@ -678,6 +1094,16 @@
+@@ -678,6 +1101,16 @@
          const lineType = this._GetLineType(entity, null, blockCtx)
          const vertices = []
          this._GenerateArcVertices({vertices, center: entity.center, radius: entity.radius})
@@ -570,7 +577,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
          yield new Entity({
              type: Entity.Type.POLYLINE,
              vertices, layer, color, lineType,
-@@ -723,6 +1149,16 @@
+@@ -723,6 +1156,16 @@
                                     yRadius: yR,
                                     transform})
  
@@ -587,7 +594,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
          yield new Entity({
              type: Entity.Type.POLYLINE,
              vertices, layer, color, lineType,
-@@ -797,14 +1233,20 @@
+@@ -797,14 +1240,20 @@
  
          //XXX lookup font style attributes
  
@@ -609,7 +616,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
              color,
              layer
          })
-@@ -857,6 +1299,10 @@
+@@ -857,6 +1306,10 @@
              name: POINT_SHAPE_BLOCK_NAME,
              position: {x: 0, y: 0}
          })
@@ -620,7 +627,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
          /* Fix block origin at zero. */
          this.pointShapeBlock.offset = new Vector2(0, 0)
          const blockCtx = this.pointShapeBlock.DefinitionContext()
-@@ -995,15 +1441,25 @@
+@@ -995,15 +1448,25 @@
          const color = this._GetEntityColor(entity, blockCtx)
          const style = this._GetEntityTextStyle(entity)
          const fixedHeight = style?.fixedTextHeight === 0 ? null : style?.fixedTextHeight
@@ -648,7 +655,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
              color, layer
          })
      }
-@@ -1024,7 +1480,18 @@
+@@ -1024,7 +1487,18 @@
          let direction = entity.direction
          let transform = null
          const basis = OcsBasis(entity.extrusionDirection)
@@ -668,7 +675,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
              /* The text plane is tilted. The insertion point and direction are in WCS, while a
               * rotation angle is measured from the OCS X axis. The text is laid out unrotated at
               * zero, and that layout frame is projected onto WCS XY.
-@@ -1814,29 +2281,68 @@
+@@ -1814,29 +2288,77 @@
              return
          }
  
@@ -682,7 +689,6 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
 +            return
 +        }
 +
-+        this.usedBlocks.add(entity.name)
          const layer = this._GetEntityLayer(entity, null)
          const color = this._GetEntityColor(entity, null)
          const lineType = this._GetLineType(entity, null, null)
@@ -731,6 +737,16 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
 +                    this._UpdateBounds(new Vector2(bounds.minX, bounds.maxY).applyMatrix3(transform))
 +                    this._UpdateBounds(new Vector2(bounds.maxX, bounds.minY).applyMatrix3(transform))
 +                }
++                /* A mirrored placement (det < 0) turns the block's shared glyph geometry inside
++                 * out, and shared batches have no per-placement correction. When the block
++                 * carries single-line text, decompose this placement on its own so
++                 * ReadableTextMirrorFix() can see the mirror (see _ProcessMirroredInsertInstance).
++                 */
++                if (Det2(transform) < 0 && this._BlockNeedsMirrorBake(block)) {
++                    this._ProcessMirroredInsertInstance(block, entity, transform)
++                    continue
++                }
++                this.usedBlocks.add(entity.name)
 +                const matrix = new Matrix3().copy(transform)
 +                MatrixTranslate(matrix, -this.origin.x, -this.origin.y)
 +                //XXX grid instancing not supported yet
@@ -753,7 +769,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
          }
      }
  
-@@ -1856,11 +2362,274 @@
+@@ -1856,11 +2378,369 @@
              color = blockBatch.key.color
          }
          //XXX line type
@@ -765,6 +781,101 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
          batch.Merge(blockBatch, transform)
      }
  
++    /** Whether the block definition (or a nested block it references) contains single-line text
++     * whose glyphs need a per-placement readable correction when an INSERT mirrors the block.
++     * MTEXT has no text generation flags and is left as the block defines it. Cached per block.
++     * @param {Block} block
++     * @returns {boolean}
++     */
++    _BlockNeedsMirrorBake(block) {
++        if (this._mirrorTextCache.has(block)) {
++            return this._mirrorTextCache.get(block)
++        }
++        /* Set first so a recursive block reference cannot re-enter this block. */
++        this._mirrorTextCache.set(block, false)
++        let result = false
++        const entities = block.data?.entities
++        if (Array.isArray(entities)) {
++            for (const entity of entities) {
++                if (!entity || typeof entity !== "object") {
++                    continue
++                }
++                if (entity.type === "TEXT" || entity.type === "ATTRIB") {
++                    result = true
++                    break
++                }
++                if (entity.type === "INSERT") {
++                    const nested = this.blocks.get(entity.name)
++                    if (nested && nested !== block && this._BlockNeedsMirrorBake(nested)) {
++                        result = true
++                        break
++                    }
++                }
++            }
++        }
++        this._mirrorTextCache.set(block, result)
++        return result
++    }
++
++    /** Draw one placement of a block whose insertion transform mirrors the block (det < 0).
++     *
++     * Text inside a block definition is laid out once in block coordinates and shared by every
++     * placement. A mirrored placement flips that shared glyph geometry, and a shared batch has no
++     * way to fix one placement without the others. So this placement is decomposed on its own
++     * with a context whose transform is the placement transform: ReadableTextMirrorFix() then sees
++     * the mirror and keeps each TEXT / ATTRIB upright (AutoCAD MIRRTEXT=0 style), while the rest
++     * of the geometry is still mirrored like the block reference asks. The batches produced are
++     * written to top-level batches the same way a flattened block is.
++     *
++     * @param {Block} block Block definition of the INSERT.
++     * @param {object} insertEntity Raw INSERT entity, its layer and color are inherited.
++     * @param {Matrix3} storedTransform Placement transform of the block definition batches
++     *  (block.offset already compensated), as GetInsertionTransform() returns it.
++     */
++    _ProcessMirroredInsertInstance(block, insertEntity, storedTransform) {
++        const layer = this._GetEntityLayer(insertEntity, null)
++        const color = this._GetEntityColor(insertEntity, null)
++        const offset = block.offset
++        /* Raw block entities are in block coordinates, before block.offset is subtracted. */
++        const transform = new Matrix3().copy(storedTransform)
++        transform.multiply(new Matrix3().makeTranslation(-offset.x, -offset.y))
++        /* Unique temporary block name so the temporary batches cannot collide with the block's
++         * own definition batches or with those of another mirrored placement.
++         */
++        const name = `\u0001mirror:${block.data.name}:${++this._mirrorBlockSerial}`
++        const tempBlock = new Block(Object.assign({}, block.data, { name }))
++        this.blocks.set(name, tempBlock)
++        try {
++            const ctx = tempBlock.DefinitionContext()
++            ctx.transform = transform
++            /* Keep the original name on the expansion path for recursive reference detection. */
++            ctx.blockPath = [block.data.name]
++            const entities = block.data?.entities ?? []
++            for (const entity of entities) {
++                if (!this._FilterEntity(entity)) {
++                    continue
++                }
++                this._ProcessDxfEntity(entity, ctx)
++            }
++            if (tempBlock.offset === null) {
++                return
++            }
++            /* Definition batches hold vertices shifted by tempBlock.offset. Move them to scene
++             * coordinates (origin-shifted) like a flattened block instance.
++             */
++            const matrix = new Matrix3().makeTranslation(tempBlock.offset.x - this.origin.x,
++                                                       tempBlock.offset.y - this.origin.y)
++            for (const batch of tempBlock.batches) {
++                this._FlattenBatch(batch, layer, color, 0, matrix)
++            }
++        } finally {
++            for (const batch of tempBlock.batches) {
++                this.batches.remove(batch)
++            }
++            this.blocks.delete(name)
++        }
++    }
++
 +    /** Number of copies an INSERT draws (MINSERT columnCount x rowCount). */
 +    _InsertCopies(entity) {
 +        const columns = Math.max(1, Math.min(1000, Math.floor(Number(entity.columnCount) || 1)))
@@ -1029,7 +1140,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
      /**
       * Generate entities for shaped polyline (e.g. line resulting in mesh). All segments are shaped
       * (have start/end width). Segments may be bulge.
-@@ -1883,6 +2652,203 @@
+@@ -1883,6 +2763,203 @@
          })
      }
  
@@ -1233,7 +1344,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
      *_DecomposePolyline(entity, blockCtx = null) {
  
          if (entity.isPolyfaceMesh) {
-@@ -1915,102 +2881,50 @@
+@@ -1915,102 +2992,50 @@
          }
          const color = this._GetEntityColor(entity, blockCtx)
          const layer = this._GetEntityLayer(entity, blockCtx)
@@ -1327,14 +1438,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
 -                if (!entity.shape) {
 -                    yield* CommitSegment(vIdx - 1)
 -                    break
-+        /* Wide polyline: draw the ribbon (filled triangles) instead of the centre line. */
-+        if (pattern) {
-+            const dashed = this._BuildDashedRibbonGeometry(path, pattern)
-+            if (dashed) {
-+                if (dashed.indices.length > 0) {
-+                    yield new Entity({type: Entity.Type.TRIANGLES, vertices: dashed.vertices,
-+                                      indices: dashed.indices, layer, color})
-                 }
+-                }
 -                vtx = entityVertices[0]
 -            } else {
 -                vtx = entityVertices[vIdx]
@@ -1343,7 +1447,14 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
 -            if (Boolean(prevVtx.bulge) && curPlainLine) {
 -                if (curVertices === null) {
 -                    curVertices = entityVertices.slice(startIdx, vIdx)
--                }
++        /* Wide polyline: draw the ribbon (filled triangles) instead of the centre line. */
++        if (pattern) {
++            const dashed = this._BuildDashedRibbonGeometry(path, pattern)
++            if (dashed) {
++                if (dashed.indices.length > 0) {
++                    yield new Entity({type: Entity.Type.TRIANGLES, vertices: dashed.vertices,
++                                      indices: dashed.indices, layer, color})
+                 }
 -                this._GenerateBulgeVertices(curVertices, prevVtx, vtx, prevVtx.bulge)
 -            } else if (curVertices !== null) {
 -                curVertices.push(vtx)
@@ -1372,7 +1483,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
      }
  
      *_DecomposePolyfaceMesh(entity, blockCtx = null) {
-@@ -2395,7 +3309,7 @@
+@@ -2395,7 +3420,7 @@
          }
          const key = new BatchingKey(entity.layer, blockCtx?.name,
                                      BatchingKey.GeometryType.INDEXED_TRIANGLES,
@@ -1381,7 +1492,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
          const batch = this._GetBatch(key)
          /* A large solid hatch may exceed the chunk limit. */
          for (const triChunk of entity._IterateTriangleChunks()) {
-@@ -2418,14 +3332,22 @@
+@@ -2418,14 +3443,22 @@
       *  which are resolved on block instantiation.
       */
      _GetEntityColor(entity, blockCtx = null) {
@@ -1406,7 +1517,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
                  const layer = this.layers.get(entity.layer)
                  if (layer) {
                      return layer.color
-@@ -2463,6 +3385,12 @@
+@@ -2463,6 +3496,12 @@
      /** @returns {?string} Layer name, null for block entity. */
      _GetEntityLayer(entity, blockCtx = null) {
          if (entity.hasOwnProperty("layer") && entity.layer != null) {
@@ -1419,7 +1530,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
              return entity.layer
          }
          /* For block definition missing layer means taking layer from corresponding `INSERT` entity,
-@@ -2620,7 +3548,9 @@
+@@ -2620,7 +3659,9 @@
              origin: this.origin,
              bounds: this.bounds,
              hasMissingChars: this.hasMissingChars,
@@ -1430,7 +1541,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
          }
  
          const buffers = {
-@@ -3122,7 +4052,7 @@
+@@ -3122,7 +4163,7 @@
       * @param {Boolean} params.shape true if closed shape.
       */
      constructor({type, vertices, indices = null, layer = null, color, lineType = 0,
@@ -1439,7 +1550,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
          this.type = type
          this.vertices = vertices
          this.indices = indices
-@@ -3130,6 +4060,8 @@
+@@ -3130,6 +4171,8 @@
          this.color = color
          this.lineType = lineType
          this.shape = shape
@@ -1449,8 +1560,8 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
  
      /** Check the entity can be written to a batch. A non-finite vertex would otherwise poison the
 diff -ruN a/src/DxfViewer.js b/src/DxfViewer.js
---- a/src/DxfViewer.js	2026-12-29 12:43:00.098861331 +0900
-+++ b/src/DxfViewer.js	2026-12-29 12:43:00.106861332 +0900
+--- a/src/DxfViewer.js	2026-12-29 17:49:00.493193013 +0900
++++ b/src/DxfViewer.js	2026-12-29 17:49:00.497193013 +0900
 @@ -254,6 +254,13 @@
          this.origin = scene.origin
          this.bounds = scene.bounds
@@ -1465,7 +1576,16 @@ diff -ruN a/src/DxfViewer.js b/src/DxfViewer.js
  
          for (const layer of scene.layers) {
              this.layers.set(layer.name,
-@@ -502,6 +509,13 @@
+@@ -289,6 +296,8 @@
+             this._LoadBatch(scene, batch)
+         }
+ 
++        this._ApplyDrawOrder()
++
+         this._Emit("loaded")
+ 
+         if (scene.bounds) {
+@@ -502,6 +511,13 @@
          return this.bounds
      }
  
@@ -1479,30 +1599,119 @@ diff -ruN a/src/DxfViewer.js b/src/DxfViewer.js
      /** Subscribe to the specified event. The following events are defined:
       *  * "loaded" - new scene loaded.
       *  * "cleared" - current scene cleared.
-@@ -1052,6 +1066,12 @@
+@@ -617,6 +633,20 @@
+         this.SetSize(Math.floor(entry.contentRect.width), Math.floor(entry.contentRect.height))
+     }
+ 
++    /** Put the scene objects in paint order (see DrawTier). The renderer keeps sortObjects off,
++     * so the order in which objects appear in `scene.children` is the paint order; `renderOrder`
++     * is only kept as a mirror of the tier for diagnostics.
++     */
++    _ApplyDrawOrder() {
++        const children = this.scene.children
++        const order = children.map((obj, index) => ({obj, index, tier: obj._dxfViewerTier ?? 0}))
++        order.sort((a, b) => a.tier - b.tier || a.index - b.index)
++        children.length = 0
++        for (const entry of order) {
++            children.push(entry.obj)
++        }
++    }
++
+     _LoadBatch(scene, batch) {
+         if (batch.key.blockName !== null &&
+             batch.key.geometryType !== BatchingKey.GeometryType.BLOCK_INSTANCE &&
+@@ -928,6 +958,61 @@
+     MAX: 3
+ })
+ 
++/** Paint order of the scene objects. The renderer draws in `scene.children` order (sortObjects is
++ * off), so _ApplyDrawOrder() sorts the children by these tiers after loading.
++ */
++const DrawTier = Object.freeze({
++    /** Neutral hatches, solid fills and wide-line ribbons: the drawing background. */
++    FILL: 0,
++    /** Achromatic mid-grey text (ACI 8 / 9 and other grey TrueColor): background labels. */
++    GRAY_TEXT: 1,
++    /** Line work — lines, points and colored fills — in every color, white included. */
++    LINEWORK: 2,
++    /** White / bright neutral text. */
++    TEXT: 3,
++    /** Text carrying a hue (yellow, red, cyan, magenta, green, ...). */
++    COLOR_TEXT: 4
++})
++
++/** Whether an RGB value has no hue (its channels are within a small tolerance). */
++function IsAchromaticColor(color) {
++    const r = (color >> 16) & 0xff, g = (color >> 8) & 0xff, b = color & 0xff
++    return Math.max(r, g, b) - Math.min(r, g, b) <= 24
++}
++
++/** Whether a color is an achromatic mid-grey (neither white nor near-black). */
++function IsBackgroundGray(color) {
++    if (!IsAchromaticColor(color)) {
++        return false
++    }
++    const max = Math.max((color >> 16) & 0xff, (color >> 8) & 0xff, color & 0xff)
++    return max >= 48 && max < 224
++}
++
++/** Paint tier of one batch object.
++ *
++ * @param {boolean} isText True for glyph geometry.
++ * @param {number} color RGB value as the drawing specifies it (before contrast correction).
++ * @param {number} geometryType One of BatchingKey.GeometryType.
++ * @returns {number} One of DrawTier.
++ */
++function ClassifyDrawTier(isText, color, geometryType) {
++    const valid = Number.isInteger(color) && color >= 0 && color <= 0xffffff
++    const achromatic = !valid || IsAchromaticColor(color)
++    if (isText) {
++        if (!achromatic) {
++            return DrawTier.COLOR_TEXT
++        }
++        return valid && IsBackgroundGray(color) ? DrawTier.GRAY_TEXT : DrawTier.TEXT
++    }
++    const isFill = geometryType === BatchingKey.GeometryType.TRIANGLES ||
++                   geometryType === BatchingKey.GeometryType.INDEXED_TRIANGLES
++    /* Neutral fills stay at the bottom; line work and colored fills go above grey background
++     * text so pipes, symbols and dimension lines are not covered by those labels.
++     */
++    return isFill && achromatic ? DrawTier.FILL : DrawTier.LINEWORK
++}
++
+ class Batch {
+     /**
+      * @param {DxfViewer} viewer
+@@ -1052,6 +1137,15 @@
              throw new Error("Unexpected geometry type:" + this.key.geometryType)
          }
  
-+        /* Every material has depthTest off, so what covers what is decided by draw order. Text
-+         * glyph batches are given renderOrder 1 so they always land above lines, hatches and
-+         * solids, whichever layer they are on.
++        /* Every material has depthTest off, so what covers what is decided by draw order. The
++         * objects are laid out in DrawTier order by _ApplyDrawOrder(): neutral fills, grey
++         * background text, line work (lines, points, colored fills), normal text and colored text.
++         * This keeps grey background labels from covering colored or white text and line work,
++         * and keeps white and colored text above all lines.
 +         */
-+        const renderOrder = this.key.isText ? 1 : 0
++        const tier = ClassifyDrawTier(this.key.isText, color, this.key.geometryType)
++        const isText = this.key.isText
 +
          function CreateObject(vertices, indices) {
              const geometry = instanceBatch ?
                  new three.InstancedBufferGeometry() : new three.BufferGeometry()
-@@ -1063,6 +1083,7 @@
+@@ -1063,7 +1157,10 @@
              const obj = new objConstructor(geometry, material)
              obj.frustumCulled = false
              obj.matrixAutoUpdate = false
-+            obj.renderOrder = renderOrder
++            obj.renderOrder = tier
              obj._dxfViewerLayer = layer
++            obj._dxfViewerTier = tier
++            obj._dxfViewerText = isText
              return obj
          }
+ 
 diff -ruN a/src/TextRenderer.js b/src/TextRenderer.js
---- a/src/TextRenderer.js	2026-12-29 12:43:00.098861331 +0900
-+++ b/src/TextRenderer.js	2026-12-29 12:43:00.110861332 +0900
+--- a/src/TextRenderer.js	2026-12-29 17:49:00.497193013 +0900
++++ b/src/TextRenderer.js	2026-12-29 17:49:00.509193014 +0900
 @@ -231,11 +231,16 @@
       * @param {number} params.color
       * @param {?string} params.layer
@@ -1582,8 +1791,8 @@ diff -ruN a/src/TextRenderer.js b/src/TextRenderer.js
              }
          }
 diff -ruN a/src/index.d.ts b/src/index.d.ts
---- a/src/index.d.ts	2026-12-29 12:43:00.098861331 +0900
-+++ b/src/index.d.ts	2026-12-29 12:43:00.106861332 +0900
+--- a/src/index.d.ts	2026-12-29 17:49:00.497193013 +0900
++++ b/src/index.d.ts	2026-12-29 17:49:00.497193013 +0900
 @@ -94,6 +94,8 @@
      ShowLayer(name: string, show: boolean): void
      Subscribe(eventName: EventName, eventHandler: (event: any) => void): void
@@ -1594,8 +1803,8 @@ diff -ruN a/src/index.d.ts b/src/index.d.ts
      CanvasToSceneCoord(x: number, y: number): {x: number, y: number}
      /** Canvas coordinates of a point in the scene; may lie outside the canvas. */
 diff -ruN a/src/parser/DxfParser.js b/src/parser/DxfParser.js
---- a/src/parser/DxfParser.js	2026-12-29 12:43:00.094861331 +0900
-+++ b/src/parser/DxfParser.js	2026-12-29 12:43:00.106861332 +0900
+--- a/src/parser/DxfParser.js	2026-12-29 17:49:00.485193013 +0900
++++ b/src/parser/DxfParser.js	2026-12-29 17:49:00.501193013 +0900
 @@ -143,6 +143,10 @@
                      log.debug("> TABLES")
                      dxf.tables = parseTables()
@@ -1726,8 +1935,8 @@ diff -ruN a/src/parser/DxfParser.js b/src/parser/DxfParser.js
       * @returns {Object} Object representing tables
       */
 diff -ruN a/src/parser/ParseHelpers.js b/src/parser/ParseHelpers.js
---- a/src/parser/ParseHelpers.js	2026-12-29 12:43:00.094861331 +0900
-+++ b/src/parser/ParseHelpers.js	2026-12-29 12:43:00.106861332 +0900
+--- a/src/parser/ParseHelpers.js	2026-12-29 17:49:00.485193013 +0900
++++ b/src/parser/ParseHelpers.js	2026-12-29 17:49:00.501193013 +0900
 @@ -107,6 +107,26 @@
      case 60:
          entity.hidden = !!curr.value
@@ -1767,8 +1976,8 @@ diff -ruN a/src/parser/ParseHelpers.js b/src/parser/ParseHelpers.js
      default:
          return false
 diff -ruN a/src/parser/entities/attribute.js b/src/parser/entities/attribute.js
---- a/src/parser/entities/attribute.js	2026-12-29 12:43:00.094861331 +0900
-+++ b/src/parser/entities/attribute.js	2026-12-29 12:43:00.106861332 +0900
+--- a/src/parser/entities/attribute.js	2026-12-29 17:49:00.485193013 +0900
++++ b/src/parser/entities/attribute.js	2026-12-29 17:49:00.505193013 +0900
 @@ -7,7 +7,7 @@
  EntityParser.prototype.parseEntity = function(scanner, curr) {
      var entity = {
@@ -1809,8 +2018,8 @@ diff -ruN a/src/parser/entities/attribute.js b/src/parser/entities/attribute.js
          case 74:
              entity.verticalJustification = curr.value
 diff -ruN a/src/parser/entities/mtext.js b/src/parser/entities/mtext.js
---- a/src/parser/entities/mtext.js	2026-12-29 12:43:00.094861331 +0900
-+++ b/src/parser/entities/mtext.js	2026-12-29 12:43:00.106861332 +0900
+--- a/src/parser/entities/mtext.js	2026-12-29 17:49:00.485193013 +0900
++++ b/src/parser/entities/mtext.js	2026-12-29 17:49:00.505193013 +0900
 @@ -34,6 +34,18 @@
          case 44:
              entity.lineSpacing = curr.value
@@ -1831,8 +2040,8 @@ diff -ruN a/src/parser/entities/mtext.js b/src/parser/entities/mtext.js
              entity.rotation = curr.value
              break
 diff -ruN a/src/parser/entities/polyline.js b/src/parser/entities/polyline.js
---- a/src/parser/entities/polyline.js	2026-12-29 12:43:00.094861331 +0900
-+++ b/src/parser/entities/polyline.js	2026-12-29 12:43:00.106861332 +0900
+--- a/src/parser/entities/polyline.js	2026-12-29 17:49:00.485193013 +0900
++++ b/src/parser/entities/polyline.js	2026-12-29 17:49:00.505193013 +0900
 @@ -25,9 +25,11 @@
          case 39: // thickness
              entity.thickness = curr.value
@@ -1848,8 +2057,8 @@ diff -ruN a/src/parser/entities/polyline.js b/src/parser/entities/polyline.js
          case 70:
              entity.shape = (curr.value & 1) !== 0
 diff -ruN a/src/parser/entities/text.js b/src/parser/entities/text.js
---- a/src/parser/entities/text.js	2026-12-29 12:43:00.094861331 +0900
-+++ b/src/parser/entities/text.js	2026-12-29 12:43:00.106861332 +0900
+--- a/src/parser/entities/text.js	2026-12-29 17:49:00.485193013 +0900
++++ b/src/parser/entities/text.js	2026-12-29 17:49:00.505193013 +0900
 @@ -29,12 +29,18 @@
          case 50: // Rotation in degrees
              entity.rotation = curr.value
@@ -1870,8 +2079,8 @@ diff -ruN a/src/parser/entities/text.js b/src/parser/entities/text.js
          case 72: // Horizontal alignment
              entity.halign = curr.value
 diff -ruN a/src/parser/entities/vertex.js b/src/parser/entities/vertex.js
---- a/src/parser/entities/vertex.js	2026-12-29 12:43:00.094861331 +0900
-+++ b/src/parser/entities/vertex.js	2026-12-29 12:43:00.110861332 +0900
+--- a/src/parser/entities/vertex.js	2026-12-29 17:49:00.485193013 +0900
++++ b/src/parser/entities/vertex.js	2026-12-29 17:49:00.505193013 +0900
 @@ -24,8 +24,10 @@
              entity.z = curr.value
              break
