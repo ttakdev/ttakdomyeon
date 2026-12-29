@@ -37,10 +37,17 @@ EntityParser.prototype.parseEntity = function(scanner, curr) {
         case 45: // Background fill box scale
             entity.fillBoxScale = curr.value
             break
-        case 63: // Background fill color (ACI index)
+        case 63: // Background fill color (ACI index) - used when group 90 has bit 1 set
             entity.backgroundFillColor = curr.value
             break
-        case 90: // Background fill setting (0 = off, 1 = fill color, 2 = drawing window color, 3 = color 63)
+        case 421: // Background fill TrueColor (low 24 bits; the high byte is a method marker)
+            entity.backgroundFillTrueColor = curr.value & 0xffffff
+            break
+        case 441: // Background fill transparency (0-255), informational
+            entity.backgroundFillTransparency = curr.value
+            break
+        case 90: // Background fill setting: bit 1 = fill color (63/421), bit 2 = drawing window color,
+                 // bit 16 (0x10) = text frame only
             entity.backgroundFillSetting = curr.value
             break
         case 73: // Line spacing style (1 = at least, 2 = exactly)

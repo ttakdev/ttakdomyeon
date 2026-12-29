@@ -19,6 +19,7 @@ import Spline from "./entities/spline.js"
 import Text from "./entities/text.js"
 import Hatch from "./entities/hatch.js"
 import Table from "./entities/table.js"
+import Wipeout from "./entities/wipeout.js"
 import dimStyleCodes from "./DimStyleCodes.js"
 //import Vertex from "./entities/.js";
 
@@ -51,6 +52,7 @@ function registerDefaultEntityHandlers(dxfParser) {
     dxfParser.registerEntityHandler(Text)
     dxfParser.registerEntityHandler(Hatch)
     dxfParser.registerEntityHandler(Table)
+    dxfParser.registerEntityHandler(Wipeout)
     //dxfParser.registerEntityHandler(require('./entities/vertex'));
 }
 

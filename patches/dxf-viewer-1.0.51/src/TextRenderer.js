@@ -275,14 +275,14 @@ export class TextRenderer {
      *  glyph.
      */
     *RenderMText({formattedText, position, fontSize, width = null, rotation = 0, direction = null,
-                 attachment, lineSpacing = 1, color, layer = null}) {
+                 attachment, lineSpacing = 1, color, layer = null, onLayout = null}) {
         if (!fontSize) {
             fontSize = 1
         }
         const box = new TextBox(fontSize, this._GetCharShape.bind(this))
         box.FeedText(formattedText)
         yield* box.Render(position, width, rotation, direction, attachment, lineSpacing, color,
-                          layer)
+                          layer, onLayout)
     }
 
     /** @returns {CharShape} Shape for the specified character.
@@ -694,7 +694,7 @@ class TextBox {
         }
     }
 
-    *Render(position, width, rotation, direction, attachment, lineSpacing, color, layer) {
+    *Render(position, width, rotation, direction, attachment, lineSpacing, color, layer, onLayout = null) {
         for (const p of this.paragraphs) {
             p.BuildLines(width)
         }
@@ -794,6 +794,14 @@ class TextBox {
         const transform = new Matrix3().makeTranslation(-origin.x, -origin.y)
         MatrixRotateCW(transform, -rotation * Math.PI / 180)
         MatrixTranslate(transform, position.x, position.y)
+
+        /* Text box in the text's own frame: x in [0, width], y in [-height, 0]. Reported through
+         * the callback so a background mask (MTEXT background fill, v2.6) can cover exactly the
+         * laid out text.
+         */
+        if (onLayout) {
+            onLayout({width, height, transform, rotation, fontSize: this.fontSize})
+        }
 
         let y = -this.fontSize
         for (const p of this.paragraphs) {

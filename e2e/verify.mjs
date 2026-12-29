@@ -579,7 +579,8 @@ const bucket = { consoleErrors: [], consoleWarnings: [], pageErrors: [], failedR
     const metaDwg3 = await page.evaluate(() => window.__ttakdomyeon.getMeta())
     const stDwg3 = await shotCanvas(page, 'dwg-example-canvas.png')
     // v2.4: ACAD_TABLE 파싱 추가로 57 → 58. 글꼴을 정규 웨이트(NanumGothic Regular)로 바꿔 잉크 픽셀이 줄어 임계값을 3000 으로 보정.
-    check('실제 DWG example_2007.dwg (블록·치수·해치·표 58 엔티티) → 로드·렌더', metaDwg3.kind === 'dwg' && metaDwg3.entityCount === 58 && stDwg3.dark_nonbg > 3000, JSON.stringify({ ent: metaDwg3.entityCount, nonbg: stDwg3.dark_nonbg, ms: metaDwg3.loadMs, dwgMs: metaDwg3.dwgToDxfMs }))
+    // v2.6: WIPEOUT 파싱 추가로 58 → 60 (이 DWG 에 WIPEOUT 2개).
+    check('실제 DWG example_2007.dwg (블록·치수·해치·표·WIPEOUT 60 엔티티) → 로드·렌더', metaDwg3.kind === 'dwg' && metaDwg3.entityCount === 60 && stDwg3.dark_nonbg > 3000, JSON.stringify({ ent: metaDwg3.entityCount, nonbg: stDwg3.dark_nonbg, ms: metaDwg3.loadMs, dwgMs: metaDwg3.dwgToDxfMs }))
     await page.screenshot({ path: path.join(OUT, 'desktop-dwg-example.png') })
 
 
@@ -1045,7 +1046,7 @@ const bucket = { consoleErrors: [], consoleWarnings: [], pageErrors: [], failedR
   const metaSwitched = await page.evaluate(() => window.__ttakdomyeon.getMeta())
   check(
     '보관함 시트에서 다른 저장 도면으로 바로 전환 (DWG 재변환 포함)',
-    !!metaSwitched && metaSwitched.fileName === 'example_2007.dwg' && metaSwitched.kind === 'dwg' && metaSwitched.entityCount === 58,
+    !!metaSwitched && metaSwitched.fileName === 'example_2007.dwg' && metaSwitched.kind === 'dwg' && metaSwitched.entityCount === 60,
     JSON.stringify({ f: metaSwitched?.fileName, k: metaSwitched?.kind, ent: metaSwitched?.entityCount })
   )
 
@@ -2573,6 +2574,286 @@ print(json.dumps(rr))
     'v2.5 숨김 객체 픽셀(스크린샷 ttakdomyeon-v25-hidden-entities.png): 파이프랙 초록 선·RACK-A 글자는 보이지만, 겹침 라벨 영역에 노란 글자·흰 테두리 픽셀 0',
     resH.labelYellow === 0 && resH.labelWhite === 0 && resH.rackAWhite > 20 && resH.green > 100,
     JSON.stringify(resH)
+  )
+
+  await ctx.close()
+}
+
+// ===========================================================================
+// 4.10) v2.6 픽스처: 블록 색 상속(초록 막대) · MTEXT 배경 마스크 · WIPEOUT · 그리기 계층
+// ===========================================================================
+{
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 })
+  const page = await ctx.newPage()
+  wire(page, bucket, 'v26-display')
+  await page.goto(BASE, { waitUntil: 'load' })
+  await page.waitForSelector('[data-testid="empty-state"]', { timeout: 20000 })
+  await page.locator('[data-testid="file-input"]').setInputFiles(path.join(FIX, 'v26-display.dxf'))
+  await waitLoaded(page)
+
+  const metaV26 = await page.evaluate(() => window.__ttakdomyeon.getMeta())
+  check(
+    'v2.6 픽스처 로드: 엔티티 84 · 문자 6 · 경고 없음',
+    metaV26 && metaV26.fileName === 'v26-display.dxf' && metaV26.entityCount === 84 && metaV26.textCount === 6 && (metaV26.warnings?.length ?? 0) === 0,
+    JSON.stringify({ ent: metaV26?.entityCount, txt: metaV26?.textCount, warn: metaV26?.warnings })
+  )
+
+  const sceneV26 = await page.evaluate(() => {
+    const v = window.__ttakdomyeon.getViewer()
+    const o = v.GetOrigin()
+    const objs = []
+    let order = 0
+    v.GetScene().traverse((obj) => {
+      const g = obj.geometry
+      if (!g || !g.attributes || !g.attributes.position) return
+      const pos = g.attributes.position
+      let mnX = 1e18, mxX = -1e18, mnY = 1e18, mxY = -1e18
+      const verts = []
+      for (let k = 0; k < pos.count; k++) {
+        const x = pos.getX(k) + o.x, y = pos.getY(k) + o.y
+        if (x < mnX) mnX = x
+        if (x > mxX) mxX = x
+        if (y < mnY) mnY = y
+        if (y > mxY) mxY = y
+        verts.push([x, y])
+      }
+      objs.push({
+        order: order++,
+        kind: obj.isMesh ? 'mesh' : obj.isLineSegments ? 'lines' : obj.isPoints ? 'points' : 'other',
+        layer: obj._dxfViewerLayer?.name ?? '',
+        tier: obj._dxfViewerTier ?? 0,
+        text: !!obj._dxfViewerText,
+        mask: !!obj._dxfViewerMask,
+        pass: obj._dxfViewerPass ?? 0,
+        visible: !!obj.visible,
+        nv: pos.count,
+        color: obj.material?.uniforms?.color?.value?.getHexString?.() ?? null,
+        linewidth: obj.material?.linewidth ?? null,
+        instanced: !!g.isInstancedBufferGeometry,
+        verts,
+        bbox: [mnX, mxX, mnY, mxY],
+      })
+    })
+    return { objs, pixelRatio: v.GetRenderer().getPixelRatio() }
+  })
+  const objs26 = sceneV26.objs
+  const lineObjs26 = objs26.filter((o) => o.kind === 'lines')
+  check(
+    'v2.6 헤어라인 보정: 선 재질의 linewidth = 1 / 렌더러 픽셀 비율 → three 가 gl.lineWidth(1) 로 넘겨 기기 DPR 에서도 1픽셀 선(굵어짐 방지)',
+    lineObjs26.length > 0 && lineObjs26.every((o) => Math.abs(o.linewidth * sceneV26.pixelRatio - 1) < 1e-6),
+    JSON.stringify({ pixelRatio: sceneV26.pixelRatio, linewidths: [...new Set(lineObjs26.map((o) => o.linewidth))] })
+  )
+  const inBox26 = (x, y, box) => x >= box[0] && x <= box[1] && y >= box[2] && y <= box[3]
+  const count26 = (pred, box) => {
+    let n = 0
+    for (const o of objs26) {
+      if (!pred(o)) continue
+      for (const [x, y] of o.verts) if (inBox26(x, y, box)) n++
+    }
+    return n
+  }
+  const BAR = {
+    ok: [0, 60, 0, 300], lc: [200, 260, 0, 300], nocolor: [400, 460, 0, 300], unknown: [600, 660, 0, 300],
+    byblock: [800, 860, 0, 300], aci: [1000, 1060, 0, 300], tc: [1200, 1260, 0, 300], wrap: [1400, 1460, 0, 300],
+    solid: [1700, 1760, 0, 300],
+  }
+  const greenV = (box) => count26((o) => !o.text && o.color === '00ff00', box)
+
+  // ---- (A) 블록 안 초록 막대의 색 상속 ------------------------------------------------
+  check(
+    'v2.6 초록 막대 색 상속: 레이어 0/BYBLOCK/ACI·BYLAYER — BAR-OK·BYBLOCK·ACI·WRAP(중첩 INSERT 색 3) 모두 #00ff00',
+    greenV(BAR.ok) > 20 && greenV(BAR.byblock) > 20 && greenV(BAR.aci) > 20 && greenV(BAR.wrap) > 20,
+    JSON.stringify({ ok: greenV(BAR.ok), byblock: greenV(BAR.byblock), aci: greenV(BAR.aci), wrap: greenV(BAR.wrap) })
+  )
+  const lcObj = objs26.find((o) => o.layer === 'V26-LC' && o.color === '00ff00' && count26((p) => p === o, BAR.lc) > 0)
+  check(
+    'v2.6 레이어 이름 대소문자 무시 매칭: 블록 안 v26-lc → LAYER 표의 V26-LC(초록) 로 정규화 — 레이어 V26-LC·#00ff00',
+    !!lcObj && greenV(BAR.lc) > 20,
+    JSON.stringify({ lc: greenV(BAR.lc), layer: lcObj?.layer, color: lcObj?.color })
+  )
+  check(
+    'v2.6 레이어 62 색 없음(V26-NOCLR) · LAYER 표에 없는 레이어(V26-MISSING) 막대도 검정(→흰색 반전)이 아니라 INSERT 레이어 초록',
+    greenV(BAR.nocolor) > 20 && greenV(BAR.unknown) > 20 &&
+      count26((o) => o.layer === 'V26-NOCLR' && o.color === '00ff00', BAR.nocolor) > 0,
+    JSON.stringify({ nocolor: greenV(BAR.nocolor), unknown: greenV(BAR.unknown), nocolorLayer: count26((o) => o.layer === 'V26-NOCLR' && o.color === '00ff00', BAR.nocolor) })
+  )
+  check(
+    'v2.6 TrueColor(420) 우선: BAR-TC 막대는 #00c853 (ACI 3 초록이 아니라 TrueColor)',
+    count26((o) => o.color === '00c853', BAR.tc) > 20 && greenV(BAR.tc) === 0,
+    JSON.stringify({ tc: count26((o) => o.color === '00c853', BAR.tc), green: greenV(BAR.tc) })
+  )
+  const solidObj = objs26.find((o) => o.kind === 'mesh' && o.color === '00ff00' && count26((p) => p === o, BAR.solid) > 0)
+  check(
+    'v2.6 인스턴싱 경로(BAR-MANY 60회 INSERT): 인스턴스 배치의 HATCH·테두리도 #00ff00 · 레이어 V26-GRN',
+    objs26.some((o) => o.instanced && o.color === '00ff00' && o.layer === 'V26-GRN' && o.nv >= 20),
+    JSON.stringify(objs26.filter((o) => o.instanced).map((o) => ({ layer: o.layer, color: o.color, nv: o.nv })))
+  )
+  check(
+    'v2.6 v2.5 회귀: 초록 막대 줄(y 0..300)에 흰색(#ffffff)으로 떨어진 막대가 없다',
+    count26((o) => !o.text && o.color === 'ffffff', [0, 1800, 0, 300]) === 0,
+    JSON.stringify({ white: count26((o) => !o.text && o.color === 'ffffff', [0, 1800, 0, 300]) })
+  )
+
+  // ---- (B) 그리기 계층: 유채색 채움은 중립 회색 배경선 뒤에 그려진다 -------------------
+  const grayLineObj = objs26.find((o) => o.color === '808080' && o.tier === 2)
+  check(
+    'v2.6 그리기 계층: 중립 회색선(tier 2, pass 0)이 유채색 SOLID 채움(tier 2, pass 1)보다 먼저 그려진다',
+    !!grayLineObj && !!solidObj && grayLineObj.pass === 0 && solidObj.pass === 1 && grayLineObj.order < solidObj.order,
+    JSON.stringify({ gray: grayLineObj?.order, grayPass: grayLineObj?.pass, solid: solidObj?.order, solidPass: solidObj?.pass })
+  )
+
+  // ---- (C) MTEXT 배경 마스크 · WIPEOUT (씬 구조) --------------------------------------
+  const masks = objs26.filter((o) => o.mask)
+  const maskByColor = (hex, nv) => masks.find((o) => o.color === hex && o.nv === nv)
+  const cyanMask = maskByColor('00ffff', 4)
+  const tcMask = maskByColor('804000', 4)
+  const bgMask8 = maskByColor('000000', 8)
+  const wipeMask = maskByColor('000000', 9)
+  check(
+    'v2.6 MTEXT 배경 마스크 3색: 도면 배경색(90=2)은 #000000(어두운 테마 배경), ACI 4(63=4)는 #00ffff, TrueColor(421=0x804000)는 #804000 — 모두 tier 2.5(선 위·글자 아래)',
+    !!cyanMask && !!tcMask && !!bgMask8 && cyanMask.tier === 2.5 && tcMask.tier === 2.5 && bgMask8.tier === 2.5 && wipeMask?.tier === 2.5,
+    JSON.stringify(masks.map((o) => ({ color: o.color, nv: o.nv, tier: o.tier, bbox: o.bbox.map((v) => Math.round(v)) })))
+  )
+  check(
+    'v2.6 MTEXT 90=0(마스크 없음, V26-NO-MASK)은 마스크를 만들지 않는다 — 글자 상자 [100,700]×[905,960] 에 마스크 정점 0',
+    count26((o) => o.mask, [100, 700, 905, 960]) === 0 && count26((o) => o.text, [100, 700, 905, 960]) > 20,
+    JSON.stringify({ noMask: count26((o) => o.mask, [100, 700, 905, 960]), noMaskText: count26((o) => o.text, [100, 700, 905, 960]) })
+  )
+  check(
+    'v2.6 배경 마스크·WIPEOUT 는 회색선(tier 2) 뒤, 글자(tier 3) 앞 — 씬 순서(무대 정렬)에서 선 < 마스크 < 글자',
+    (() => {
+      const textObjs = objs26.filter((o) => o.text)
+      const maskOrders = masks.map((o) => o.order)
+      return !!grayLineObj && textObjs.length > 0 &&
+        maskOrders.every((m) => m > grayLineObj.order && m < Math.max(...textObjs.map((o) => o.order)))
+    })(),
+    JSON.stringify({ gray: grayLineObj?.order, masks: masks.map((o) => o.order), texts: objs26.filter((o) => o.text).map((o) => o.order) })
+  )
+  check(
+    'v2.6 WIPEOUT(직사각형 71=1 두 모서리 + 다각형 71=2) → 도면 배경색 마스크 메시(정점 4+5=9, bbox 100..620 × 1000..1200)',
+    !!wipeMask && wipeMask.kind === 'mesh' && wipeMask.tier === 2.5 &&
+      Math.abs(wipeMask.bbox[0] - 100) < 0.5 && Math.abs(wipeMask.bbox[1] - 620) < 0.5 &&
+      Math.abs(wipeMask.bbox[2] - 1000) < 0.5 && Math.abs(wipeMask.bbox[3] - 1200) < 0.5,
+    JSON.stringify({ nv: wipeMask?.nv, bbox: wipeMask?.bbox?.map((v) => Math.round(v * 10) / 10) })
+  )
+  check(
+    'v2.6 회전 90° MTEXT 마스크도 회전된 사각형(세로로 김) — 검은 마스크 8정점 중 회전 마스크가 bbox 높이 1000 이상',
+    !!bgMask8 && (bgMask8.bbox[3] - bgMask8.bbox[2]) > 1000,
+    JSON.stringify({ bbox: bgMask8?.bbox?.map((v) => Math.round(v)) })
+  )
+
+  // ---- (C/D) 픽셀: 마스크가 뒤 회색선을 가린다 ---------------------------------------
+  await setWorldView(page, 700, 620, 2300)
+  const pts26 = await page.evaluate(() => {
+    const v = window.__ttakdomyeon.getViewer()
+    const o = v.GetOrigin()
+    const P = (x, y) => {
+      const q = v.SceneToCanvasCoord(x - o.x, y - o.y)
+      return { x: Math.round(q.x), y: Math.round(q.y) }
+    }
+    return {
+      bgTop: P(300, 875),       // M1 배경 마스크 위쪽 여백(글자 없음)
+      cyanTop: P(300, 675),     // M2 ACI 시안 마스크 위쪽 여백
+      tcTop: P(300, 475),       // M3 TrueColor 갈색 마스크 위쪽 여백
+      line760in: P(50, 760),    // M1 마스크 왼쪽 여백(글자 없음) 위를 지나는 회색선
+      line560in: P(50, 560),    // M2 마스크 안 회색선
+      line360in: P(50, 360),    // M3 마스크 안 회색선
+      line760out: P(1500, 760), // 마스크 밖 회색선
+      wInside: P(250, 1100),    // WIPEOUT 직사각형 안, 회색선 위
+      wOutside: P(650, 1100),   // WIPEOUT 밖 회색선
+      polyInside: P(590, 1015), // WIPEOUT 다각형 안, 회색선 위
+      polyOutside: P(665, 1015),// 다각형 밖 회색선
+    }
+  })
+  const fileM26 = await shotViewerCanvas(page, 'v26-background-mask.png')
+  fs.copyFileSync(fileM26, path.join(DL, 'ttakdomyeon-v26-background-mask.png'))
+  const py26 = `
+import json,sys
+import numpy as np
+from PIL import Image
+p=json.load(sys.stdin)
+im=np.asarray(Image.open(p['file']).convert('RGB')).astype(np.int32)
+H,W,_=im.shape
+A=p['A']
+def win(q,r0=2):
+    x=int(q['x']); y=int(q['y'])
+    c=im[max(0,y-r0):min(H,y+r0+1), max(0,x-r0):min(W,x+r0+1)]
+    gr=(abs(c[...,0]-c[...,1])<18)&(abs(c[...,1]-c[...,2])<18)&(c[...,0]>70)&(c[...,0]<210)
+    return {'mean':[int(v) for v in c.reshape(-1,3).mean(axis=0)], 'gray':int(gr.sum())}
+res={k: win(A[k]) for k in ('bgTop','cyanTop','tcTop','line760in','line560in','line360in','line760out',
+                            'wInside','wOutside','polyInside','polyOutside')}
+print(json.dumps(res))
+`
+  const res26 = runPyJson(py26, { file: fileM26, A: pts26 })
+  const isDark = (c) => c[0] < 40 && c[1] < 40 && c[2] < 40
+  const isCyan = (c) => c[0] < 40 && c[1] > 200 && c[2] > 200
+  const isBrown = (c) => c[0] > 100 && c[0] < 160 && c[1] > 40 && c[1] < 90 && c[2] < 40
+  const isGrayMean = (c) => Math.abs(c[0] - c[1]) < 12 && Math.abs(c[1] - c[2]) < 12 && c[0] > 60 && c[0] < 200
+  check(
+    'v2.6 배경 마스크 픽셀(스크린샷 ttakdomyeon-v26-background-mask.png): 도면 배경색 마스크는 검정, ACI 4 마스크는 시안(#00ffff), TrueColor 마스크는 갈색(#804000)',
+    isDark(res26.bgTop.mean) && isCyan(res26.cyanTop.mean) && isBrown(res26.tcTop.mean),
+    JSON.stringify({ bg: res26.bgTop.mean, cyan: res26.cyanTop.mean, tc: res26.tcTop.mean })
+  )
+  check(
+    'v2.6 마스크 뒤 회색선 가림: 마스크 안(글자 없는 왼쪽 여백의 y=760/560/360 선 위) 회색 픽셀 0 — 마스크 밖(760 구간 x=1500)은 그대로 회색',
+    res26.line760in.gray === 0 && res26.line560in.gray === 0 && res26.line360in.gray === 0 &&
+      isCyan(res26.line560in.mean) && isBrown(res26.line360in.mean) && res26.line760out.gray > 0,
+    JSON.stringify({ in760: res26.line760in, in560: res26.line560in, in360: res26.line360in, out760: res26.line760out })
+  )
+  check(
+    'v2.6 WIPEOUT 픽셀: 직사각형·다각형 안의 회색선은 도면 배경색(검정)으로 가려지고, 밖의 회색선은 그대로',
+    isDark(res26.wInside.mean) && res26.wInside.gray === 0 && res26.wOutside.gray > 0 &&
+      isDark(res26.polyInside.mean) && res26.polyInside.gray === 0 && res26.polyOutside.gray > 0,
+    JSON.stringify({ wIn: res26.wInside, wOut: res26.wOutside, pIn: res26.polyInside, pOut: res26.polyOutside })
+  )
+
+  // ---- (A/B) 픽셀: 초록 막대 화면 (스크린샷 ttakdomyeon-v26-green-bars.png) -----------
+  await setWorldView(page, 900, 150, 2200)
+  const ptsG = await page.evaluate((barsSpec) => {
+    const v = window.__ttakdomyeon.getViewer()
+    const o = v.GetOrigin()
+    const P = (x, y) => {
+      const q = v.SceneToCanvasCoord(x - o.x, y - o.y)
+      return { x: Math.round(q.x), y: Math.round(q.y) }
+    }
+    const center = (b) => P((b[0] + b[1]) / 2, 150)
+    const bars = {}
+    for (const k of Object.keys(barsSpec)) bars[k] = center(barsSpec[k])
+    return { solidCross: P(1730, 150), bars }
+  }, BAR)
+  const fileG26 = await shotViewerCanvas(page, 'v26-green-bars.png')
+  fs.copyFileSync(fileG26, path.join(DL, 'ttakdomyeon-v26-green-bars.png'))
+  const pyG = `
+import json,sys
+import numpy as np
+from PIL import Image
+p=json.load(sys.stdin)
+im=np.asarray(Image.open(p['file']).convert('RGB')).astype(np.int32)
+H,W,_=im.shape
+r,g,b=im[...,0],im[...,1],im[...,2]
+green=(g>140)&(r<140)&(b<140)
+white=(r>200)&(g>200)&(b>200)
+A=p['A']
+def box(q,w0=10,h0=70):
+    x=int(q['x']); y=int(q['y'])
+    c=slice(max(0,y-h0),min(H,y+h0)), slice(max(0,x-w0),min(W,x+w0))
+    return [int(green[c].sum()), int(white[c].sum())]
+res={k: box(v) for k,v in A['bars'].items()}
+x=int(A['solidCross']['x']); y=int(A['solidCross']['y'])
+res['solidCrossRG']=[int(im[y-1:y+2,x-1:x+2,0].mean()), int(im[y-1:y+2,x-1:x+2,1].mean())]
+res['totalGreen']=int(green.sum())
+print(json.dumps(res))
+`
+  const resG26 = runPyJson(pyG, { file: fileG26, A: ptsG })
+  check(
+    'v2.6 초록 막대 픽셀(스크린샷 ttakdomyeon-v26-green-bars.png): 레이어 0·BYBLOCK·ACI·대소문자·무색·미정의·중첩·TrueColor 막대 모두 초록 픽셀 > 0 · 흰 픽셀 0',
+    ['ok', 'lc', 'nocolor', 'unknown', 'byblock', 'aci', 'wrap', 'tc'].every((k) => resG26[k][0] > 40 && resG26[k][1] === 0),
+    JSON.stringify(resG26)
+  )
+  check(
+    'v2.6 초록 SOLID 막대가 회색선(y=150)을 이긴다: 교차점 픽셀은 초록(녹 성분 200↑, 적 성분 60↓) — 회색선이 위에 덮이지 않는다',
+    resG26.solidCrossRG[1] > 200 && resG26.solidCrossRG[0] < 60 && resG26.totalGreen > 3000,
+    JSON.stringify(resG26.solidCrossRG)
   )
 
   await ctx.close()

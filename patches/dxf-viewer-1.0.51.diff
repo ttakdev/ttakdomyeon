@@ -1,26 +1,31 @@
 diff -ruN a/src/BatchingKey.js b/src/BatchingKey.js
---- a/src/BatchingKey.js	2026-12-29 21:02:51.233364130 +0900
-+++ b/src/BatchingKey.js	2026-12-29 21:02:51.229364130 +0900
-@@ -10,13 +10,17 @@
+--- a/src/BatchingKey.js	2026-12-30 06:28:54.979572393 +0900
++++ b/src/BatchingKey.js	2026-12-30 06:28:55.167572399 +0900
+@@ -10,13 +10,22 @@
       * @param {number} color Color ARGB value.
       * @param {?number} lineType Line type ID, null for non-lines. Zero is default type (solid
       *  line).
 +     * @param {boolean} [isText] True for glyph geometry (TEXT / MTEXT / ATTRIB / dimension text).
 +     *  Text batches are kept apart from other triangles so the viewer can draw them last, on top
 +     *  of lines, hatches and solids.
++     * @param {boolean} [isMask] True for a background mask fill (MTEXT background fill, WIPEOUT):
++     *  a polygon filled with the drawing background (or the mask color) that is drawn above line
++     *  work and below text, hiding what lies behind the label (v2.6). Its color is not corrected
++     *  against the background.
       */
 -    constructor(layerName, blockName, geometryType, color, lineType) {
-+    constructor(layerName, blockName, geometryType, color, lineType, isText = false) {
++    constructor(layerName, blockName, geometryType, color, lineType, isText = false, isMask = false) {
          this.layerName = layerName ?? null
          this.blockName = blockName ?? null
          this.geometryType = geometryType ?? null
          this.color = color
          this.lineType = lineType ?? null
 +        this.isText = !!isText
++        this.isMask = !!isMask
      }
  
      /** Comparator function. Fields lexical order corresponds to the constructor arguments order.
-@@ -39,7 +43,12 @@
+@@ -39,7 +48,17 @@
          if (c !== 0) {
              return c
          }
@@ -30,13 +35,18 @@ diff -ruN a/src/BatchingKey.js b/src/BatchingKey.js
 +            return c
 +        }
 +        /* Geometry (0) before text (1). */
-+        return CompareValues(this.isText ? 1 : 0, other.isText ? 1 : 0)
++        c = CompareValues(this.isText ? 1 : 0, other.isText ? 1 : 0)
++        if (c !== 0) {
++            return c
++        }
++        /* Plain fills before background masks of the same color/type. */
++        return CompareValues(this.isMask ? 1 : 0, other.isMask ? 1 : 0)
      }
  
      IsIndexed() {
 diff -ruN a/src/DxfScene.js b/src/DxfScene.js
---- a/src/DxfScene.js	2026-12-29 21:02:51.233364130 +0900
-+++ b/src/DxfScene.js	2026-12-29 21:02:51.233364130 +0900
+--- a/src/DxfScene.js	2026-12-30 06:28:54.979572393 +0900
++++ b/src/DxfScene.js	2026-12-30 06:28:55.171572399 +0900
 @@ -88,6 +88,236 @@
      return vertices.map(v => new Vector2(v.x, v.y).applyMatrix3(transform))
  }
@@ -274,7 +284,24 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
  /** @param {{x: number, y: number}} a
   * @param {{x: number, y: number}} b
   * @param {{x: number, y: number}} c
-@@ -142,14 +372,43 @@
+@@ -100,6 +330,16 @@
+ const QUAD_SPLIT_02 = Object.freeze([[0, 1, 2], [0, 2, 3]])
+ const QUAD_SPLIT_13 = Object.freeze([[0, 1, 3], [1, 2, 3]])
+ 
++/** Comparison key for a DXF layer name: DXF layer names are case-insensitive, and a writer may
++ * pad them with spaces or store a different Unicode normalization (NFC vs NFD in Korean layer
++ * names). v2.6 uses this to find the LAYER record an entity means.
++ * @param {string} name
++ * @returns {string}
++ */
++function NormalizeLayerKey(name) {
++    return String(name).trim().normalize("NFC").toUpperCase()
++}
++
+ /** Split a quad into two triangles along whichever diagonal lies inside it.
+  *
+  * Either diagonal does for a convex quad. A concave one has a single inner diagonal, the one from
+@@ -142,14 +382,83 @@
          /** Indexed by variable name (without leading '$'). */
          this.vars = new Map()
          this.fontStyles = new Map()
@@ -315,10 +342,50 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
 +        this._mirrorTextCache = new Map()
 +        /* Serial for the temporary block names used by _ProcessMirroredInsertInstance(). */
 +        this._mirrorBlockSerial = 0
++        /* Loose layer-name index (trimmed, NFC, upper-case) -> canonical LAYER name, built lazily
++         * by _CanonicalLayerName() (v2.6).
++         */
++        this._layerIndex = null
++    }
++
++    /** Canonical LAYER table name for a layer name read from an entity or another record.
++     *
++     * DXF layer names are case-insensitive in AutoCAD, yet group 8 / group 2 record them as the
++     * writer spelled them, sometimes with surrounding spaces or a different Unicode
++     * normalization. An exact Map lookup then misses the LAYER record: a BYLAYER entity loses its
++     * color (falls to 0 = black, which the dark-background contrast rule turns into white) and
++     * its visibility no longer follows the layer toggle. v2.6 resolves names through this index.
++     *
++     * @param {?string} name Layer name as the entity spells it.
++     * @returns {?string} Name of the LAYER table record, null when no record matches.
++     */
++    _CanonicalLayerName(name) {
++        if (name === null || name === undefined) {
++            return null
++        }
++        if (this.layers.has(name)) {
++            return name
++        }
++        if (this._layerIndex === null) {
++            this._layerIndex = new Map()
++            for (const layerName of this.layers.keys()) {
++                const key = NormalizeLayerKey(layerName)
++                if (!this._layerIndex.has(key)) {
++                    this._layerIndex.set(key, layerName)
++                }
++            }
++        }
++        return this._layerIndex.get(NormalizeLayerKey(name)) ?? null
++    }
++
++    /** @param {?string} name Layer name. @returns {?object} LAYER table record, null if unknown. */
++    _GetLayer(name) {
++        const canonical = this._CanonicalLayerName(name)
++        return canonical === null ? null : (this.layers.get(canonical) ?? null)
      }
  
      /** Build the scene from the provided parsed DXF.
-@@ -194,11 +453,42 @@
+@@ -194,11 +503,42 @@
              }
          }
  
@@ -361,7 +428,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
  
          this.textRenderer = new TextRenderer(fontFetchers, this.options.textOptions)
          this.hasMissingChars = false
-@@ -210,10 +500,26 @@
+@@ -210,10 +550,26 @@
                  continue
              }
              if (entity.type === "INSERT") {
@@ -390,7 +457,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
              } else if (entity.type == "DIMENSION") {
                  if ((entity.block ?? null) !== null) {
                      const block = this.blocks.get(entity.block)
-@@ -243,6 +549,13 @@
+@@ -243,6 +599,13 @@
                  this.numEntitiesFiltered++
                  continue
              }
@@ -404,7 +471,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
              this._ProcessDxfEntity(entity)
          }
          console.log(`${this.numEntitiesFiltered} entities filtered`)
-@@ -250,12 +563,47 @@
+@@ -250,12 +613,47 @@
              console.warn(`${this.numEntitiesSkipped} malformed entities skipped`)
          }
  
@@ -452,7 +519,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
      }
  
      /** @returns {boolean} False to suppress the specified entity, true to permit rendering. */
-@@ -263,6 +611,17 @@
+@@ -263,9 +661,20 @@
          if (entity.hidden) {
              return false
          }
@@ -469,8 +536,12 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
 +        }
          const layerName = this._GetEntityLayer(entity)
          if (layerName != "0") {
-             const layer = this.layers.get(layerName)
-@@ -278,11 +637,17 @@
+-            const layer = this.layers.get(layerName)
++            const layer = this._GetLayer(layerName)
+             if (layer?.frozen) {
+                 return false
+             }
+@@ -278,11 +687,17 @@
          function IsTextEntity(entity) {
              return entity.type === "TEXT" || entity.type === "MTEXT" ||
                     entity.type === "DIMENSION" || entity.type === "ATTDEF" ||
@@ -489,7 +560,17 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
              if (entity.type === "TEXT" || entity.type === "ATTRIB" || entity.type === "ATTDEF") {
                  return [ParseSpecialChars(entity.text)]
              }
-@@ -427,9 +792,15 @@
+@@ -415,6 +830,9 @@
+         case "MTEXT":
+             renderEntities = this._DecomposeMText(entity, blockCtx)
+             break
++        case "WIPEOUT":
++            renderEntities = this._DecomposeWipeout(entity, blockCtx)
++            break
+         case "3DFACE":
+             renderEntities = this._Decompose3DFace(entity, blockCtx)
+             break
+@@ -427,9 +845,15 @@
          case "ATTRIB":
              renderEntities = this._DecomposeAttribute(entity, blockCtx)
              break
@@ -505,7 +586,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
          default:
              console.log("Unhandled entity type: " + entity.type)
              return []
-@@ -480,15 +851,127 @@
+@@ -480,15 +904,127 @@
       * @returns {number}
       */
      _GetLineType(entity, vertex = null, blockCtx = null) {
@@ -542,7 +623,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
 +        if (!name || /^BYLAYER$/i.test(String(name))) {
 +            const ln = layerName !== undefined && layerName !== null ? layerName
 +                : this._GetEntityLayer(entity, blockCtx)
-+            const layer = ln ? this.layers.get(ln) : null
++            const layer = ln ? this._GetLayer(ln) : null
 +            name = layer ? layer.lineType : null
 +        }
 +        if (!name || /^(BYLAYER|BYBLOCK|CONTINUOUS)$/i.test(String(name))) {
@@ -636,7 +717,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
      }
  
      *_DecomposeLine(entity, blockCtx) {
-@@ -498,6 +981,26 @@
+@@ -498,6 +1034,26 @@
          }
          const layer = this._GetEntityLayer(entity, blockCtx)
          const color = this._GetEntityColor(entity, blockCtx)
@@ -663,7 +744,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
          yield new Entity({
              type: Entity.Type.LINE_SEGMENTS,
              vertices: entity.vertices,
-@@ -665,10 +1168,21 @@
+@@ -665,10 +1221,21 @@
          const vertices = []
          this._GenerateArcVertices({vertices, center: entity.center, radius: entity.radius,
                                     startAngle: entity.startAngle, endAngle: entity.endAngle})
@@ -686,7 +767,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
          })
      }
  
-@@ -678,6 +1192,16 @@
+@@ -678,6 +1245,16 @@
          const lineType = this._GetLineType(entity, null, blockCtx)
          const vertices = []
          this._GenerateArcVertices({vertices, center: entity.center, radius: entity.radius})
@@ -703,7 +784,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
          yield new Entity({
              type: Entity.Type.POLYLINE,
              vertices, layer, color, lineType,
-@@ -723,6 +1247,16 @@
+@@ -723,6 +1300,16 @@
                                     yRadius: yR,
                                     transform})
  
@@ -720,7 +801,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
          yield new Entity({
              type: Entity.Type.POLYLINE,
              vertices, layer, color, lineType,
-@@ -791,20 +1325,78 @@
+@@ -791,20 +1378,78 @@
              return
          }
  
@@ -803,7 +884,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
              color,
              layer
          })
-@@ -857,6 +1449,10 @@
+@@ -857,6 +1502,10 @@
              name: POINT_SHAPE_BLOCK_NAME,
              position: {x: 0, y: 0}
          })
@@ -814,7 +895,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
          /* Fix block origin at zero. */
          this.pointShapeBlock.offset = new Vector2(0, 0)
          const blockCtx = this.pointShapeBlock.DefinitionContext()
-@@ -995,15 +1591,25 @@
+@@ -995,15 +1644,25 @@
          const color = this._GetEntityColor(entity, blockCtx)
          const style = this._GetEntityTextStyle(entity)
          const fixedHeight = style?.fixedTextHeight === 0 ? null : style?.fixedTextHeight
@@ -842,7 +923,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
              color, layer
          })
      }
-@@ -1024,7 +1630,18 @@
+@@ -1024,7 +1683,18 @@
          let direction = entity.direction
          let transform = null
          const basis = OcsBasis(entity.extrusionDirection)
@@ -862,7 +943,147 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
              /* The text plane is tilted. The insertion point and direction are in WCS, while a
               * rotation angle is measured from the OCS X axis. The text is laid out unrotated at
               * zero, and that layout frame is projected onto WCS XY.
-@@ -1241,6 +1858,162 @@
+@@ -1048,7 +1718,31 @@
+             direction = null
+         }
+ 
+-        const renderEntities = this.textRenderer.RenderMText({
++        /* Background mask (v2.6): group 90 bit 1 = fill with the background fill color (63 ACI /
++         * 421 TrueColor), bit 2 = fill with the drawing window color (the drawing background).
++         * Group 45 is the box scale around the text (default 1.5, 1 = exact text box), so the mask
++         * grows by (scale - 1) / 2 of the text box on every side.
++         */
++        const bgSetting = Number(entity.backgroundFillSetting) || 0
++        const maskOn = (bgSetting & 3) !== 0
++        const boxScale = Number(entity.fillBoxScale) > 1 ? Number(entity.fillBoxScale) : 1.5
++        let maskColor = null
++        if (maskOn) {
++            if (bgSetting & 2) {
++                maskColor = ColorCode.BACKGROUND
++            } else if (entity.backgroundFillTrueColor !== undefined &&
++                       entity.backgroundFillTrueColor !== null) {
++                maskColor = entity.backgroundFillTrueColor & 0xffffff
++            } else {
++                const aci = Number(entity.backgroundFillColor)
++                maskColor = Number.isFinite(aci) && colorTable[aci] !== undefined ?
++                    colorTable[aci] : 0x000000
++            }
++        }
++
++        const renderEntities = []
++        let layout = null
++        for (const renderEntity of this.textRenderer.RenderMText({
+             formattedText: parser.GetContent(),
+             // May still be overwritten by inline formatting codes
+             fontSize: entity.height ?? fixedHeight,
+@@ -1056,18 +1750,95 @@
+             attachment: entity.attachmentPoint,
+             lineSpacing: entity.lineSpacing,
+             width: entity.width,
+-            color, layer
+-        })
++            color, layer,
++            onLayout: (l) => { layout = l }
++        })) {
++            renderEntities.push(renderEntity)
++        }
++
++        let mask = null
++        if (maskColor !== null && layout !== null && layout.width > 0 && layout.height > 0) {
++            const grow = (boxScale - 1) / 2
++            const x0 = -layout.width * grow, x1 = layout.width * (1 + grow)
++            const y0 = -layout.height * (1 + grow), y1 = layout.height * grow
++            const corner = (x, y) => new Vector2(x, y).applyMatrix3(layout.transform)
++            mask = new Entity({
++                type: Entity.Type.TRIANGLES,
++                vertices: [corner(x0, y1), corner(x1, y1), corner(x1, y0), corner(x0, y0)],
++                indices: [0, 1, 2, 0, 2, 3],
++                layer, color: maskColor, mask: true
++            })
++        }
++
+         if (!transform) {
++            if (mask) {
++                yield mask
++            }
+             yield* renderEntities
+             return
+         }
++        if (mask) {
++            mask.vertices = TransformVertices(mask.vertices, transform)
++            yield mask
++        }
+         for (const renderEntity of renderEntities) {
+             renderEntity.vertices = TransformVertices(renderEntity.vertices, transform)
+             yield renderEntity
+         }
+     }
+ 
++    /** WIPEOUT: an opaque polygon of the drawing background color (v2.6).
++     *
++     * The boundary vertices (groups 14/24) are in image pixel coordinates: WCS = O + u*U + v*V with
++     * the insertion point O (10) and the single-pixel U (11) / V (12) vectors. A rectangular clip
++     * boundary (71 = 1) gives two opposite corners; without usable boundary vertices the whole
++     * image (13: size in pixels) is masked.
++     * @param {object} entity Raw DXF WIPEOUT entity.
++     * @param {?BlockContext} blockCtx
++     * @returns {Generator<Entity>}
++     */
++    *_DecomposeWipeout(entity, blockCtx) {
++        const o = entity.insertionPoint
++        const u = entity.uVector
++        const v = entity.vVector
++        if (!o || !u || !v) {
++            return
++        }
++        const toWorld = (p) => ({x: o.x + p.x * u.x + p.y * v.x, y: o.y + p.x * u.y + p.y * v.y})
++        let raw = Array.isArray(entity.boundaryPoints) ? entity.boundaryPoints.slice() : []
++        if (entity.clipBoundaryType === 1 && raw.length === 2) {
++            const [a, b] = raw
++            raw = [a, {x: b.x, y: a.y}, b, {x: a.x, y: b.y}]
++        } else if (raw.length < 3) {
++            const w = Number(entity.imageSize?.x) || 1, h = Number(entity.imageSize?.y) || 1
++            raw = [{x: -0.5, y: -0.5}, {x: w - 0.5, y: -0.5},
++                   {x: w - 0.5, y: h - 0.5}, {x: -0.5, y: h - 0.5}]
++        }
++        let vertices = raw.map(toWorld)
++        if (vertices.length > 3) {
++            const a = vertices[0], b = vertices[vertices.length - 1]
++            if (Math.abs(a.x - b.x) < 1e-9 && Math.abs(a.y - b.y) < 1e-9) {
++                vertices.pop()
++            }
++        }
++        if (vertices.length < 3) {
++            return
++        }
++        const coords = []
++        for (const p of vertices) {
++            coords.push(p.x, p.y)
++        }
++        const indices = earcut(coords)
++        if (indices.length === 0) {
++            return
++        }
++        const layer = this._GetEntityLayer(entity, blockCtx)
++        yield new Entity({
++            type: Entity.Type.TRIANGLES, vertices, indices, layer,
++            color: ColorCode.BACKGROUND, mask: true
++        })
++    }
++
+     /**
+      * @param {object} entity Raw DXF DIMENSION entity.
+      * @param {?BlockContext} blockCtx
+@@ -1152,7 +1923,7 @@
+         }
+         if (value === 256) {
+             const layerName = this._GetEntityLayer(entity, blockCtx)
+-            const layer = layerName !== null ? this.layers.get(layerName) : null
++            const layer = layerName !== null ? this._GetLayer(layerName) : null
+             if (layer) {
+                 return layer.color
+             }
+@@ -1241,6 +2012,162 @@
      }
  
  
@@ -1025,9 +1246,14 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
      /**
       * @param {Vector2[]} loop Loop vertices.
       * @param {number[] | null} result Resulting coordinates appended to this array.
-@@ -1798,8 +2571,14 @@
+@@ -1797,9 +2724,19 @@
+                 return
              }
              const nestedCtx = blockCtx.NestedBlockContext(block, entity)
++            /* BYBLOCK entities of the nested block take the color of their own INSERT (which may
++             * be a sentinel of the enclosing block in turn). v2.6.
++             */
++            nestedCtx.byBlockColor = this._GetEntityColor(entity, blockCtx)
              if (block.data.entities) {
 -                for (const entity of block.data.entities) {
 -                    this._ProcessDxfEntity(entity, nestedCtx)
@@ -1042,7 +1268,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
                  }
              }
              return
-@@ -1814,39 +2593,89 @@
+@@ -1814,53 +2751,473 @@
              return
          }
  
@@ -1148,18 +1374,28 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
 -        layerName ??= blockBatch.key.layerName
 -        const layer = layerName ? this.layers.get(layerName) : null
 +        const targetLayerName = blockBatch.key.layerName ?? layerName
-+        const layer = targetLayerName ? this.layers.get(targetLayerName) : null
++        const layer = targetLayerName ? this._GetLayer(targetLayerName) : null
          let color, lineType = 0
          if (blockBatch.key.color === ColorCode.BY_BLOCK) {
              color = blockColor
-@@ -1856,11 +2685,369 @@
+         } else if (blockBatch.key.color === ColorCode.BY_LAYER) {
+-            color = layer?.color ?? 0
++            /* BYLAYER: the entity's own layer color, else the INSERT layer color. `?? 0` here was
++             * the v2.5 green-bar regression: a layer name the LAYER table spells differently (or a
++             * layer record without color) left `layer` undefined and color 0 (black), which the
++             * dark-background contrast rule flips to white. v2.6 falls back to the INSERT layer and
++             * finally to white, never to black.
++             */
++            color = layer?.color ?? (layerName ? this._GetLayer(layerName)?.color : undefined) ?? 0xffffff
+         } else {
              color = blockBatch.key.color
          }
          //XXX line type
 -        const key = new BatchingKey(layerName, null, blockBatch.key.geometryType, color, lineType)
 +        /* Text keeps its own batch key and render order when a block is flattened. */
-+        const key = new BatchingKey(targetLayerName, null, blockBatch.key.geometryType, color, lineType,
-+                                    blockBatch.key.isText)
++        const key = new BatchingKey(layer ? layer.name : targetLayerName, null,
++                                    blockBatch.key.geometryType, color, lineType,
++                                    blockBatch.key.isText, blockBatch.key.isMask)
          const batch = this._GetBatch(key)
          batch.Merge(blockBatch, transform)
      }
@@ -1434,20 +1670,25 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
 +            return v
 +        }
 +        for (const blockBatch of block.batches) {
-+            const layerName = blockBatch.key.layerName ?? insertLayer
-+            const layer = layerName ? this.layers.get(layerName) : null
++            const targetLayerName = blockBatch.key.layerName ?? insertLayer
++            const layer = targetLayerName ? this._GetLayer(targetLayerName) : null
++            const layerName = layer ? layer.name : targetLayerName
 +            let color
 +            if (blockBatch.key.color === ColorCode.BY_BLOCK) {
 +                color = blockColor
 +            } else if (blockBatch.key.color === ColorCode.BY_LAYER) {
-+                color = layer?.color ?? 0
++                /* Same fallback as _FlattenBatch (v2.6): own layer color, else the INSERT layer's,
++                 * else white - never 0 (black), which the contrast rule turns into white anyway.
++                 */
++                color = layer?.color ?? (insertLayer ? this._GetLayer(insertLayer)?.color : undefined) ?? 0xffffff
 +            } else {
 +                color = blockBatch.key.color
 +            }
++            const isMask = !!blockBatch.key.isMask
 +            const gtype = blockBatch.key.geometryType
 +            if (gtype === BatchingKey.GeometryType.POINTS) {
 +                const out = this._GetBatch(new BatchingKey(layerName, null,
-+                    BatchingKey.GeometryType.POINTS, color, 0, blockBatch.key.isText))
++                    BatchingKey.GeometryType.POINTS, color, 0, blockBatch.key.isText, isMask))
 +                const buf = blockBatch.vertices
 +                for (let i = 0; i + 1 < buf.size; i += 2) {
 +                    const x = buf.Get(i), y = buf.Get(i + 1)
@@ -1459,7 +1700,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
 +            } else if (gtype === BatchingKey.GeometryType.LINES) {
 +                const out = this._GetBatch(new BatchingKey(layerName, null,
 +                    BatchingKey.GeometryType.LINES, color, blockBatch.key.lineType ?? 0,
-+                    blockBatch.key.isText))
++                    blockBatch.key.isText, isMask))
 +                const buf = blockBatch.vertices
 +                for (let i = 0; i + 3 < buf.size; i += 4) {
 +                    this._EmitClippedSegment(storedClip, buf.Get(i), buf.Get(i + 1),
@@ -1468,7 +1709,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
 +            } else if (gtype === BatchingKey.GeometryType.INDEXED_LINES) {
 +                const out = this._GetBatch(new BatchingKey(layerName, null,
 +                    BatchingKey.GeometryType.LINES, color, blockBatch.key.lineType ?? 0,
-+                    blockBatch.key.isText))
++                    blockBatch.key.isText, isMask))
 +                for (const chunk of blockBatch.chunks) {
 +                    const vbuf = chunk.vertices, ibuf = chunk.indices
 +                    for (let i = 0; i + 1 < ibuf.size; i += 2) {
@@ -1479,7 +1720,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
 +                }
 +            } else if (gtype === BatchingKey.GeometryType.TRIANGLES) {
 +                const out = this._GetBatch(new BatchingKey(layerName, null,
-+                    BatchingKey.GeometryType.TRIANGLES, color, 0, blockBatch.key.isText))
++                    BatchingKey.GeometryType.TRIANGLES, color, 0, blockBatch.key.isText, isMask))
 +                const buf = blockBatch.vertices
 +                for (let i = 0; i + 5 < buf.size; i += 6) {
 +                    this._EmitClippedTriangle(storedClip, buf.Get(i), buf.Get(i + 1),
@@ -1487,7 +1728,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
 +                }
 +            } else if (gtype === BatchingKey.GeometryType.INDEXED_TRIANGLES) {
 +                const out = this._GetBatch(new BatchingKey(layerName, null,
-+                    BatchingKey.GeometryType.TRIANGLES, color, 0, blockBatch.key.isText))
++                    BatchingKey.GeometryType.TRIANGLES, color, 0, blockBatch.key.isText, isMask))
 +                for (const chunk of blockBatch.chunks) {
 +                    const vbuf = chunk.vertices, ibuf = chunk.indices
 +                    for (let i = 0; i + 2 < ibuf.size; i += 3) {
@@ -1523,7 +1764,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
      /**
       * Generate entities for shaped polyline (e.g. line resulting in mesh). All segments are shaped
       * (have start/end width). Segments may be bulge.
-@@ -1883,6 +3070,203 @@
+@@ -1883,6 +3240,203 @@
          })
      }
  
@@ -1727,7 +1968,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
      *_DecomposePolyline(entity, blockCtx = null) {
  
          if (entity.isPolyfaceMesh) {
-@@ -1915,102 +3299,105 @@
+@@ -1915,102 +3469,105 @@
          }
          const color = this._GetEntityColor(entity, blockCtx)
          const layer = this._GetEntityLayer(entity, blockCtx)
@@ -1769,7 +2010,8 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
 +                        yield new Entity({type: Entity.Type.LINE_SEGMENTS, vertices: pairs,
 +                                          layer, color})
                      }
--                }
++                    return
+                 }
 -            } else if (endIdx === verticesCount - 1 && startIdx === 0) {
 -                if (vertices === null) {
 -                    vertices = entityVertices
@@ -1782,9 +2024,8 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
 -            } else {
 -                if (vertices === null) {
 -                    vertices = entityVertices.slice(startIdx, endIdx + 1)
-+                    return
-                 }
-             }
+-                }
+-            }
 -
 -            if (curPlainLine) {
 -                yield new Entity({
@@ -1795,7 +2036,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
 -                })
 -            } else {
 -                yield* _this._GenerateShapedPolyline(vertices, layer, color, curLineType, isClosed)
--            }
+             }
 -
 -            startIdx = endIdx
 -            if (endIdx !== verticesCount) {
@@ -1899,13 +2140,13 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
 +        const w0 = path.wS[0], w1 = path.wE[0]
 +        if (!(w0 > 0) || Math.abs(w0 - w1) > 1e-6) {
 +            return null
-+        }
+         }
 +        const a = vertices[0], b = vertices[1]
 +        const dx = b.x - a.x, dy = b.y - a.y
 +        const chord = Math.hypot(dx, dy)
 +        if (!(chord > 1e-9)) {
 +            return null
-         }
++        }
 +        const r = chord * 0.5 + w0 * 0.5
 +        const cx = (a.x + b.x) * 0.5, cy = (a.y + b.y) * 0.5
 +        const ux = dx / chord, uy = dy / chord
@@ -1919,16 +2160,16 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
      }
  
      *_DecomposePolyfaceMesh(entity, blockCtx = null) {
-@@ -2395,7 +3782,7 @@
+@@ -2395,7 +3952,7 @@
          }
          const key = new BatchingKey(entity.layer, blockCtx?.name,
                                      BatchingKey.GeometryType.INDEXED_TRIANGLES,
 -                                    entity.color, 0)
-+                                    entity.color, 0, entity.text)
++                                    entity.color, 0, entity.text, entity.mask)
          const batch = this._GetBatch(key)
          /* A large solid hatch may exceed the chunk limit. */
          for (const triChunk of entity._IterateTriangleChunks()) {
-@@ -2418,14 +3805,22 @@
+@@ -2418,18 +3975,28 @@
       *  which are resolved on block instantiation.
       */
      _GetEntityColor(entity, blockCtx = null) {
@@ -1945,28 +2186,65 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
          } else if (entity.colorIndex === 256) {
              /* Resolve color instantly if the entity has layer assigned, otherwise the layer is
 -             * is taken from `INSERT` layer when rendering.
-+             * is taken from `INSERT` layer when rendering. An entity on layer "0" inside a block
-+             * definition takes the layer of the INSERT, so it must stay BY_LAYER.
++             * taken from `INSERT` layer when rendering. An entity on layer "0" inside a block
++             * definition takes the layer of the INSERT, so it must stay BY_LAYER. The layer name
++             * is looked up loosely (case/space/NFC): v2.6 - an exact Map.get missed a layer the
++             * writer spelled differently, and the batch then took color 0 (black -> white).
               */
 -            if (entity.hasOwnProperty("layer")) {
-+            if (entity.hasOwnProperty("layer") && !(blockCtx && entity.layer === "0")) {
-                 const layer = this.layers.get(entity.layer)
-                 if (layer) {
+-                const layer = this.layers.get(entity.layer)
+-                if (layer) {
+-                    return layer.color
+-                }
++            const ownLayer = entity.hasOwnProperty("layer") && entity.layer != null ?
++                this._GetLayer(entity.layer) : null
++            const ownLayerIsZero = ownLayer !== null ? ownLayer.name === "0" : entity.layer === "0"
++            if (ownLayer && ownLayer.color != null && !(blockCtx && ownLayerIsZero)) {
++                return ownLayer.color
+             }
+             color = ColorCode.BY_LAYER
+         } else if (entity.hasOwnProperty("color") && entity.color != null) {
+@@ -2438,6 +4005,14 @@
+         }
+ 
+         if (blockCtx) {
++            /* A block-in-block INSERT carries its own color: the BYBLOCK colors of the entities
++             * it contains take that color (which may itself still be a BYBLOCK/BYLAYER sentinel
++             * of the enclosing block). v2.6.
++             */
++            if (color === ColorCode.BY_BLOCK && blockCtx.byBlockColor !== undefined &&
++                blockCtx.byBlockColor !== null) {
++                return blockCtx.byBlockColor
++            }
+             return color
+         }
+         if (color === ColorCode.BY_BLOCK) {
+@@ -2448,7 +4023,7 @@
+         }
+         if (color === ColorCode.BY_LAYER) {
+             if (entity.hasOwnProperty("layer")) {
+-                const layer = this.layers.get(entity.layer)
++                const layer = this._GetLayer(entity.layer)
+                 if (layer && layer.color != null) {
                      return layer.color
-@@ -2463,6 +3858,12 @@
+                 }
+@@ -2463,7 +4038,14 @@
      /** @returns {?string} Layer name, null for block entity. */
      _GetEntityLayer(entity, blockCtx = null) {
          if (entity.hasOwnProperty("layer") && entity.layer != null) {
+-            return entity.layer
 +            /* Layer "0" inside a block definition is special in AutoCAD: its entities appear on the
 +             * layer of the INSERT (and take its color and visibility), not on layer 0 itself.
 +             */
-+            if (blockCtx && entity.layer === "0") {
++            const name = this._CanonicalLayerName(entity.layer) ?? entity.layer
++            if (blockCtx && name === "0") {
 +                return null
 +            }
-             return entity.layer
++            return name
          }
          /* For block definition missing layer means taking layer from corresponding `INSERT` entity,
-@@ -2620,7 +4021,9 @@
+          * for instant entities use layer "0" as fallback to match reference software behavior.
+@@ -2620,7 +4202,9 @@
              origin: this.origin,
              bounds: this.bounds,
              hasMissingChars: this.hasMissingChars,
@@ -1977,28 +2255,69 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
          }
  
          const buffers = {
-@@ -3122,7 +4525,7 @@
+@@ -2933,6 +4517,12 @@
+          * outermost block.
+          */
+         this.blockPath = [this.name]
++        /* Color a BYBLOCK entity inside this block takes: the color of the INSERT that references
++         * the block (a nested INSERT sets it, see _ProcessInsert). Null at the outermost block
++         * definition: its BYBLOCK colors stay sentinels until the top-level INSERT is flattened
++         * (v2.6).
++         */
++        this.byBlockColor = null
+     }
+ 
+     /** @returns {string} Block name */
+@@ -3120,9 +4710,11 @@
+      * @param {number} params.color
+      * @param {?number} params.lineType
       * @param {Boolean} params.shape true if closed shape.
++     * @param {Boolean} [params.mask] true for a background mask fill (MTEXT background fill /
++     *  WIPEOUT) - drawn above line work and below text, not color corrected (v2.6).
       */
      constructor({type, vertices, indices = null, layer = null, color, lineType = 0,
 -                 shape = false}) {
-+                 shape = false, text = false}) {
++                 shape = false, text = false, mask = false}) {
          this.type = type
          this.vertices = vertices
          this.indices = indices
-@@ -3130,6 +4533,8 @@
+@@ -3130,6 +4722,10 @@
          this.color = color
          this.lineType = lineType
          this.shape = shape
 +        /* True for text glyph triangles, which are drawn above all other geometry. */
 +        this.text = !!text
++        /* True for background mask fills (v2.6). */
++        this.mask = !!mask
      }
  
      /** Check the entity can be written to a batch. A non-finite vertex would otherwise poison the
+@@ -3351,7 +4947,12 @@
+ /** Special color values, used for block entities. Regular entity color is resolved instantly. */
+ export const ColorCode = Object.freeze({
+     BY_LAYER: -1,
+-    BY_BLOCK: -2
++    BY_BLOCK: -2,
++    /** Background mask fill that follows the drawing background color (MTEXT group 90 bit 2, WIPEOUT).
++     * The viewer resolves it to the current clear color, so the mask stays the drawing background
++     * in both the dark and the light theme (v2.6).
++     */
++    BACKGROUND: -3
+ })
+ 
+ /** Default values for `sceneOptions`, the scene generation options a viewer is constructed
 diff -ruN a/src/DxfViewer.js b/src/DxfViewer.js
---- a/src/DxfViewer.js	2026-12-29 21:02:51.229364130 +0900
-+++ b/src/DxfViewer.js	2026-12-29 21:02:51.225364130 +0900
-@@ -254,6 +254,13 @@
+--- a/src/DxfViewer.js	2026-12-30 06:28:54.979572393 +0900
++++ b/src/DxfViewer.js	2026-12-30 06:28:55.171572399 +0900
+@@ -211,6 +211,7 @@
+         this.canvasWidth = width
+         this.canvasHeight = height
+         this.renderer.setSize(width, height)
++        this._ApplyLineWidth()
+         if (this.controls) {
+             this.controls.update()
+         }
+@@ -254,6 +255,13 @@
          this.origin = scene.origin
          this.bounds = scene.bounds
          this.hasMissingChars = scene.hasMissingChars
@@ -2012,7 +2331,7 @@ diff -ruN a/src/DxfViewer.js b/src/DxfViewer.js
  
          for (const layer of scene.layers) {
              this.layers.set(layer.name,
-@@ -289,6 +296,8 @@
+@@ -289,6 +297,8 @@
              this._LoadBatch(scene, batch)
          }
  
@@ -2021,7 +2340,18 @@ diff -ruN a/src/DxfViewer.js b/src/DxfViewer.js
          this._Emit("loaded")
  
          if (scene.bounds) {
-@@ -502,6 +511,13 @@
+@@ -381,7 +391,9 @@
+          * recompiled and no object is rebuilt.
+          */
+         this.materials.each(entry =>
+-            entry.material.uniforms.color.value.setHex(this._TransformColor(entry.key.color)))
++            entry.material.uniforms.color.value.setHex(
++                entry.key.isMask ? this._ResolveMaskColor(entry.key.color)
++                                 : this._TransformColor(entry.key.color)))
+ 
+         this.Render()
+     }
+@@ -502,6 +514,13 @@
          return this.bounds
      }
  
@@ -2035,7 +2365,7 @@ diff -ruN a/src/DxfViewer.js b/src/DxfViewer.js
      /** Subscribe to the specified event. The following events are defined:
       *  * "loaded" - new scene loaded.
       *  * "cleared" - current scene cleared.
-@@ -617,6 +633,20 @@
+@@ -617,6 +636,24 @@
          this.SetSize(Math.floor(entry.contentRect.width), Math.floor(entry.contentRect.height))
      }
  
@@ -2045,8 +2375,12 @@ diff -ruN a/src/DxfViewer.js b/src/DxfViewer.js
 +     */
 +    _ApplyDrawOrder() {
 +        const children = this.scene.children
-+        const order = children.map((obj, index) => ({obj, index, tier: obj._dxfViewerTier ?? 0}))
-+        order.sort((a, b) => a.tier - b.tier || a.index - b.index)
++        const order = children.map((obj, index) => ({
++            obj, index,
++            tier: obj._dxfViewerTier ?? 0,
++            pass: obj._dxfViewerPass ?? 0
++        }))
++        order.sort((a, b) => a.tier - b.tier || a.pass - b.pass || a.index - b.index)
 +        children.length = 0
 +        for (const entry of order) {
 +            children.push(entry.obj)
@@ -2056,7 +2390,76 @@ diff -ruN a/src/DxfViewer.js b/src/DxfViewer.js
      _LoadBatch(scene, batch) {
          if (batch.key.blockName !== null &&
              batch.key.geometryType !== BatchingKey.GeometryType.BLOCK_INSTANCE &&
-@@ -928,6 +958,61 @@
+@@ -640,22 +677,36 @@
+      *      contrast correction. The material cache is keyed by this color so that the correction
+      *      can be re-applied to the existing materials when the background changes.
+      * @param {number} instanceType
++     * @param {boolean} [isMask] Background mask fill: use the exact color (the drawing background
++     *      for ColorCode.BACKGROUND), not the contrast corrected one (v2.6).
+      */
+-    _GetSimpleColorMaterial(color, instanceType = InstanceType.NONE) {
+-        const key = new MaterialKey(instanceType, null, color, 0)
++    _GetSimpleColorMaterial(color, instanceType = InstanceType.NONE, isMask = false) {
++        const key = new MaterialKey(instanceType, null, color, 0, isMask)
+         let entry = this.materials.find({key})
+         if (entry !== null) {
+             return entry.material
+         }
+         entry = {
+             key,
+-            material: this._CreateSimpleColorMaterialInstance(this._TransformColor(color),
+-                                                              instanceType)
++            material: this._CreateSimpleColorMaterialInstance(
++                isMask ? this._ResolveMaskColor(color) : this._TransformColor(color),
++                instanceType)
+         }
+         this.materials.insert(entry)
+         return entry.material
+     }
+ 
++    /** Rendering color of a background mask fill (MTEXT background fill / WIPEOUT).
++     * ColorCode.BACKGROUND follows the current drawing background; an explicit mask color is used
++     * as written - black stays black even on the dark theme where the contrast rule would invert
++     * a plain black entity to white.
++     * @param {number} color Mask color as the scene specifies it.
++     * @returns {number} RGB value.
++     */
++    _ResolveMaskColor(color) {
++        return color === ColorCode.BACKGROUND ? this.clearColor : (color & 0xffffff)
++    }
++
+     _CreateSimpleColorMaterial(instanceType = InstanceType.NONE) {
+         const shaders = this._GenerateShaders(instanceType, false)
+         return new three.RawShaderMaterial({
+@@ -681,9 +732,27 @@
+         /* Should reuse compiled shaders. */
+         const m = src.clone()
+         m.uniforms.color = {value: new three.Color(color)}
++        /* Hairline lines (v2.6). three passes material.linewidth * pixelRatio to gl.lineWidth(); a
++         * material without `linewidth` counts as 1, so on GLES drivers that support wide lines a
++         * line is drawn pixelRatio buffer pixels wide - on a DPR-3 phone with the large-drawing
++         * pixel-ratio cap that turns every hairline into a 2-3x thick bar and the grey background
++         * pipes read as dense and bright. Compensate so gl.lineWidth() receives 1.
++         */
++        m.linewidth = 1 / (this.renderer ? this.renderer.getPixelRatio() : 1)
+         return m
+     }
+ 
++    /** Keep the hairline line width correct after the renderer pixel ratio changes (v2.6). */
++    _ApplyLineWidth() {
++        if (!this.materials || !this.renderer) {
++            return
++        }
++        const width = 1 / this.renderer.getPixelRatio()
++        this.materials.each(entry => {
++            entry.material.linewidth = width
++        })
++    }
++
+     /** @param {number} color Color RGB numeric value, as the drawing specifies it - before the
+      *      contrast correction. The material cache is keyed by this color so that the correction
+      *      can be re-applied to the existing materials when the background changes.
+@@ -928,6 +997,66 @@
      MAX: 3
  })
  
@@ -2070,6 +2473,11 @@ diff -ruN a/src/DxfViewer.js b/src/DxfViewer.js
 +    GRAY_TEXT: 1,
 +    /** Line work — lines, points and colored fills — in every color, white included. */
 +    LINEWORK: 2,
++    /** Background mask fill (MTEXT background fill, WIPEOUT): above all line work, below text
++     *  (v2.6). Placed between LINEWORK and TEXT so a label mask hides the pipes behind the text
++     *  while the glyphs stay on top.
++     */
++    MASK: 2.5,
 +    /** White / bright neutral text. */
 +    TEXT: 3,
 +    /** Text carrying a hue (yellow, red, cyan, magenta, green, ...). */
@@ -2118,7 +2526,7 @@ diff -ruN a/src/DxfViewer.js b/src/DxfViewer.js
  class Batch {
      /**
       * @param {DxfViewer} viewer
-@@ -1018,8 +1103,13 @@
+@@ -1018,8 +1147,13 @@
          const color = instanceBatch ?
              instanceBatch._GetInstanceColor(this) : this.key.color
  
@@ -2134,7 +2542,22 @@ diff -ruN a/src/DxfViewer.js b/src/DxfViewer.js
  
          //XXX line type
          const materialFactory =
-@@ -1052,6 +1142,15 @@
+@@ -1029,9 +1163,13 @@
+ 
+         /* The color is passed as the drawing specifies it; the contrast correction is applied by
+          * the material factory and re-applied by SetClearColor() when the background changes.
++         * A background mask (MTEXT background fill / WIPEOUT) instead keeps its exact color:
++         * the drawing background for ColorCode.BACKGROUND, or the mask color as written.
+          */
++        const isMask = !!this.key.isMask
+         const material = materialFactory.call(this.viewer, color,
+-                                              instanceBatch?.GetInstanceType() ?? InstanceType.NONE)
++                                              instanceBatch?.GetInstanceType() ?? InstanceType.NONE,
++                                              isMask)
+ 
+         let objConstructor
+         switch (this.key.geometryType) {
+@@ -1052,6 +1190,20 @@
              throw new Error("Unexpected geometry type:" + this.key.geometryType)
          }
  
@@ -2144,13 +2567,18 @@ diff -ruN a/src/DxfViewer.js b/src/DxfViewer.js
 +         * This keeps grey background labels from covering colored or white text and line work,
 +         * and keeps white and colored text above all lines.
 +         */
-+        const tier = ClassifyDrawTier(this.key.isText, color, this.key.geometryType)
++        const tier = isMask ? DrawTier.MASK : ClassifyDrawTier(this.key.isText, color, this.key.geometryType)
 +        const isText = this.key.isText
++        /* Within the line work tier a colored fill or line is painted after the neutral (grey/
++         * white) line work it sits on: the grey background pipes no longer cut across a green
++         * bar (v2.6). _ApplyDrawOrder() sorts by (tier, pass, index).
++         */
++        const pass = tier === DrawTier.LINEWORK && !IsAchromaticColor(color) ? 1 : 0
 +
          function CreateObject(vertices, indices) {
              const geometry = instanceBatch ?
                  new three.InstancedBufferGeometry() : new three.BufferGeometry()
-@@ -1063,7 +1162,10 @@
+@@ -1063,7 +1215,12 @@
              const obj = new objConstructor(geometry, material)
              obj.frustumCulled = false
              obj.matrixAutoUpdate = false
@@ -2158,12 +2586,33 @@ diff -ruN a/src/DxfViewer.js b/src/DxfViewer.js
              obj._dxfViewerLayer = layer
 +            obj._dxfViewerTier = tier
 +            obj._dxfViewerText = isText
++            obj._dxfViewerMask = isMask
++            obj._dxfViewerPass = pass
              return obj
          }
  
+@@ -1114,10 +1271,16 @@
+         if (defColor === ColorCode.BY_BLOCK) {
+             return this.key.color
+         } else if (defColor === ColorCode.BY_LAYER) {
+-            if (blockBatch.layer) {
++            if (blockBatch.layer && blockBatch.layer.color !== undefined && blockBatch.layer.color !== null) {
+                 return blockBatch.layer.color
+             }
+-            return this.layer ? this.layer.color : 0
++            if (this.layer && this.layer.color !== undefined && this.layer.color !== null) {
++                return this.layer.color
++            }
++            /* Unknown layer / no color recorded: white (AutoCAD default), never 0 - black is
++             * inverted to white by the contrast rule anyway (v2.6).
++             */
++            return 0xffffff
+         }
+         return defColor
+     }
 diff -ruN a/src/LinearDimension.js b/src/LinearDimension.js
---- a/src/LinearDimension.js	2026-12-29 21:02:51.189364129 +0900
-+++ b/src/LinearDimension.js	2026-12-29 21:02:51.185364128 +0900
+--- a/src/LinearDimension.js	2026-12-30 06:28:54.983572393 +0900
++++ b/src/LinearDimension.js	2026-12-30 06:28:55.175572399 +0900
 @@ -48,7 +48,26 @@
      /** A stroke across the dimension point. */
      TICK: 1,
@@ -2252,9 +2701,42 @@ diff -ruN a/src/LinearDimension.js b/src/LinearDimension.js
      _CreateTick(layout, transform, color) {
          layout.AddLine(new Vector2(0.5, 0.5).applyMatrix3(transform),
                         new Vector2(-0.5, -0.5).applyMatrix3(transform),
+diff -ruN a/src/MaterialKey.js b/src/MaterialKey.js
+--- a/src/MaterialKey.js	2026-12-30 06:28:54.983572393 +0900
++++ b/src/MaterialKey.js	2026-12-30 06:28:55.175572399 +0900
+@@ -9,12 +9,16 @@
+      *  correction against the background color is applied.
+      * @param {?number} lineType Line type ID, null for non-lines. Zero is default type (solid
+      *  line).
++     * @param {boolean} [isMask] True for a background mask fill material (v2.6): its color is not
++     *  contrast corrected and follows the drawing background when it is ColorCode.BACKGROUND, so
++     *  it must not share an entry with a plain entity material of the same color.
+      */
+-    constructor(instanceType, geometryType, color, lineType) {
++    constructor(instanceType, geometryType, color, lineType, isMask = false) {
+         this.instanceType = instanceType
+         this.geometryType = geometryType ?? null
+         this.color = color
+         this.lineType = lineType ?? null
++        this.isMask = !!isMask
+     }
+ 
+     /** Comparator function. Fields lexical order corresponds to the constructor arguments order.
+@@ -33,6 +37,10 @@
+         if (c !== 0) {
+             return c
+         }
+-        return CompareValues(this.lineType, other.lineType)
++        c = CompareValues(this.lineType, other.lineType)
++        if (c !== 0) {
++            return c
++        }
++        return CompareValues(this.isMask ? 1 : 0, other.isMask ? 1 : 0)
+     }
+ }
 diff -ruN a/src/TextRenderer.js b/src/TextRenderer.js
---- a/src/TextRenderer.js	2026-12-29 21:02:51.237364130 +0900
-+++ b/src/TextRenderer.js	2026-12-29 21:02:51.237364130 +0900
+--- a/src/TextRenderer.js	2026-12-30 06:28:54.991572394 +0900
++++ b/src/TextRenderer.js	2026-12-30 06:28:55.183572400 +0900
 @@ -231,11 +231,16 @@
       * @param {number} params.color
       * @param {?string} params.layer
@@ -2285,6 +2767,32 @@ diff -ruN a/src/TextRenderer.js b/src/TextRenderer.js
      }
  
      /**
+@@ -267,14 +275,14 @@
+      *  glyph.
+      */
+     *RenderMText({formattedText, position, fontSize, width = null, rotation = 0, direction = null,
+-                 attachment, lineSpacing = 1, color, layer = null}) {
++                 attachment, lineSpacing = 1, color, layer = null, onLayout = null}) {
+         if (!fontSize) {
+             fontSize = 1
+         }
+         const box = new TextBox(fontSize, this._GetCharShape.bind(this))
+         box.FeedText(formattedText)
+         yield* box.Render(position, width, rotation, direction, attachment, lineSpacing, color,
+-                          layer)
++                          layer, onLayout)
+     }
+ 
+     /** @returns {CharShape} Shape for the specified character.
+@@ -686,7 +694,7 @@
+         }
+     }
+ 
+-    *Render(position, width, rotation, direction, attachment, lineSpacing, color, layer) {
++    *Render(position, width, rotation, direction, attachment, lineSpacing, color, layer, onLayout = null) {
+         for (const p of this.paragraphs) {
+             p.BuildLines(width)
+         }
 @@ -731,16 +739,20 @@
  
          const lineHeight = lineSpacing * 5 * this.fontSize / 3
@@ -2314,7 +2822,22 @@ diff -ruN a/src/TextRenderer.js b/src/TextRenderer.js
  
          /* TOP_LEFT is the box origin itself. It is also the default for group 71, so an attachment
           * point which is absent or out of range gets it, as it gets left alignment above. ezdxf
-@@ -1253,12 +1265,36 @@
+@@ -783,6 +795,14 @@
+         MatrixRotateCW(transform, -rotation * Math.PI / 180)
+         MatrixTranslate(transform, position.x, position.y)
+ 
++        /* Text box in the text's own frame: x in [0, width], y in [-height, 0]. Reported through
++         * the callback so a background mask (MTEXT background fill, v2.6) can cover exactly the
++         * laid out text.
++         */
++        if (onLayout) {
++            onLayout({width, height, transform, rotation, fontSize: this.fontSize})
++        }
++
+         let y = -this.fontSize
+         for (const p of this.paragraphs) {
+             if (p.lines === null) {
+@@ -1253,12 +1273,36 @@
       * @returns {Generator<Entity>} Rendering entities. Currently just indexed triangles for each
       *  glyph.
       */
@@ -2352,7 +2875,7 @@ diff -ruN a/src/TextRenderer.js b/src/TextRenderer.js
          endPos = endPos ?? startPos
          if (rotation) {
              rotation *= -Math.PI / 180
-@@ -1277,7 +1313,11 @@
+@@ -1277,7 +1321,11 @@
              new Vector2(startPos.x, startPos.y) : new Vector2(endPos.x, endPos.y)
  
          const GetFitScale = () => {
@@ -2365,7 +2888,7 @@ diff -ruN a/src/TextRenderer.js b/src/TextRenderer.js
              if (width < Number.MIN_VALUE * 2) {
                  return widthFactor
              }
-@@ -1377,7 +1417,8 @@
+@@ -1377,7 +1425,8 @@
                     type: Entity.Type.TRIANGLES,
                     vertices: glyph.vertices,
                     indices: glyph.shape.indices,
@@ -2376,8 +2899,8 @@ diff -ruN a/src/TextRenderer.js b/src/TextRenderer.js
              }
          }
 diff -ruN a/src/index.d.ts b/src/index.d.ts
---- a/src/index.d.ts	2026-12-29 21:02:51.241364131 +0900
-+++ b/src/index.d.ts	2026-12-29 21:02:51.241364131 +0900
+--- a/src/index.d.ts	2026-12-30 06:28:54.995572394 +0900
++++ b/src/index.d.ts	2026-12-30 06:28:55.183572400 +0900
 @@ -94,6 +94,8 @@
      ShowLayer(name: string, show: boolean): void
      Subscribe(eventName: EventName, eventHandler: (event: any) => void): void
@@ -2388,25 +2911,27 @@ diff -ruN a/src/index.d.ts b/src/index.d.ts
      CanvasToSceneCoord(x: number, y: number): {x: number, y: number}
      /** Canvas coordinates of a point in the scene; may lie outside the canvas. */
 diff -ruN a/src/parser/DxfParser.js b/src/parser/DxfParser.js
---- a/src/parser/DxfParser.js	2026-12-29 21:02:51.221364130 +0900
-+++ b/src/parser/DxfParser.js	2026-12-29 21:02:51.217364130 +0900
-@@ -18,6 +18,7 @@
+--- a/src/parser/DxfParser.js	2026-12-30 06:28:54.823572389 +0900
++++ b/src/parser/DxfParser.js	2026-12-30 06:28:55.011572394 +0900
+@@ -18,6 +18,8 @@
  import Spline from "./entities/spline.js"
  import Text from "./entities/text.js"
  import Hatch from "./entities/hatch.js"
 +import Table from "./entities/table.js"
++import Wipeout from "./entities/wipeout.js"
  import dimStyleCodes from "./DimStyleCodes.js"
  //import Vertex from "./entities/.js";
  
-@@ -49,6 +50,7 @@
+@@ -49,6 +51,8 @@
      dxfParser.registerEntityHandler(Spline)
      dxfParser.registerEntityHandler(Text)
      dxfParser.registerEntityHandler(Hatch)
 +    dxfParser.registerEntityHandler(Table)
++    dxfParser.registerEntityHandler(Wipeout)
      //dxfParser.registerEntityHandler(require('./entities/vertex'));
  }
  
-@@ -143,6 +145,10 @@
+@@ -143,6 +147,10 @@
                      log.debug("> TABLES")
                      dxf.tables = parseTables()
                      log.debug("<")
@@ -2417,7 +2942,7 @@ diff -ruN a/src/parser/DxfParser.js b/src/parser/DxfParser.js
                  } else if (curr.value === "EOF") {
                      log.debug("EOF")
                  } else {
-@@ -314,6 +320,117 @@
+@@ -314,6 +322,117 @@
      }
  
      /**
@@ -2536,8 +3061,8 @@ diff -ruN a/src/parser/DxfParser.js b/src/parser/DxfParser.js
       * @returns {Object} Object representing tables
       */
 diff -ruN a/src/parser/ParseHelpers.js b/src/parser/ParseHelpers.js
---- a/src/parser/ParseHelpers.js	2026-12-29 21:02:51.225364130 +0900
-+++ b/src/parser/ParseHelpers.js	2026-12-29 21:02:51.225364130 +0900
+--- a/src/parser/ParseHelpers.js	2026-12-30 06:28:54.823572389 +0900
++++ b/src/parser/ParseHelpers.js	2026-12-30 06:28:55.011572394 +0900
 @@ -104,9 +104,30 @@
      case 48:
          entity.lineTypeScale = curr.value
@@ -2584,8 +3109,8 @@ diff -ruN a/src/parser/ParseHelpers.js b/src/parser/ParseHelpers.js
      default:
          return false
 diff -ruN a/src/parser/entities/attdef.js b/src/parser/entities/attdef.js
---- a/src/parser/entities/attdef.js	2026-12-29 21:02:51.213364129 +0900
-+++ b/src/parser/entities/attdef.js	2026-12-29 21:02:51.213364129 +0900
+--- a/src/parser/entities/attdef.js	2026-12-30 06:28:54.811572388 +0900
++++ b/src/parser/entities/attdef.js	2026-12-30 06:28:54.999572394 +0900
 @@ -7,7 +7,7 @@
  EntityParser.prototype.parseEntity = function(scanner, curr) {
      var entity = {
@@ -2627,8 +3152,8 @@ diff -ruN a/src/parser/entities/attdef.js b/src/parser/entities/attdef.js
              entity.mirrored = !!(curr.value & 0x04)
              break
 diff -ruN a/src/parser/entities/attribute.js b/src/parser/entities/attribute.js
---- a/src/parser/entities/attribute.js	2026-12-29 21:02:51.217364130 +0900
-+++ b/src/parser/entities/attribute.js	2026-12-29 21:02:51.217364130 +0900
+--- a/src/parser/entities/attribute.js	2026-12-30 06:28:54.811572388 +0900
++++ b/src/parser/entities/attribute.js	2026-12-30 06:28:54.999572394 +0900
 @@ -7,7 +7,7 @@
  EntityParser.prototype.parseEntity = function(scanner, curr) {
      var entity = {
@@ -2682,19 +3207,26 @@ diff -ruN a/src/parser/entities/attribute.js b/src/parser/entities/attribute.js
          case 74:
              entity.verticalJustification = curr.value
 diff -ruN a/src/parser/entities/mtext.js b/src/parser/entities/mtext.js
---- a/src/parser/entities/mtext.js	2026-12-29 21:02:51.197364129 +0900
-+++ b/src/parser/entities/mtext.js	2026-12-29 21:02:51.193364129 +0900
-@@ -34,6 +34,18 @@
+--- a/src/parser/entities/mtext.js	2026-12-30 06:28:54.815572388 +0900
++++ b/src/parser/entities/mtext.js	2026-12-30 06:28:55.003572394 +0900
+@@ -34,6 +34,25 @@
          case 44:
              entity.lineSpacing = curr.value
              break
 +        case 45: // Background fill box scale
 +            entity.fillBoxScale = curr.value
 +            break
-+        case 63: // Background fill color (ACI index)
++        case 63: // Background fill color (ACI index) - used when group 90 has bit 1 set
 +            entity.backgroundFillColor = curr.value
 +            break
-+        case 90: // Background fill setting (0 = off, 1 = fill color, 2 = drawing window color, 3 = color 63)
++        case 421: // Background fill TrueColor (low 24 bits; the high byte is a method marker)
++            entity.backgroundFillTrueColor = curr.value & 0xffffff
++            break
++        case 441: // Background fill transparency (0-255), informational
++            entity.backgroundFillTransparency = curr.value
++            break
++        case 90: // Background fill setting: bit 1 = fill color (63/421), bit 2 = drawing window color,
++                 // bit 16 (0x10) = text frame only
 +            entity.backgroundFillSetting = curr.value
 +            break
 +        case 73: // Line spacing style (1 = at least, 2 = exactly)
@@ -2704,8 +3236,8 @@ diff -ruN a/src/parser/entities/mtext.js b/src/parser/entities/mtext.js
              entity.rotation = curr.value
              break
 diff -ruN a/src/parser/entities/polyline.js b/src/parser/entities/polyline.js
---- a/src/parser/entities/polyline.js	2026-12-29 21:02:51.209364129 +0900
-+++ b/src/parser/entities/polyline.js	2026-12-29 21:02:51.209364129 +0900
+--- a/src/parser/entities/polyline.js	2026-12-30 06:28:54.815572388 +0900
++++ b/src/parser/entities/polyline.js	2026-12-30 06:28:55.003572394 +0900
 @@ -25,9 +25,11 @@
          case 39: // thickness
              entity.thickness = curr.value
@@ -2722,7 +3254,7 @@ diff -ruN a/src/parser/entities/polyline.js b/src/parser/entities/polyline.js
              entity.shape = (curr.value & 1) !== 0
 diff -ruN a/src/parser/entities/table.js b/src/parser/entities/table.js
 --- a/src/parser/entities/table.js	1970-01-01 09:00:00.000000000 +0900
-+++ b/src/parser/entities/table.js	2026-12-29 21:02:51.193364129 +0900
++++ b/src/parser/entities/table.js	2026-12-30 06:28:55.007572394 +0900
 @@ -0,0 +1,140 @@
 +
 +import * as helpers from "../ParseHelpers.js"
@@ -2865,8 +3397,8 @@ diff -ruN a/src/parser/entities/table.js b/src/parser/entities/table.js
 +    return entity
 +}
 diff -ruN a/src/parser/entities/text.js b/src/parser/entities/text.js
---- a/src/parser/entities/text.js	2026-12-29 21:02:51.201364129 +0900
-+++ b/src/parser/entities/text.js	2026-12-29 21:02:51.197364129 +0900
+--- a/src/parser/entities/text.js	2026-12-30 06:28:54.819572388 +0900
++++ b/src/parser/entities/text.js	2026-12-30 06:28:55.007572394 +0900
 @@ -29,12 +29,18 @@
          case 50: // Rotation in degrees
              entity.rotation = curr.value
@@ -2887,8 +3419,8 @@ diff -ruN a/src/parser/entities/text.js b/src/parser/entities/text.js
          case 72: // Horizontal alignment
              entity.halign = curr.value
 diff -ruN a/src/parser/entities/vertex.js b/src/parser/entities/vertex.js
---- a/src/parser/entities/vertex.js	2026-12-29 21:02:51.205364129 +0900
-+++ b/src/parser/entities/vertex.js	2026-12-29 21:02:51.201364129 +0900
+--- a/src/parser/entities/vertex.js	2026-12-30 06:28:54.819572388 +0900
++++ b/src/parser/entities/vertex.js	2026-12-30 06:28:55.007572394 +0900
 @@ -24,8 +24,10 @@
              entity.z = curr.value
              break
@@ -2900,3 +3432,69 @@ diff -ruN a/src/parser/entities/vertex.js b/src/parser/entities/vertex.js
              break
          case 42: // bulge
              if (curr.value != 0) {
+diff -ruN a/src/parser/entities/wipeout.js b/src/parser/entities/wipeout.js
+--- a/src/parser/entities/wipeout.js	1970-01-01 09:00:00.000000000 +0900
++++ b/src/parser/entities/wipeout.js	2026-12-30 06:28:55.007572394 +0900
+@@ -0,0 +1,62 @@
++import * as helpers from "../ParseHelpers.js"
++
++export default function EntityParser() {}
++
++EntityParser.ForEntityName = "WIPEOUT"
++
++/** WIPEOUT (v2.6): same subclass as IMAGE (AcDbRasterImage) - an insertion point, the U/V
++ * vectors of one pixel, an image size, and the clip boundary polygon in image pixel coordinates
++ * (groups 14/24) whose count follows in group 91. The scene fills that polygon with the drawing
++ * background color (see DxfScene._DecomposeWipeout).
++ */
++EntityParser.prototype.parseEntity = function(scanner, curr) {
++    var entity = {type: curr.value, boundaryPoints: []}
++    curr = scanner.next()
++    while (curr !== "EOF") {
++        if (curr.code === 0) {
++            break
++        }
++        switch (curr.code) {
++        case 10: // Insertion point (WCS)
++            entity.insertionPoint = helpers.parsePoint(scanner)
++            break
++        case 11: // U-vector of a single pixel (WCS)
++            entity.uVector = helpers.parsePoint(scanner)
++            break
++        case 12: // V-vector of a single pixel (WCS)
++            entity.vVector = helpers.parsePoint(scanner)
++            break
++        case 13: // Image size in pixels (U, V)
++            entity.imageSize = helpers.parsePoint(scanner)
++            break
++        case 70: // Display properties
++            entity.displayFlags = curr.value
++            break
++        case 71: // Clip boundary type: 1 rectangular, 2 polygonal
++            entity.clipBoundaryType = curr.value
++            break
++        case 91: // Number of clip boundary vertices that follow
++            entity.boundaryCount = curr.value
++            break
++        case 14: // Clip boundary vertex (image pixel coordinates)
++            entity.boundaryPoints.push(helpers.parsePoint(scanner))
++            break
++        case 280: // Clipping state
++            entity.clippingState = curr.value
++            break
++        case 340:
++            entity.imagedefHandle = curr.value
++            break
++        case 360:
++            entity.imagedefReactorHandle = curr.value
++            break
++        case 100:
++            break
++        default:
++            helpers.checkCommonEntityProperties(entity, curr, scanner)
++            break
++        }
++        curr = scanner.next()
++    }
++    return entity
++}

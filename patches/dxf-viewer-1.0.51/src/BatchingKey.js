@@ -13,14 +13,19 @@ export class BatchingKey {
      * @param {boolean} [isText] True for glyph geometry (TEXT / MTEXT / ATTRIB / dimension text).
      *  Text batches are kept apart from other triangles so the viewer can draw them last, on top
      *  of lines, hatches and solids.
+     * @param {boolean} [isMask] True for a background mask fill (MTEXT background fill, WIPEOUT):
+     *  a polygon filled with the drawing background (or the mask color) that is drawn above line
+     *  work and below text, hiding what lies behind the label (v2.6). Its color is not corrected
+     *  against the background.
      */
-    constructor(layerName, blockName, geometryType, color, lineType, isText = false) {
+    constructor(layerName, blockName, geometryType, color, lineType, isText = false, isMask = false) {
         this.layerName = layerName ?? null
         this.blockName = blockName ?? null
         this.geometryType = geometryType ?? null
         this.color = color
         this.lineType = lineType ?? null
         this.isText = !!isText
+        this.isMask = !!isMask
     }
 
     /** Comparator function. Fields lexical order corresponds to the constructor arguments order.
@@ -48,7 +53,12 @@ export class BatchingKey {
             return c
         }
         /* Geometry (0) before text (1). */
-        return CompareValues(this.isText ? 1 : 0, other.isText ? 1 : 0)
+        c = CompareValues(this.isText ? 1 : 0, other.isText ? 1 : 0)
+        if (c !== 0) {
+            return c
+        }
+        /* Plain fills before background masks of the same color/type. */
+        return CompareValues(this.isMask ? 1 : 0, other.isMask ? 1 : 0)
     }
 
     IsIndexed() {

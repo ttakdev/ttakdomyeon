@@ -330,6 +330,16 @@ function DoubledSignedArea(a, b, c) {
 const QUAD_SPLIT_02 = Object.freeze([[0, 1, 2], [0, 2, 3]])
 const QUAD_SPLIT_13 = Object.freeze([[0, 1, 3], [1, 2, 3]])
 
+/** Comparison key for a DXF layer name: DXF layer names are case-insensitive, and a writer may
+ * pad them with spaces or store a different Unicode normalization (NFC vs NFD in Korean layer
+ * names). v2.6 uses this to find the LAYER record an entity means.
+ * @param {string} name
+ * @returns {string}
+ */
+function NormalizeLayerKey(name) {
+    return String(name).trim().normalize("NFC").toUpperCase()
+}
+
 /** Split a quad into two triangles along whichever diagonal lies inside it.
  *
  * Either diagonal does for a convex quad. A concave one has a single inner diagonal, the one from
@@ -409,6 +419,46 @@ export class DxfScene {
         this._mirrorTextCache = new Map()
         /* Serial for the temporary block names used by _ProcessMirroredInsertInstance(). */
         this._mirrorBlockSerial = 0
+        /* Loose layer-name index (trimmed, NFC, upper-case) -> canonical LAYER name, built lazily
+         * by _CanonicalLayerName() (v2.6).
+         */
+        this._layerIndex = null
+    }
+
+    /** Canonical LAYER table name for a layer name read from an entity or another record.
+     *
+     * DXF layer names are case-insensitive in AutoCAD, yet group 8 / group 2 record them as the
+     * writer spelled them, sometimes with surrounding spaces or a different Unicode
+     * normalization. An exact Map lookup then misses the LAYER record: a BYLAYER entity loses its
+     * color (falls to 0 = black, which the dark-background contrast rule turns into white) and
+     * its visibility no longer follows the layer toggle. v2.6 resolves names through this index.
+     *
+     * @param {?string} name Layer name as the entity spells it.
+     * @returns {?string} Name of the LAYER table record, null when no record matches.
+     */
+    _CanonicalLayerName(name) {
+        if (name === null || name === undefined) {
+            return null
+        }
+        if (this.layers.has(name)) {
+            return name
+        }
+        if (this._layerIndex === null) {
+            this._layerIndex = new Map()
+            for (const layerName of this.layers.keys()) {
+                const key = NormalizeLayerKey(layerName)
+                if (!this._layerIndex.has(key)) {
+                    this._layerIndex.set(key, layerName)
+                }
+            }
+        }
+        return this._layerIndex.get(NormalizeLayerKey(name)) ?? null
+    }
+
+    /** @param {?string} name Layer name. @returns {?object} LAYER table record, null if unknown. */
+    _GetLayer(name) {
+        const canonical = this._CanonicalLayerName(name)
+        return canonical === null ? null : (this.layers.get(canonical) ?? null)
     }
 
     /** Build the scene from the provided parsed DXF.
@@ -624,7 +674,7 @@ export class DxfScene {
         }
         const layerName = this._GetEntityLayer(entity)
         if (layerName != "0") {
-            const layer = this.layers.get(layerName)
+            const layer = this._GetLayer(layerName)
             if (layer?.frozen) {
                 return false
             }
@@ -780,6 +830,9 @@ export class DxfScene {
         case "MTEXT":
             renderEntities = this._DecomposeMText(entity, blockCtx)
             break
+        case "WIPEOUT":
+            renderEntities = this._DecomposeWipeout(entity, blockCtx)
+            break
         case "3DFACE":
             renderEntities = this._Decompose3DFace(entity, blockCtx)
             break
@@ -881,7 +934,7 @@ export class DxfScene {
         if (!name || /^BYLAYER$/i.test(String(name))) {
             const ln = layerName !== undefined && layerName !== null ? layerName
                 : this._GetEntityLayer(entity, blockCtx)
-            const layer = ln ? this.layers.get(ln) : null
+            const layer = ln ? this._GetLayer(ln) : null
             name = layer ? layer.lineType : null
         }
         if (!name || /^(BYLAYER|BYBLOCK|CONTINUOUS)$/i.test(String(name))) {
@@ -1665,7 +1718,31 @@ export class DxfScene {
             direction = null
         }
 
-        const renderEntities = this.textRenderer.RenderMText({
+        /* Background mask (v2.6): group 90 bit 1 = fill with the background fill color (63 ACI /
+         * 421 TrueColor), bit 2 = fill with the drawing window color (the drawing background).
+         * Group 45 is the box scale around the text (default 1.5, 1 = exact text box), so the mask
+         * grows by (scale - 1) / 2 of the text box on every side.
+         */
+        const bgSetting = Number(entity.backgroundFillSetting) || 0
+        const maskOn = (bgSetting & 3) !== 0
+        const boxScale = Number(entity.fillBoxScale) > 1 ? Number(entity.fillBoxScale) : 1.5
+        let maskColor = null
+        if (maskOn) {
+            if (bgSetting & 2) {
+                maskColor = ColorCode.BACKGROUND
+            } else if (entity.backgroundFillTrueColor !== undefined &&
+                       entity.backgroundFillTrueColor !== null) {
+                maskColor = entity.backgroundFillTrueColor & 0xffffff
+            } else {
+                const aci = Number(entity.backgroundFillColor)
+                maskColor = Number.isFinite(aci) && colorTable[aci] !== undefined ?
+                    colorTable[aci] : 0x000000
+            }
+        }
+
+        const renderEntities = []
+        let layout = null
+        for (const renderEntity of this.textRenderer.RenderMText({
             formattedText: parser.GetContent(),
             // May still be overwritten by inline formatting codes
             fontSize: entity.height ?? fixedHeight,
@@ -1673,16 +1750,93 @@ export class DxfScene {
             attachment: entity.attachmentPoint,
             lineSpacing: entity.lineSpacing,
             width: entity.width,
-            color, layer
-        })
+            color, layer,
+            onLayout: (l) => { layout = l }
+        })) {
+            renderEntities.push(renderEntity)
+        }
+
+        let mask = null
+        if (maskColor !== null && layout !== null && layout.width > 0 && layout.height > 0) {
+            const grow = (boxScale - 1) / 2
+            const x0 = -layout.width * grow, x1 = layout.width * (1 + grow)
+            const y0 = -layout.height * (1 + grow), y1 = layout.height * grow
+            const corner = (x, y) => new Vector2(x, y).applyMatrix3(layout.transform)
+            mask = new Entity({
+                type: Entity.Type.TRIANGLES,
+                vertices: [corner(x0, y1), corner(x1, y1), corner(x1, y0), corner(x0, y0)],
+                indices: [0, 1, 2, 0, 2, 3],
+                layer, color: maskColor, mask: true
+            })
+        }
+
         if (!transform) {
+            if (mask) {
+                yield mask
+            }
             yield* renderEntities
             return
+        }
+        if (mask) {
+            mask.vertices = TransformVertices(mask.vertices, transform)
+            yield mask
         }
         for (const renderEntity of renderEntities) {
             renderEntity.vertices = TransformVertices(renderEntity.vertices, transform)
             yield renderEntity
         }
+    }
+
+    /** WIPEOUT: an opaque polygon of the drawing background color (v2.6).
+     *
+     * The boundary vertices (groups 14/24) are in image pixel coordinates: WCS = O + u*U + v*V with
+     * the insertion point O (10) and the single-pixel U (11) / V (12) vectors. A rectangular clip
+     * boundary (71 = 1) gives two opposite corners; without usable boundary vertices the whole
+     * image (13: size in pixels) is masked.
+     * @param {object} entity Raw DXF WIPEOUT entity.
+     * @param {?BlockContext} blockCtx
+     * @returns {Generator<Entity>}
+     */
+    *_DecomposeWipeout(entity, blockCtx) {
+        const o = entity.insertionPoint
+        const u = entity.uVector
+        const v = entity.vVector
+        if (!o || !u || !v) {
+            return
+        }
+        const toWorld = (p) => ({x: o.x + p.x * u.x + p.y * v.x, y: o.y + p.x * u.y + p.y * v.y})
+        let raw = Array.isArray(entity.boundaryPoints) ? entity.boundaryPoints.slice() : []
+        if (entity.clipBoundaryType === 1 && raw.length === 2) {
+            const [a, b] = raw
+            raw = [a, {x: b.x, y: a.y}, b, {x: a.x, y: b.y}]
+        } else if (raw.length < 3) {
+            const w = Number(entity.imageSize?.x) || 1, h = Number(entity.imageSize?.y) || 1
+            raw = [{x: -0.5, y: -0.5}, {x: w - 0.5, y: -0.5},
+                   {x: w - 0.5, y: h - 0.5}, {x: -0.5, y: h - 0.5}]
+        }
+        let vertices = raw.map(toWorld)
+        if (vertices.length > 3) {
+            const a = vertices[0], b = vertices[vertices.length - 1]
+            if (Math.abs(a.x - b.x) < 1e-9 && Math.abs(a.y - b.y) < 1e-9) {
+                vertices.pop()
+            }
+        }
+        if (vertices.length < 3) {
+            return
+        }
+        const coords = []
+        for (const p of vertices) {
+            coords.push(p.x, p.y)
+        }
+        const indices = earcut(coords)
+        if (indices.length === 0) {
+            return
+        }
+        const layer = this._GetEntityLayer(entity, blockCtx)
+        yield new Entity({
+            type: Entity.Type.TRIANGLES, vertices, indices, layer,
+            color: ColorCode.BACKGROUND, mask: true
+        })
     }
 
     /**
@@ -1769,7 +1923,7 @@ export class DxfScene {
         }
         if (value === 256) {
             const layerName = this._GetEntityLayer(entity, blockCtx)
-            const layer = layerName !== null ? this.layers.get(layerName) : null
+            const layer = layerName !== null ? this._GetLayer(layerName) : null
             if (layer) {
                 return layer.color
             }
@@ -2570,6 +2724,10 @@ export class DxfScene {
                 return
             }
             const nestedCtx = blockCtx.NestedBlockContext(block, entity)
+            /* BYBLOCK entities of the nested block take the color of their own INSERT (which may
+             * be a sentinel of the enclosing block in turn). v2.6.
+             */
+            nestedCtx.byBlockColor = this._GetEntityColor(entity, blockCtx)
             if (block.data.entities) {
                 for (const child of block.data.entities) {
                     /* v2.5: nested block entities went straight to the decomposer, so 60=1 hidden
@@ -2675,19 +2833,26 @@ export class DxfScene {
          * controls it (v2.5). Previously the INSERT layer replaced every block entity's layer.
          */
         const targetLayerName = blockBatch.key.layerName ?? layerName
-        const layer = targetLayerName ? this.layers.get(targetLayerName) : null
+        const layer = targetLayerName ? this._GetLayer(targetLayerName) : null
         let color, lineType = 0
         if (blockBatch.key.color === ColorCode.BY_BLOCK) {
             color = blockColor
         } else if (blockBatch.key.color === ColorCode.BY_LAYER) {
-            color = layer?.color ?? 0
+            /* BYLAYER: the entity's own layer color, else the INSERT layer color. `?? 0` here was
+             * the v2.5 green-bar regression: a layer name the LAYER table spells differently (or a
+             * layer record without color) left `layer` undefined and color 0 (black), which the
+             * dark-background contrast rule flips to white. v2.6 falls back to the INSERT layer and
+             * finally to white, never to black.
+             */
+            color = layer?.color ?? (layerName ? this._GetLayer(layerName)?.color : undefined) ?? 0xffffff
         } else {
             color = blockBatch.key.color
         }
         //XXX line type
         /* Text keeps its own batch key and render order when a block is flattened. */
-        const key = new BatchingKey(targetLayerName, null, blockBatch.key.geometryType, color, lineType,
-                                    blockBatch.key.isText)
+        const key = new BatchingKey(layer ? layer.name : targetLayerName, null,
+                                    blockBatch.key.geometryType, color, lineType,
+                                    blockBatch.key.isText, blockBatch.key.isMask)
         const batch = this._GetBatch(key)
         batch.Merge(blockBatch, transform)
     }
@@ -2962,20 +3127,25 @@ export class DxfScene {
             return v
         }
         for (const blockBatch of block.batches) {
-            const layerName = blockBatch.key.layerName ?? insertLayer
-            const layer = layerName ? this.layers.get(layerName) : null
+            const targetLayerName = blockBatch.key.layerName ?? insertLayer
+            const layer = targetLayerName ? this._GetLayer(targetLayerName) : null
+            const layerName = layer ? layer.name : targetLayerName
             let color
             if (blockBatch.key.color === ColorCode.BY_BLOCK) {
                 color = blockColor
             } else if (blockBatch.key.color === ColorCode.BY_LAYER) {
-                color = layer?.color ?? 0
+                /* Same fallback as _FlattenBatch (v2.6): own layer color, else the INSERT layer's,
+                 * else white - never 0 (black), which the contrast rule turns into white anyway.
+                 */
+                color = layer?.color ?? (insertLayer ? this._GetLayer(insertLayer)?.color : undefined) ?? 0xffffff
             } else {
                 color = blockBatch.key.color
             }
+            const isMask = !!blockBatch.key.isMask
             const gtype = blockBatch.key.geometryType
             if (gtype === BatchingKey.GeometryType.POINTS) {
                 const out = this._GetBatch(new BatchingKey(layerName, null,
-                    BatchingKey.GeometryType.POINTS, color, 0, blockBatch.key.isText))
+                    BatchingKey.GeometryType.POINTS, color, 0, blockBatch.key.isText, isMask))
                 const buf = blockBatch.vertices
                 for (let i = 0; i + 1 < buf.size; i += 2) {
                     const x = buf.Get(i), y = buf.Get(i + 1)
@@ -2987,7 +3157,7 @@ export class DxfScene {
             } else if (gtype === BatchingKey.GeometryType.LINES) {
                 const out = this._GetBatch(new BatchingKey(layerName, null,
                     BatchingKey.GeometryType.LINES, color, blockBatch.key.lineType ?? 0,
-                    blockBatch.key.isText))
+                    blockBatch.key.isText, isMask))
                 const buf = blockBatch.vertices
                 for (let i = 0; i + 3 < buf.size; i += 4) {
                     this._EmitClippedSegment(storedClip, buf.Get(i), buf.Get(i + 1),
@@ -2996,7 +3166,7 @@ export class DxfScene {
             } else if (gtype === BatchingKey.GeometryType.INDEXED_LINES) {
                 const out = this._GetBatch(new BatchingKey(layerName, null,
                     BatchingKey.GeometryType.LINES, color, blockBatch.key.lineType ?? 0,
-                    blockBatch.key.isText))
+                    blockBatch.key.isText, isMask))
                 for (const chunk of blockBatch.chunks) {
                     const vbuf = chunk.vertices, ibuf = chunk.indices
                     for (let i = 0; i + 1 < ibuf.size; i += 2) {
@@ -3007,7 +3177,7 @@ export class DxfScene {
                 }
             } else if (gtype === BatchingKey.GeometryType.TRIANGLES) {
                 const out = this._GetBatch(new BatchingKey(layerName, null,
-                    BatchingKey.GeometryType.TRIANGLES, color, 0, blockBatch.key.isText))
+                    BatchingKey.GeometryType.TRIANGLES, color, 0, blockBatch.key.isText, isMask))
                 const buf = blockBatch.vertices
                 for (let i = 0; i + 5 < buf.size; i += 6) {
                     this._EmitClippedTriangle(storedClip, buf.Get(i), buf.Get(i + 1),
@@ -3015,7 +3185,7 @@ export class DxfScene {
                 }
             } else if (gtype === BatchingKey.GeometryType.INDEXED_TRIANGLES) {
                 const out = this._GetBatch(new BatchingKey(layerName, null,
-                    BatchingKey.GeometryType.TRIANGLES, color, 0, blockBatch.key.isText))
+                    BatchingKey.GeometryType.TRIANGLES, color, 0, blockBatch.key.isText, isMask))
                 for (const chunk of blockBatch.chunks) {
                     const vbuf = chunk.vertices, ibuf = chunk.indices
                     for (let i = 0; i + 2 < ibuf.size; i += 3) {
@@ -3782,7 +3952,7 @@ export class DxfScene {
         }
         const key = new BatchingKey(entity.layer, blockCtx?.name,
                                     BatchingKey.GeometryType.INDEXED_TRIANGLES,
-                                    entity.color, 0, entity.text)
+                                    entity.color, 0, entity.text, entity.mask)
         const batch = this._GetBatch(key)
         /* A large solid hatch may exceed the chunk limit. */
         for (const triChunk of entity._IterateTriangleChunks()) {
@@ -3817,14 +3987,16 @@ export class DxfScene {
             color = ColorCode.BY_BLOCK
         } else if (entity.colorIndex === 256) {
             /* Resolve color instantly if the entity has layer assigned, otherwise the layer is
-             * is taken from `INSERT` layer when rendering. An entity on layer "0" inside a block
-             * definition takes the layer of the INSERT, so it must stay BY_LAYER.
+             * taken from `INSERT` layer when rendering. An entity on layer "0" inside a block
+             * definition takes the layer of the INSERT, so it must stay BY_LAYER. The layer name
+             * is looked up loosely (case/space/NFC): v2.6 - an exact Map.get missed a layer the
+             * writer spelled differently, and the batch then took color 0 (black -> white).
              */
-            if (entity.hasOwnProperty("layer") && !(blockCtx && entity.layer === "0")) {
-                const layer = this.layers.get(entity.layer)
-                if (layer) {
-                    return layer.color
-                }
+            const ownLayer = entity.hasOwnProperty("layer") && entity.layer != null ?
+                this._GetLayer(entity.layer) : null
+            const ownLayerIsZero = ownLayer !== null ? ownLayer.name === "0" : entity.layer === "0"
+            if (ownLayer && ownLayer.color != null && !(blockCtx && ownLayerIsZero)) {
+                return ownLayer.color
             }
             color = ColorCode.BY_LAYER
         } else if (entity.hasOwnProperty("color") && entity.color != null) {
@@ -3833,6 +4005,14 @@ export class DxfScene {
         }
 
         if (blockCtx) {
+            /* A block-in-block INSERT carries its own color: the BYBLOCK colors of the entities
+             * it contains take that color (which may itself still be a BYBLOCK/BYLAYER sentinel
+             * of the enclosing block). v2.6.
+             */
+            if (color === ColorCode.BY_BLOCK && blockCtx.byBlockColor !== undefined &&
+                blockCtx.byBlockColor !== null) {
+                return blockCtx.byBlockColor
+            }
             return color
         }
         if (color === ColorCode.BY_BLOCK) {
@@ -3843,7 +4023,7 @@ export class DxfScene {
         }
         if (color === ColorCode.BY_LAYER) {
             if (entity.hasOwnProperty("layer")) {
-                const layer = this.layers.get(entity.layer)
+                const layer = this._GetLayer(entity.layer)
                 if (layer && layer.color != null) {
                     return layer.color
                 }
@@ -3861,10 +4041,11 @@ export class DxfScene {
             /* Layer "0" inside a block definition is special in AutoCAD: its entities appear on the
              * layer of the INSERT (and take its color and visibility), not on layer 0 itself.
              */
-            if (blockCtx && entity.layer === "0") {
+            const name = this._CanonicalLayerName(entity.layer) ?? entity.layer
+            if (blockCtx && name === "0") {
                 return null
             }
-            return entity.layer
+            return name
         }
         /* For block definition missing layer means taking layer from corresponding `INSERT` entity,
          * for instant entities use layer "0" as fallback to match reference software behavior.
@@ -4336,6 +4517,12 @@ class BlockContext {
          * outermost block.
          */
         this.blockPath = [this.name]
+        /* Color a BYBLOCK entity inside this block takes: the color of the INSERT that references
+         * the block (a nested INSERT sets it, see _ProcessInsert). Null at the outermost block
+         * definition: its BYBLOCK colors stay sentinels until the top-level INSERT is flattened
+         * (v2.6).
+         */
+        this.byBlockColor = null
     }
 
     /** @returns {string} Block name */
@@ -4523,9 +4710,11 @@ export class Entity {
      * @param {number} params.color
      * @param {?number} params.lineType
      * @param {Boolean} params.shape true if closed shape.
+     * @param {Boolean} [params.mask] true for a background mask fill (MTEXT background fill /
+     *  WIPEOUT) - drawn above line work and below text, not color corrected (v2.6).
      */
     constructor({type, vertices, indices = null, layer = null, color, lineType = 0,
-                 shape = false, text = false}) {
+                 shape = false, text = false, mask = false}) {
         this.type = type
         this.vertices = vertices
         this.indices = indices
@@ -4535,6 +4724,8 @@ export class Entity {
         this.shape = shape
         /* True for text glyph triangles, which are drawn above all other geometry. */
         this.text = !!text
+        /* True for background mask fills (v2.6). */
+        this.mask = !!mask
     }
 
     /** Check the entity can be written to a batch. A non-finite vertex would otherwise poison the
@@ -4756,7 +4947,12 @@ const DIM_COLOR_VARS = new Set(["DIMCLRD", "DIMCLRE", "DIMCLRT"])
 /** Special color values, used for block entities. Regular entity color is resolved instantly. */
 export const ColorCode = Object.freeze({
     BY_LAYER: -1,
-    BY_BLOCK: -2
+    BY_BLOCK: -2,
+    /** Background mask fill that follows the drawing background color (MTEXT group 90 bit 2, WIPEOUT).
+     * The viewer resolves it to the current clear color, so the mask stays the drawing background
+     * in both the dark and the light theme (v2.6).
+     */
+    BACKGROUND: -3
 })
 
 /** Default values for `sceneOptions`, the scene generation options a viewer is constructed

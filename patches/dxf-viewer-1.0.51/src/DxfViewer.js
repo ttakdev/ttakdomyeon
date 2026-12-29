@@ -211,6 +211,7 @@ export class DxfViewer {
         this.canvasWidth = width
         this.canvasHeight = height
         this.renderer.setSize(width, height)
+        this._ApplyLineWidth()
         if (this.controls) {
             this.controls.update()
         }
@@ -390,7 +391,9 @@ export class DxfViewer {
          * recompiled and no object is rebuilt.
          */
         this.materials.each(entry =>
-            entry.material.uniforms.color.value.setHex(this._TransformColor(entry.key.color)))
+            entry.material.uniforms.color.value.setHex(
+                entry.key.isMask ? this._ResolveMaskColor(entry.key.color)
+                                 : this._TransformColor(entry.key.color)))
 
         this.Render()
     }
@@ -639,8 +642,12 @@ export class DxfViewer {
      */
     _ApplyDrawOrder() {
         const children = this.scene.children
-        const order = children.map((obj, index) => ({obj, index, tier: obj._dxfViewerTier ?? 0}))
-        order.sort((a, b) => a.tier - b.tier || a.index - b.index)
+        const order = children.map((obj, index) => ({
+            obj, index,
+            tier: obj._dxfViewerTier ?? 0,
+            pass: obj._dxfViewerPass ?? 0
+        }))
+        order.sort((a, b) => a.tier - b.tier || a.pass - b.pass || a.index - b.index)
         children.length = 0
         for (const entry of order) {
             children.push(entry.obj)
@@ -670,20 +677,34 @@ export class DxfViewer {
      *      contrast correction. The material cache is keyed by this color so that the correction
      *      can be re-applied to the existing materials when the background changes.
      * @param {number} instanceType
+     * @param {boolean} [isMask] Background mask fill: use the exact color (the drawing background
+     *      for ColorCode.BACKGROUND), not the contrast corrected one (v2.6).
      */
-    _GetSimpleColorMaterial(color, instanceType = InstanceType.NONE) {
-        const key = new MaterialKey(instanceType, null, color, 0)
+    _GetSimpleColorMaterial(color, instanceType = InstanceType.NONE, isMask = false) {
+        const key = new MaterialKey(instanceType, null, color, 0, isMask)
         let entry = this.materials.find({key})
         if (entry !== null) {
             return entry.material
         }
         entry = {
             key,
-            material: this._CreateSimpleColorMaterialInstance(this._TransformColor(color),
-                                                              instanceType)
+            material: this._CreateSimpleColorMaterialInstance(
+                isMask ? this._ResolveMaskColor(color) : this._TransformColor(color),
+                instanceType)
         }
         this.materials.insert(entry)
         return entry.material
+    }
+
+    /** Rendering color of a background mask fill (MTEXT background fill / WIPEOUT).
+     * ColorCode.BACKGROUND follows the current drawing background; an explicit mask color is used
+     * as written - black stays black even on the dark theme where the contrast rule would invert
+     * a plain black entity to white.
+     * @param {number} color Mask color as the scene specifies it.
+     * @returns {number} RGB value.
+     */
+    _ResolveMaskColor(color) {
+        return color === ColorCode.BACKGROUND ? this.clearColor : (color & 0xffffff)
     }
 
     _CreateSimpleColorMaterial(instanceType = InstanceType.NONE) {
@@ -711,7 +732,25 @@ export class DxfViewer {
         /* Should reuse compiled shaders. */
         const m = src.clone()
         m.uniforms.color = {value: new three.Color(color)}
+        /* Hairline lines (v2.6). three passes material.linewidth * pixelRatio to gl.lineWidth(); a
+         * material without `linewidth` counts as 1, so on GLES drivers that support wide lines a
+         * line is drawn pixelRatio buffer pixels wide - on a DPR-3 phone with the large-drawing
+         * pixel-ratio cap that turns every hairline into a 2-3x thick bar and the grey background
+         * pipes read as dense and bright. Compensate so gl.lineWidth() receives 1.
+         */
+        m.linewidth = 1 / (this.renderer ? this.renderer.getPixelRatio() : 1)
         return m
+    }
+
+    /** Keep the hairline line width correct after the renderer pixel ratio changes (v2.6). */
+    _ApplyLineWidth() {
+        if (!this.materials || !this.renderer) {
+            return
+        }
+        const width = 1 / this.renderer.getPixelRatio()
+        this.materials.each(entry => {
+            entry.material.linewidth = width
+        })
     }
 
     /** @param {number} color Color RGB numeric value, as the drawing specifies it - before the
@@ -968,6 +1007,11 @@ const DrawTier = Object.freeze({
     GRAY_TEXT: 1,
     /** Line work — lines, points and colored fills — in every color, white included. */
     LINEWORK: 2,
+    /** Background mask fill (MTEXT background fill, WIPEOUT): above all line work, below text
+     *  (v2.6). Placed between LINEWORK and TEXT so a label mask hides the pipes behind the text
+     *  while the glyphs stay on top.
+     */
+    MASK: 2.5,
     /** White / bright neutral text. */
     TEXT: 3,
     /** Text carrying a hue (yellow, red, cyan, magenta, green, ...). */
@@ -1119,9 +1163,13 @@ class Batch {
 
         /* The color is passed as the drawing specifies it; the contrast correction is applied by
          * the material factory and re-applied by SetClearColor() when the background changes.
+         * A background mask (MTEXT background fill / WIPEOUT) instead keeps its exact color:
+         * the drawing background for ColorCode.BACKGROUND, or the mask color as written.
          */
+        const isMask = !!this.key.isMask
         const material = materialFactory.call(this.viewer, color,
-                                              instanceBatch?.GetInstanceType() ?? InstanceType.NONE)
+                                              instanceBatch?.GetInstanceType() ?? InstanceType.NONE,
+                                              isMask)
 
         let objConstructor
         switch (this.key.geometryType) {
@@ -1148,8 +1196,13 @@ class Batch {
          * This keeps grey background labels from covering colored or white text and line work,
          * and keeps white and colored text above all lines.
          */
-        const tier = ClassifyDrawTier(this.key.isText, color, this.key.geometryType)
+        const tier = isMask ? DrawTier.MASK : ClassifyDrawTier(this.key.isText, color, this.key.geometryType)
         const isText = this.key.isText
+        /* Within the line work tier a colored fill or line is painted after the neutral (grey/
+         * white) line work it sits on: the grey background pipes no longer cut across a green
+         * bar (v2.6). _ApplyDrawOrder() sorts by (tier, pass, index).
+         */
+        const pass = tier === DrawTier.LINEWORK && !IsAchromaticColor(color) ? 1 : 0
 
         function CreateObject(vertices, indices) {
             const geometry = instanceBatch ?
@@ -1166,6 +1219,8 @@ class Batch {
             obj._dxfViewerLayer = layer
             obj._dxfViewerTier = tier
             obj._dxfViewerText = isText
+            obj._dxfViewerMask = isMask
+            obj._dxfViewerPass = pass
             return obj
         }
 
@@ -1216,10 +1271,16 @@ class Batch {
         if (defColor === ColorCode.BY_BLOCK) {
             return this.key.color
         } else if (defColor === ColorCode.BY_LAYER) {
-            if (blockBatch.layer) {
+            if (blockBatch.layer && blockBatch.layer.color !== undefined && blockBatch.layer.color !== null) {
                 return blockBatch.layer.color
             }
-            return this.layer ? this.layer.color : 0
+            if (this.layer && this.layer.color !== undefined && this.layer.color !== null) {
+                return this.layer.color
+            }
+            /* Unknown layer / no color recorded: white (AutoCAD default), never 0 - black is
+             * inverted to white by the contrast rule anyway (v2.6).
+             */
+            return 0xffffff
         }
         return defColor
     }

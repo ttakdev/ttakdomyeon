@@ -132,6 +132,8 @@ function insert(w, layer, name, x, y, opts = {}) {
   }
   w.g(100, 'AcDbEntity')
   w.g(8, layer)
+  if (opts.color !== undefined) w.g(62, opts.color)
+  if (opts.trueColor !== undefined) w.g(420, opts.trueColor)
   if (opts.hidden) w.g(60, 1)
   w.g(100, 'AcDbBlockReference')
   if (opts.hasAttrib) w.g(66, 1)
@@ -202,7 +204,9 @@ function attdef(w, layer, tag, prompt, x, y, h, opts = {}) {
   w.g(70, (opts.invisible ? 1 : 0) | (opts.constant ? 2 : 0))
 }
 
-// MTEXT — opts: width(41), attachment(71), ocs(210 법선), rot(50 회전), dir([x,y] 11/21 방향 벡터)
+// MTEXT — opts: width(41), attachment(71), ocs(210 법선), rot(50 회전), dir([x,y] 11/21 방향 벡터),
+// bg(90 배경 채움 설정: bit1 채움색, bit2 도면 배경색), bgScale(45 여백 배율), bgAci(63 ACI),
+// bgTrue(421 TrueColor), bgTransp(441 투명도)
 function mtext(w, layer, str, x, y, h, opts = {}) {
   w.g(0, 'MTEXT')
   writeCommon(w, { handle: opts.handle ?? w.nextHandle(), layer, color: opts.color, trueColor: opts.trueColor, hidden: opts.hidden })
@@ -218,9 +222,65 @@ function mtext(w, layer, str, x, y, h, opts = {}) {
     w.g(11, fmt(opts.dir[0])); w.g(21, fmt(opts.dir[1])); w.g(31, '0.0')
   }
   w.g(50, fmt(opts.rot ?? 0))
+  if (opts.bg !== undefined) {
+    w.g(90, opts.bg)
+    if (opts.bgScale !== undefined) w.g(45, fmt(opts.bgScale))
+    if (opts.bgAci !== undefined) w.g(63, opts.bgAci)
+    if (opts.bgTrue !== undefined) w.g(421, opts.bgTrue)
+    if (opts.bgTransp !== undefined) w.g(441, opts.bgTransp)
+  }
   if (opts.ocs) {
     w.g(210, fmt(opts.ocs[0])); w.g(220, fmt(opts.ocs[1])); w.g(230, fmt(opts.ocs[2]))
   }
+}
+
+// HATCH — 닫힌 폴리라인 테두리 루프 1개 + 내장 패턴 정의선 1개(기본 45°). opts: solid(70=1),
+// pattern(간격), patternAngle(도), color, trueColor, hidden
+function hatch(w, layer, pts, opts = {}) {
+  const handle = opts.handle ?? w.nextHandle()
+  const spacing = opts.pattern ?? 30
+  const ang = opts.patternAngle ?? 45
+  w.g(0, 'HATCH')
+  writeCommon(w, { handle, layer, color: opts.color, trueColor: opts.trueColor, hidden: opts.hidden })
+  w.g(100, 'AcDbHatch')
+  w.g(10, '0.0'); w.g(20, '0.0'); w.g(30, '0.0')
+  w.g(210, '0.0'); w.g(220, '0.0'); w.g(230, '1.0')
+  w.g(2, opts.patternName ?? 'ANSI31')
+  w.g(70, opts.solid ? 1 : 0)
+  w.g(71, 0)
+  w.g(91, 1)
+  w.g(92, 1 | 2) // external + polyline
+  w.g(72, 0); w.g(73, 1); w.g(93, pts.length)
+  for (const p of pts) { w.g(10, fmt(p[0])); w.g(20, fmt(p[1])) }
+  w.g(97, 0)
+  w.g(75, 0); w.g(76, 1)
+  if (!opts.solid) {
+    const rad = ang * Math.PI / 180
+    w.g(52, '0.0'); w.g(41, '1.0'); w.g(77, 0)
+    w.g(78, 1)
+    w.g(53, fmt(ang)); w.g(43, '0.0'); w.g(44, '0.0')
+    w.g(45, fmt(-spacing * Math.sin(rad))); w.g(46, fmt(spacing * Math.cos(rad))); w.g(79, 0)
+  }
+  w.g(98, 1)
+  let cx = 0, cy = 0
+  for (const p of pts) { cx += p[0]; cy += p[1] }
+  w.g(10, fmt(cx / pts.length)); w.g(20, fmt(cy / pts.length))
+}
+
+// WIPEOUT — IMAGE 와 같은 구조(삽입점 10, 1픽셀 U(11)/V(12) 벡터, 이미지 크기 13/23, 경계 71/91/14/24)
+function wipeout(w, layer, opts) {
+  w.g(0, 'WIPEOUT')
+  writeCommon(w, { handle: opts.handle ?? w.nextHandle(), layer, color: opts.color, hidden: opts.hidden })
+  w.g(100, 'AcDbWipeout')
+  w.g(90, 0)
+  w.g(10, fmt(opts.x)); w.g(20, fmt(opts.y)); w.g(30, '0.0')
+  w.g(11, fmt(opts.ux)); w.g(21, fmt(opts.uy)); w.g(31, '0.0')
+  w.g(12, fmt(opts.vx)); w.g(22, fmt(opts.vy)); w.g(32, '0.0')
+  w.g(13, fmt(opts.sizeX ?? 1)); w.g(23, fmt(opts.sizeY ?? 1))
+  w.g(70, 7); w.g(280, 1); w.g(281, 50); w.g(282, 50); w.g(283, 0)
+  w.g(71, opts.btype ?? 2)
+  w.g(91, opts.pts.length)
+  for (const p of opts.pts) { w.g(14, fmt(p[0])); w.g(24, fmt(p[1])) }
 }
 
 // ARC — opts: rot? no; hidden/common 옵션 지원
@@ -411,7 +471,7 @@ function writeLayerTable(w, layers, lineTypes = []) {
     w.g(100, 'AcDbLayerTableRecord')
     w.g(2, l.name)
     w.g(70, l.frozen ? 1 : 0)
-    w.g(62, l.color)
+    if (l.color !== undefined) w.g(62, l.color)
     w.g(6, l.linetype ?? 'Continuous')
   }
   w.g(0, 'ENDTAB')
@@ -1193,6 +1253,141 @@ export function buildV25Display() {
   return w.text()
 }
 
+
+// ===========================================================================
+// 7) v26-display.dxf — 딱도면 v2.6 초록 막대 색 상속 · MTEXT 배경 마스크 · WIPEOUT · 그리기 계층 재현용
+//    익명 합성 픽스처 (실제 현장 도면·이름·회사명 없음).
+//
+// (A) 블록 안 초록 막대(HATCH 패턴 + LWPOLYLINE 테두리)의 색 상속:
+//     - BAR-OK      : 레이어 0(층별) → INSERT 레이어 V26-GRN(초록)
+//     - BAR-LC      : 레이어 'v26-lc' (LAYER 표에는 'V26-LC' 대문자) → 레이어 이름 대소문자 무시 매칭
+//     - BAR-NOCLR   : 레이어 V26-NOCLR (62 색 없음) → INSERT 레이어 색으로 폴백
+//     - BAR-UNK     : 레이어 V26-MISSING (LAYER 표에 없음) → INSERT 레이어 색으로 폴백
+//     - BAR-BYBLOCK : 색 0(BYBLOCK) → INSERT 색
+//     - BAR-ACI     : 색 3(ACI 초록) → 명시 색
+//     - BAR-TC      : TrueColor(420) 0x00C853 → TrueColor 우선
+//     - WRAP → 중첩 INSERT INNER-BAR(색 3) : 중첩 블록 BYBLOCK 은 그 중첩 INSERT 의 색을 따른다
+//     - BAR-SOLID   : 초록 SOLID HATCH — 회색 배경선이 위를 가로질러도 초록이 위에 그려져야 한다
+//     - BAR-MANY    : 60번 INSERT → 인스턴싱 경로(useCount×정점 > 1024)에서도 초록
+// (B) MTEXT 배경 마스크: 90=2(도면 배경색, 어두운 테마 → 검정) · 90=1+63=4(ACI 시안) ·
+//     90=1+421(TrueColor 0x804000) · 90 없음(대조군) · 회전 90° 마스크.
+//     뒤에 지나가는 회색 선(y=760/560/360, x=1300 세로선)이 마스크에 가려져야 한다.
+// (C) WIPEOUT: 직사각형 경계(71=1, 두 모서리) · 다각형 경계(71=2) — 도면 배경색 마스크로
+//     뒤의 회색 선을 가리고, 그 위의 글자(TEXT)는 보존.
+// ===========================================================================
+export function buildV26Display() {
+  const w = new DxfWriter()
+  writeHeader(w, { ltscale: 1 })
+  writeLayerTable(w, [
+    { name: '0', color: 7 },
+    { name: 'V26-GRN', color: 3 },
+    { name: 'V26-LC', color: 3 },
+    { name: 'V26-NOCLR' }, // 62 색 없음
+    { name: 'V26-GRAY', color: 8 },
+    { name: 'V26-TXT', color: 7 },
+    { name: 'V26-MASK', color: 7 },
+  ])
+
+  const R = [[0, 0], [60, 0], [60, 300], [0, 300]]
+  w.section('BLOCKS')
+  beginBlock(w, '*Model_Space', [0, 0])
+  endBlock(w)
+
+  beginBlock(w, 'BAR-OK', [0, 0])
+  hatch(w, '0', R, { handle: 'F201' })
+  lwpoly(w, '0', R, true, { handle: 'F202' })
+  endBlock(w)
+
+  beginBlock(w, 'BAR-LC', [0, 0])
+  hatch(w, 'v26-lc', R, { handle: 'F211' })
+  lwpoly(w, 'v26-lc', R, true, { handle: 'F212' })
+  endBlock(w)
+
+  beginBlock(w, 'BAR-NOCLR', [0, 0])
+  hatch(w, 'V26-NOCLR', R, { handle: 'F221' })
+  lwpoly(w, 'V26-NOCLR', R, true, { handle: 'F222' })
+  endBlock(w)
+
+  beginBlock(w, 'BAR-UNK', [0, 0])
+  hatch(w, 'V26-MISSING', R, { handle: 'F231' })
+  lwpoly(w, 'V26-MISSING', R, true, { handle: 'F232' })
+  endBlock(w)
+
+  beginBlock(w, 'BAR-BYBLOCK', [0, 0])
+  hatch(w, '0', R, { handle: 'F241', color: 0 })
+  lwpoly(w, '0', R, true, { handle: 'F242', color: 0 })
+  endBlock(w)
+
+  beginBlock(w, 'BAR-ACI', [0, 0])
+  hatch(w, '0', R, { handle: 'F251', color: 3 })
+  lwpoly(w, '0', R, true, { handle: 'F252', color: 3 })
+  endBlock(w)
+
+  beginBlock(w, 'BAR-TC', [0, 0])
+  hatch(w, '0', R, { handle: 'F261', trueColor: 0x00c853 })
+  lwpoly(w, '0', R, true, { handle: 'F262', trueColor: 0x00c853 })
+  endBlock(w)
+
+  // 중첩 블록: INNER-BAR 내용은 전부 BYBLOCK → 그것을 감싼 중첩 INSERT 의 색(3)을 따라야 한다.
+  beginBlock(w, 'INNER-BAR', [0, 0])
+  hatch(w, '0', R, { handle: 'F271', color: 0 })
+  lwpoly(w, '0', R, true, { handle: 'F272', color: 0 })
+  endBlock(w)
+  beginBlock(w, 'WRAP', [0, 0])
+  insert(w, '0', 'INNER-BAR', 0, 0, { handle: 'F281', color: 3 })
+  endBlock(w)
+
+  beginBlock(w, 'BAR-SOLID', [0, 0])
+  hatch(w, '0', R, { handle: 'F291', solid: true })
+  endBlock(w)
+
+  beginBlock(w, 'BAR-MANY', [0, 0])
+  hatch(w, '0', R, { handle: 'F2A1', pattern: 20 })
+  lwpoly(w, '0', R, true, { handle: 'F2A2' })
+  endBlock(w)
+
+  w.endsec() // BLOCKS
+
+  w.section('ENTITIES')
+  // ---- (A) 초록 막대 색 상속 -------------------------------------------------------------
+  insert(w, 'V26-GRN', 'BAR-OK', 0, 0, { handle: 'E201' })
+  insert(w, 'V26-GRN', 'BAR-LC', 200, 0, { handle: 'E202' })
+  insert(w, 'V26-GRN', 'BAR-NOCLR', 400, 0, { handle: 'E203' })
+  insert(w, 'V26-GRN', 'BAR-UNK', 600, 0, { handle: 'E204' })
+  insert(w, 'V26-GRN', 'BAR-BYBLOCK', 800, 0, { handle: 'E205' })
+  insert(w, 'V26-GRN', 'BAR-ACI', 1000, 0, { handle: 'E206' })
+  insert(w, 'V26-GRN', 'BAR-TC', 1200, 0, { handle: 'E207' })
+  insert(w, '0', 'WRAP', 1400, 0, { handle: 'E208' }) // 흰색 레이어 0 의 INSERT 안 중첩 INSERT 색 3
+  insert(w, 'V26-GRN', 'BAR-SOLID', 1700, 0, { handle: 'E209' })
+  for (let i = 0; i < 60; i++) {
+    insert(w, 'V26-GRN', 'BAR-MANY', 1800 + i * 70, 0, { handle: 'E2' + (0x100 + i).toString(16).toUpperCase() })
+  }
+  // 회색 배경선 — 초록 SOLID 막대(y 0..300)와 교차한다. 유채색 채움이 위에 그려져야 한다.
+  line(w, 'V26-GRAY', -20, 150, 2600, 150, { handle: 'E2F1' })
+
+  // ---- (B) MTEXT 배경 마스크 ------------------------------------------------------------
+  line(w, 'V26-GRAY', 0, 760, 2600, 760, { handle: 'E2F2' })
+  line(w, 'V26-GRAY', 0, 560, 2600, 560, { handle: 'E2F3' })
+  line(w, 'V26-GRAY', 0, 360, 2600, 360, { handle: 'E2F4' })
+  line(w, 'V26-GRAY', 1300, 650, 1300, 1500, { handle: 'E2F5' })
+  mtext(w, 'V26-MASK', 'V26-BG-MASK', 100, 860, 100, { handle: 'E211', attachment: 1, bg: 2, bgScale: 1.5 })
+  mtext(w, 'V26-MASK', 'V26-ACI-MASK', 100, 660, 100, { handle: 'E212', attachment: 1, bg: 1, bgScale: 1.5, bgAci: 4 })
+  mtext(w, 'V26-MASK', 'V26-TC-MASK', 100, 460, 100, { handle: 'E213', attachment: 1, bg: 1, bgScale: 1.5, bgAci: 7, bgTrue: 0x804000 })
+  mtext(w, 'V26-MASK', 'V26-NO-MASK', 100, 960, 60, { handle: 'E214', attachment: 1 })
+  mtext(w, 'V26-MASK', 'V26-ROT-MASK', 1300, 700, 100, { handle: 'E215', attachment: 1, rot: 90, bg: 2, bgScale: 1.5 })
+
+  // ---- (C) WIPEOUT ---------------------------------------------------------------------
+  line(w, 'V26-GRAY', 0, 1100, 800, 1100, { handle: 'E2F6' })
+  wipeout(w, '0', { handle: 'E221', x: 100, y: 1000, ux: 300, uy: 0, vx: 0, vy: 200, btype: 1, pts: [[0, 0], [1, 1]] })
+  line(w, 'V26-GRAY', 450, 1015, 700, 1015, { handle: 'E2F7' })
+  wipeout(w, '0', { handle: 'E222', x: 500, y: 1000, ux: 120, uy: 0, vx: 0, vy: 80, btype: 2, pts: [[0, 0], [1, 0], [1, 0.6], [0.5, 1], [0, 0.6]] })
+  textEnt(w, 'V26-TXT', 'W2', 505, 1002, 30, { handle: 'E223' })
+
+  w.endsec() // ENTITIES
+  w.g(0, 'EOF')
+  return w.text()
+}
+
 // CLI
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const a = buildXclipBasic()
@@ -1207,12 +1402,15 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   fs.writeFileSync(path.join(FIX, 'v24-display.dxf'), f)
   const g = buildV25Display()
   fs.writeFileSync(path.join(FIX, 'v25-display.dxf'), g)
+  const h = buildV26Display()
+  fs.writeFileSync(path.join(FIX, 'v26-display.dxf'), h)
   console.log(`[gen-stress-dxf] xclip-basic.dxf ${(a.length / 1024).toFixed(1)} KB`)
   console.log(`[gen-stress-dxf] stress-135layers.dxf ${(b.length / 1024 / 1024).toFixed(2)} MB`)
   console.log(`[gen-stress-dxf] v22-display.dxf ${(d.length / 1024).toFixed(1)} KB`)
   console.log(`[gen-stress-dxf] v23-display.dxf ${(e.length / 1024).toFixed(1)} KB`)
   console.log(`[gen-stress-dxf] v24-display.dxf ${(f.length / 1024).toFixed(1)} KB`)
   console.log(`[gen-stress-dxf] v25-display.dxf ${(g.length / 1024).toFixed(1)} KB`)
+  console.log(`[gen-stress-dxf] v26-display.dxf ${(h.length / 1024).toFixed(1)} KB`)
   // --big: 성능 실측용 대형 변형(약 27만 엔티티, 21MB급 현장 DWG 의 DXF 규모에 가깝게)
   if (process.argv.includes('--big')) {
     const c = buildStress135(10)
