@@ -1,11 +1,11 @@
-/* 딱도면 Service Worker — 202612300032 자동 생성 (scripts/postbuild-sw.mjs) */
-const CACHE = "ttakdomyeon-202612300032"
+/* 딱도면 Service Worker — 202612300114 자동 생성 (scripts/postbuild-sw.mjs) */
+const CACHE = "ttakdomyeon-202612300114"
 const PRECACHE = [
   "index.html",
   "assets/dwg.worker-DWg7G88A.js",
   "assets/dxf.worker-BXJeAQkQ.js",
-  "assets/index-D-NH-lP0.css",
-  "assets/index-DpL3Wqa6.js",
+  "assets/index-BUGnVDid.css",
+  "assets/index-WU3Wo7bH.js",
   "fonts/LiberationSans-Regular.ttf",
   "fonts/NanumGothic-Regular.ttf",
   "fonts/NotoSansCJKkr-Hanja-Regular.ttf",
