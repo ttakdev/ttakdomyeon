@@ -1455,7 +1455,8 @@ const bucket = { consoleErrors: [], consoleWarnings: [], pageErrors: [], failedR
   const snapMs = Date.now() - tSnap
   const snapCountS = await page.evaluate(() => window.__ttakdomyeon.getIndexState() && window.__ttakdomyeon.getSnapCount())
   // v2.8: 블록(INSERT) 내부 기하도 펼쳐지므로 84,038 → 86,000 포인트 (블록에서 +1,962: GRID_MASTER 축선·원, SHEET 15장, BUBBLE_A MINSERT 24개, BP_MODULE 4개, NEST_OUT·TAG_TITLE 등)
-  check('측정 켜면 지연 스냅 인덱스 생성(86,000 포인트 — v2.8 블록 내부 기하 포함)', snapCountS === 86000, `points=${snapCountS} (${snapMs}ms)`)
+  // v2.11: OFF/동결 레이어(X-OFF·X-FROZEN) 엔티티는 빌드 단계에서도 제외 — 86,000 → 85,994 (6 포인트)
+  check('측정 켜면 지연 스냅 인덱스 생성(85,994 포인트 — v2.8 블록 내부 기하 포함 · v2.11 OFF/동결 빌드 제외 -6)', snapCountS === 85994, `points=${snapCountS} (${snapMs}ms)`)
   await page.locator('[data-testid="btn-measure"]').click()
 
   // 검색 → 문자 지연 생성 (5001건)
@@ -2896,8 +2897,8 @@ print(json.dumps(res))
 
   const statsV27 = await page.evaluate(() => window.__ttakdomyeon.getSnapIndexStats())
   check(
-    'v2.7 스냅 인덱스 공간 분할: 포인트 44 · 선분 12 · 원/호 2 · 그리드 셀 > 0 · OFF/동결 레이어 표시(V27-OFF·V27-FROZ)',
-    statsV27 && statsV27.points === 44 && statsV27.segs === 12 && statsV27.arcs === 2 && statsV27.gridCells > 0 && statsV27.offLayers.includes('V27-OFF') && statsV27.offLayers.includes('V27-FROZ'),
+    'v2.7 스냅 인덱스 공간 분할: 포인트 38 · 선분 10 · 원/호 2 · 그리드 셀 > 0 · OFF/동결 레이어 표시(V27-OFF·V27-FROZ) (v2.11: OFF/동결 레이어 엔티티는 빌드 단계에서 제외)',
+    statsV27 && statsV27.points === 38 && statsV27.segs === 10 && statsV27.arcs === 2 && statsV27.gridCells > 0 && statsV27.offLayers.includes('V27-OFF') && statsV27.offLayers.includes('V27-FROZ'),
     JSON.stringify(statsV27)
   )
 
@@ -3420,25 +3421,25 @@ print(json.dumps(res))
   await mpage.locator('[data-testid="measure-clear"]').tap()
   await mpage.waitForTimeout(150)
 
+  // v2.11: 측정 모드 1손가락 터치는 즉시 캡처하지 않는다 — 1초 전에 10px 이상 끌면 롱프레스 취소 + OrbitControls Pan(루페 없음)
   const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y, id: 1 }] })
   await touch('touchStart', mgeom.p00.x + 2, mgeom.p00.y + 2)
-  await mpage.waitForTimeout(150)
+  await mpage.waitForTimeout(180)
   const touchStartState = await mpage.evaluate(() => ({ live: window.__ttakdomyeon.getMeasureState().live, loupe: document.querySelector('[data-testid="measure-loupe"]')?.dataset.active }))
+  await touch('touchMove', mgeom.p00.x + 30, mgeom.p00.y + 16)
+  await mpage.waitForTimeout(80)
   await touch('touchMove', mgeom.p2600_120.x, mgeom.p2600_120.y)
-  await mpage.waitForTimeout(180)
-  const touchDragState = await mpage.evaluate(() => ({ live: window.__ttakdomyeon.getMeasureState().live, cam: (() => { const c = window.__ttakdomyeon.getViewer().GetCamera(); return { x: c.position.x, y: c.position.y, zoom: c.zoom } })() }))
-  await touch('touchMove', mgeom.p00.x + 4, mgeom.p00.y + 3)
-  await mpage.waitForTimeout(180)
+  await mpage.waitForTimeout(220)
+  const touchPanState = await mpage.evaluate(() => ({ st: window.__ttakdomyeon.getMeasureState(), loupe: document.querySelector('[data-testid="measure-loupe"]')?.dataset.active, cam: (() => { const c = window.__ttakdomyeon.getViewer().GetCamera(); return { x: c.position.x, y: c.position.y, zoom: c.zoom } })() }))
   await touch('touchEnd', 0, 0)
   await mpage.waitForTimeout(250)
-  const touchEndState = await mpage.evaluate(() => ({ st: window.__ttakdomyeon.getMeasureState(), cam: (() => { const c = window.__ttakdomyeon.getViewer().GetCamera(); return { x: c.position.x, y: c.position.y, zoom: c.zoom } })() }))
-  const camSame = Math.abs(touchEndState.cam.x - mgeom.cam.x) < 1e-6 && Math.abs(touchEndState.cam.y - mgeom.cam.y) < 1e-6 && Math.abs(touchEndState.cam.zoom - mgeom.cam.zoom) < 1e-6
+  const touchEndState = await mpage.evaluate(() => ({ st: window.__ttakdomyeon.getMeasureState() }))
+  const panMoved = Math.abs(touchPanState.cam.x - mgeom.cam.x) > 1 || Math.abs(touchPanState.cam.y - mgeom.cam.y) > 1
   check(
-    'v2.7 모바일 터치 드래그 정밀 포착: 누르면 루페 표시 · 드래그 중 후보가 따라 움직임(x≈2600) · 팬 없이 카메라 고정 · 손을 떼면 끝점 (0,0) 확정',
-    !!touchStartState.live && touchStartState.loupe === '1' && touchDragState.live && touchDragState.live.b.x > 2000 && Math.abs(touchDragState.cam.x - mgeom.cam.x) < 1e-6 && Math.abs(touchDragState.cam.zoom - mgeom.cam.zoom) < 1e-6 && camSame && isHit(touchEndState.st.pending, 0, 0, 'end'),
-    JSON.stringify({ start: touchStartState.live?.b, dragX: touchDragState.live?.b?.x, camSame, pending: touchEndState.st.pending })
+    'v2.11[v2.7 갱신] 모바일 터치 1손가락 즉시 드래그: 1초 전 10px 이상 움직이면 롱프레스 취소 → 루페 미표시(loupe 0·live null) · 카메라 도면 이동(Pan) · 점 확정 없음',
+    touchStartState.loupe === '0' && touchStartState.live === null && touchPanState.loupe === '0' && touchPanState.st.live === null && panMoved && touchEndState.st.pending === null && touchEndState.st.measurements.length === 0,
+    JSON.stringify({ start: touchStartState, pan: touchPanState, end: touchEndState.st.pending, panMoved })
   )
-  await mpage.locator('[data-testid="measure-clear"]').tap()
 
   await mctx.close()
   await ctx.close()
@@ -3470,9 +3471,9 @@ print(json.dumps(res))
 
   const statsV28 = await page.evaluate(() => window.__ttakdomyeon.getSnapIndexStats())
   check(
-    'v2.8 블록 내부 기하 스냅 인덱스: 포인트 119 · 선분 21 · 원/호 10 · OFF/동결 표시 · Layer 0 상속(레이어 0 없음 · V28-BLK/V28-INNER)',
+    'v2.8 블록 내부 기하 스냅 인덱스: 포인트 117 · 선분 21 · 원/호 10 · OFF/동결 표시 · Layer 0 상속(레이어 0 없음 · V28-BLK/V28-INNER) (v2.11: OFF/동결 레이어 삽입점 2개 빌드 제외)',
     statsV28 &&
-      statsV28.points === 119 &&
+      statsV28.points === 117 &&
       statsV28.segs === 21 &&
       statsV28.arcs === 10 &&
       statsV28.gridCells > 0 &&
@@ -3817,8 +3818,8 @@ print(json.dumps(res))
     )
     const beforeMeasure = await page.evaluate(() => ({ st: window.__ttakdomyeon.getSnapState().status, line: window.__ttakdomyeon.getSnapStatusLine(), idx: window.__ttakdomyeon.getIndexState() }))
     check(
-      'v2.9 측정 전: 스냅 상태 idle · 상태 1줄 "v2.10 · 스냅 대기" · 지연 인덱스(스냅 아직 없음)',
-      beforeMeasure.st === 'idle' && beforeMeasure.line === 'v2.10 · 스냅 대기' && beforeMeasure.idx.snap === false,
+      'v2.9 측정 전: 스냅 상태 idle · 상태 1줄 "v2.11 · 스냅 대기" · 지연 인덱스(스냅 아직 없음)',
+      beforeMeasure.st === 'idle' && beforeMeasure.line === 'v2.11 · 스냅 대기' && beforeMeasure.idx.snap === false,
       JSON.stringify({ st: beforeMeasure.st, line: beforeMeasure.line })
     )
 
@@ -3855,8 +3856,8 @@ print(json.dumps(res))
       line: window.__ttakdomyeon.getSnapStatusLine(),
     }))
     check(
-      'v2.10 측정 패널 진단 1줄 제거: snap-status-line 미노출 · 패널에 스냅 진단·안내문 없음 · getSnapStatusLine()="v2.10 · 스냅 준비됨 · 점 98 · 선 21 · 원 7" · 상태 ready',
-      panelClean.snapStatusLine === 0 && !panelClean.panelHasStatusText && panelClean.line === 'v2.10 · 스냅 준비됨 · 점 98 · 선 21 · 원 7' && stV29.status === 'ready' && stV29.points === 98,
+      'v2.10 측정 패널 진단 1줄 제거: snap-status-line 미노출 · 패널에 스냅 진단·안내문 없음 · getSnapStatusLine()="v2.11 · 스냅 준비됨 · 점 98 · 선 21 · 원 7" · 상태 ready',
+      panelClean.snapStatusLine === 0 && !panelClean.panelHasStatusText && panelClean.line === 'v2.11 · 스냅 준비됨 · 점 98 · 선 21 · 원 7' && stV29.status === 'ready' && stV29.points === 98,
       JSON.stringify({ ...panelClean, state: stV29.status })
     )
 
@@ -3871,8 +3872,8 @@ print(json.dumps(res))
     await page.locator('[data-testid="settings-modal"] button[aria-label="닫기"]').click()
     await page.waitForSelector('[data-testid="settings-modal"]', { state: 'detached' })
     check(
-      'v2.9 설정 창: 버전 + 스냅 상태 1줄("v2.10 · 스냅 준비됨 …") + 상세(블록 정의 5 · 인스턴스 8 · 블록 기하 18 · 최상위 기하 4)',
-      settingsSnap.line === 'v2.10 · 스냅 준비됨 · 점 98 · 선 21 · 원 7' &&
+      'v2.9 설정 창: 버전 + 스냅 상태 1줄("v2.11 · 스냅 준비됨 …") + 상세(블록 정의 5 · 인스턴스 8 · 블록 기하 18 · 최상위 기하 4)',
+      settingsSnap.line === 'v2.11 · 스냅 준비됨 · 점 98 · 선 21 · 원 7' &&
         settingsSnap.status === 'ready' &&
         /블록 정의 5/.test(settingsSnap.detail ?? '') &&
         /펼친 인스턴스 8/.test(settingsSnap.detail ?? '') &&
@@ -4044,13 +4045,13 @@ print(json.dumps(res))
       error: window.__ttakdomyeon.formatSnapStatus({ status: 'error', error: '메모리 부족' }),
     }))
     check(
-      'v2.9 상태 1줄 서식: "v2.10 · 스냅 대기" / "v2.10 · 스냅 생성 중... 42%" / "v2.10 · 스냅 생성 중..." / "v2.10 · 스냅 준비됨 · 점 142,300 · 선 85,200 · 원 4,120" / "v2.10 · 스냅 상한 초과(일부 생략) · …" / "v2.10 · 스냅 빌드 실패: 메모리 부족"',
-      fmt.idle === 'v2.10 · 스냅 대기' &&
-        fmt.building === 'v2.10 · 스냅 생성 중... 42%' &&
-        fmt.buildingNoP === 'v2.10 · 스냅 생성 중...' &&
-        fmt.ready === 'v2.10 · 스냅 준비됨 · 점 142,300 · 선 85,200 · 원 4,120' &&
-        fmt.truncated === 'v2.10 · 스냅 상한 초과(일부 생략) · 점 142,300 · 선 85,200 · 원 4,120' &&
-        fmt.error === 'v2.10 · 스냅 빌드 실패: 메모리 부족',
+      'v2.9 상태 1줄 서식: "v2.11 · 스냅 대기" / "v2.11 · 스냅 생성 중... 42%" / "v2.11 · 스냅 생성 중..." / "v2.11 · 스냅 준비됨 · 점 142,300 · 선 85,200 · 원 4,120" / "v2.11 · 스냅 상한 초과(일부 생략) · …" / "v2.11 · 스냅 빌드 실패: 메모리 부족"',
+      fmt.idle === 'v2.11 · 스냅 대기' &&
+        fmt.building === 'v2.11 · 스냅 생성 중... 42%' &&
+        fmt.buildingNoP === 'v2.11 · 스냅 생성 중...' &&
+        fmt.ready === 'v2.11 · 스냅 준비됨 · 점 142,300 · 선 85,200 · 원 4,120' &&
+        fmt.truncated === 'v2.11 · 스냅 상한 초과(일부 생략) · 점 142,300 · 선 85,200 · 원 4,120' &&
+        fmt.error === 'v2.11 · 스냅 빌드 실패: 메모리 부족',
       JSON.stringify(fmt)
     )
 
@@ -4063,13 +4064,13 @@ print(json.dumps(res))
       panelLines: document.querySelectorAll('[data-testid="snap-status-line"]').length,
     }))
     check(
-      'v2.9 상한 초과(truncated) 상태: debugSnapBuild(maxBlockEntities=3) → state=truncated · reasons=["block-entities"] · 상태 1줄 "v2.10 · 스냅 상한 초과(일부 생략) · 점 37 · 선 6 · 원 3" · 측정 패널 snap-status-line 0개(v2.10: 설정 창 전용)',
+      'v2.9 상한 초과(truncated) 상태: debugSnapBuild(maxBlockEntities=3) → state=truncated · reasons=["block-entities"] · 상태 1줄 "v2.11 · 스냅 상한 초과(일부 생략) · 점 37 · 선 6 · 원 3" · 측정 패널 snap-status-line 0개(v2.10: 설정 창 전용)',
       trRes.state.status === 'truncated' &&
         trRes.state.stats?.truncated === true &&
         (trRes.state.stats?.truncationReasons ?? []).includes('block-entities') &&
         trDom.status === 'truncated' &&
         trDom.panelLines === 0 &&
-        /^v2\.10 · 스냅 상한 초과\(일부 생략\) · 점 37 · 선 6 · 원 3$/.test(trDom.text ?? ''),
+        /^v2\.11 · 스냅 상한 초과\(일부 생략\) · 점 37 · 선 6 · 원 3$/.test(trDom.text ?? ''),
       JSON.stringify({ state: trRes.state.status, reasons: trRes.state.stats?.truncationReasons, dom: trDom })
     )
     await page.locator('[data-testid="header-settings"]').click()
@@ -4082,8 +4083,8 @@ print(json.dumps(res))
     await page.locator('[data-testid="settings-modal"] button[aria-label="닫기"]').click()
     await page.waitForSelector('[data-testid="settings-modal"]', { state: 'detached' })
     check(
-      'v2.9 설정 창 truncated 상세: "v2.10 · 스냅 상한 초과(일부 생략) …" · 생략 사유 "블록 기하 상한" 노출',
-      setTrunc.status === 'truncated' && /^v2\.10 · 스냅 상한 초과\(일부 생략\) · 점 37 · 선 6 · 원 3$/.test(setTrunc.line ?? '') && /생략 사유: 블록 기하 상한/.test(setTrunc.detail ?? ''),
+      'v2.9 설정 창 truncated 상세: "v2.11 · 스냅 상한 초과(일부 생략) …" · 생략 사유 "블록 기하 상한" 노출',
+      setTrunc.status === 'truncated' && /^v2\.11 · 스냅 상한 초과\(일부 생략\) · 점 37 · 선 6 · 원 3$/.test(setTrunc.line ?? '') && /생략 사유: 블록 기하 상한/.test(setTrunc.detail ?? ''),
       JSON.stringify(setTrunc)
     )
 
@@ -4097,7 +4098,7 @@ print(json.dumps(res))
       idx: window.__ttakdomyeon.getIndexState(),
     }))
     check(
-      'v2.9 예외 방어: buildSnapIndexFromDxf 예외 → state=error · 오류 메시지·스택 요약 기록 · 상태 1줄 "v2.10 · 스냅 빌드 실패: 메모리 부족(테스트)" · 측정 패널 snap-status-line 0개 · snap=false',
+      'v2.9 예외 방어: buildSnapIndexFromDxf 예외 → state=error · 오류 메시지·스택 요약 기록 · 상태 1줄 "v2.11 · 스냅 빌드 실패: 메모리 부족(테스트)" · 측정 패널 snap-status-line 0개 · snap=false',
       errRes.ok === false &&
         errRes.state.status === 'error' &&
         errRes.state.error === '메모리 부족(테스트)' &&
@@ -4105,7 +4106,7 @@ print(json.dumps(res))
         errRes.state.errorDetail.length > 0 &&
         errDom.status === 'error' &&
         errDom.panelLines === 0 &&
-        errDom.text === 'v2.10 · 스냅 빌드 실패: 메모리 부족(테스트)' &&
+        errDom.text === 'v2.11 · 스냅 빌드 실패: 메모리 부족(테스트)' &&
         errDom.idx.snap === false,
       JSON.stringify({ state: errRes.state.status, error: errRes.state.error, detail: (errRes.state.errorDetail ?? '').slice(0, 80), dom: errDom.text })
     )
@@ -4119,7 +4120,7 @@ print(json.dumps(res))
     await page.waitForSelector('[data-testid="settings-modal"]', { state: 'detached' })
     check(
       'v2.9 설정 창 error 상세: 실패 1줄 + 스택 요약 노출',
-      setErr.line === 'v2.10 · 스냅 빌드 실패: 메모리 부족(테스트)' && typeof setErr.detail === 'string' && setErr.detail.length > 0,
+      setErr.line === 'v2.11 · 스냅 빌드 실패: 메모리 부족(테스트)' && typeof setErr.detail === 'string' && setErr.detail.length > 0,
       JSON.stringify(setErr)
     )
 
@@ -4129,7 +4130,7 @@ print(json.dumps(res))
     const restoreDom = await page.evaluate(() => window.__ttakdomyeon.getSnapStatusLine())
     check(
       'v2.9 스냅 빌드 복구: 다시 빌드 → ready · 점 98 · 선 21 · 원 7 · 상태 1줄 복귀',
-      restore.ok === true && restore.state.status === 'ready' && restore.state.points === 98 && restore.state.segs === 21 && restore.state.arcs === 7 && restoreDom === 'v2.10 · 스냅 준비됨 · 점 98 · 선 21 · 원 7',
+      restore.ok === true && restore.state.status === 'ready' && restore.state.points === 98 && restore.state.segs === 21 && restore.state.arcs === 7 && restoreDom === 'v2.11 · 스냅 준비됨 · 점 98 · 선 21 · 원 7',
       JSON.stringify({ status: restore.state.status, p: restore.state.points, dom: restoreDom })
     )
 
@@ -4257,8 +4258,8 @@ print(json.dumps(res))
     })
     await page.screenshot({ path: path.join(DL, 'ttakdomyeon-v29-status-bar.png') })
     check(
-      'v2.9 OCS 미러 블록 UI: 210=(0,0,-1) B_TEE 원 중심 (14500,4250) 스냅 — 초록 ○ 마커 · 라벨 "중심" · 루페 data-snap=center/label=중심 · 상태 1줄 "v2.10 · 스냅 준비됨 · …"',
-      ocsUI.snap === 'center' && ocsUI.hasCircle && ocsUI.label === '중심' && ocsUI.loupeSnap === 'center' && ocsUI.loupeLabel === '중심' && ocsUI.statusState === 'ready' && ocsUI.panelStatusLines === 0 && /^v2\.10 · 스냅 준비됨 · 점 98 · 선 21 · 원 7$/.test(ocsUI.statusLine ?? ''),
+      'v2.9 OCS 미러 블록 UI: 210=(0,0,-1) B_TEE 원 중심 (14500,4250) 스냅 — 초록 ○ 마커 · 라벨 "중심" · 루페 data-snap=center/label=중심 · 상태 1줄 "v2.11 · 스냅 준비됨 · …"',
+      ocsUI.snap === 'center' && ocsUI.hasCircle && ocsUI.label === '중심' && ocsUI.loupeSnap === 'center' && ocsUI.loupeLabel === '중심' && ocsUI.statusState === 'ready' && ocsUI.panelStatusLines === 0 && /^v2\.11 · 스냅 준비됨 · 점 98 · 선 21 · 원 7$/.test(ocsUI.statusLine ?? ''),
       JSON.stringify(ocsUI)
     )
     await page.mouse.up()
@@ -4304,8 +4305,8 @@ print(json.dumps(res))
     await page.waitForTimeout(150)
     const stL = await page.evaluate(() => window.__ttakdomyeon.getSnapState())
     check(
-      'v2.9 큰 원점 스냅 상태 1줄: "v2.10 · 스냅 준비됨 · 점 48 · 선 15 · 원 2" · truncated=false',
-      stL.status === 'ready' && stL.points === 48 && stL.segs === 15 && stL.arcs === 2 && (await page.evaluate(() => window.__ttakdomyeon.getSnapStatusLine())) === 'v2.10 · 스냅 준비됨 · 점 48 · 선 15 · 원 2' && (await page.locator('[data-testid="snap-status-line"]').count()) === 0,
+      'v2.9 큰 원점 스냅 상태 1줄: "v2.11 · 스냅 준비됨 · 점 48 · 선 15 · 원 2" · truncated=false',
+      stL.status === 'ready' && stL.points === 48 && stL.segs === 15 && stL.arcs === 2 && (await page.evaluate(() => window.__ttakdomyeon.getSnapStatusLine())) === 'v2.11 · 스냅 준비됨 · 점 48 · 선 15 · 원 2' && (await page.locator('[data-testid="snap-status-line"]').count()) === 0,
       JSON.stringify({ status: stL.status, points: stL.points, segs: stL.segs, arcs: stL.arcs })
     )
 
@@ -4538,7 +4539,7 @@ print(json.dumps(res))
   }))
   check('v2.10 기록 토글 다시 접힘: aria-expanded=false · measure-list 사라짐', histClosed.expanded === 'false' && histClosed.list === 0, JSON.stringify(histClosed))
 
-  // 설정 창 안 스냅 상태 1줄(v2.10 · 스냅 준비됨 …) + 캡처 — 측정 패널에는 여전히 없음
+  // 설정 창 안 스냅 상태 1줄(v2.11 · 스냅 준비됨 …) + 캡처 — 측정 패널에는 여전히 없음
   await page.locator('[data-testid="header-settings"]').click()
   await page.waitForSelector('[data-testid="settings-modal"]')
   await page.waitForTimeout(200)
@@ -4552,12 +4553,430 @@ print(json.dumps(res))
   await page.locator('[data-testid="settings-modal"] button[aria-label="닫기"]').click()
   await page.waitForSelector('[data-testid="settings-modal"]', { state: 'detached' })
   check(
-    'v2.10 설정 창 안 스냅 상태 1줄: settings-snap-status = "v2.10 · 스냅 준비됨 · 점 98 · 선 21 · 원 7" · data-status=ready · 상세 “블록 정의 5” · 측정 패널 snap-status-line 0개',
-    set210.line === 'v2.10 · 스냅 준비됨 · 점 98 · 선 21 · 원 7' && set210.status === 'ready' && /블록 정의 5/.test(set210.detail ?? '') && set210.panelSnapStatus === 0,
+    'v2.10 설정 창 안 스냅 상태 1줄: settings-snap-status = "v2.11 · 스냅 준비됨 · 점 98 · 선 21 · 원 7" · data-status=ready · 상세 “블록 정의 5” · 측정 패널 snap-status-line 0개',
+    set210.line === 'v2.11 · 스냅 준비됨 · 점 98 · 선 21 · 원 7' && set210.status === 'ready' && /블록 정의 5/.test(set210.detail ?? '') && set210.panelSnapStatus === 0,
     JSON.stringify(set210)
   )
 
   await ctx.close()
+}
+
+// ===========================================================================
+// 4.15) v2.11 — 터치 1손가락 제스처(1초 롱프레스 루페 vs 즉시 드래그 Pan) ·
+//        뷰포트 우선 스냅(대형 도면 상한 초과 근본 해소) · 줌아웃 루페/마커 일관성 · X 증가 폭 보정
+// ===========================================================================
+{
+  const isHit211 = (h, x, y, kind) => !!h && Math.abs(h.x - x) < 1e-6 && Math.abs(h.y - y) < 1e-6 && (h.kind ?? h.snap) === kind
+
+  // ---- (A) 모바일 390×844 터치: 1손가락 제스처 분리 ---------------------------------------
+  {
+    const mctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true })
+    const mpage = await mctx.newPage()
+    wire(mpage, bucket, 'v211-gesture')
+    const cdp = await mctx.newCDPSession(mpage)
+    await mpage.goto(BASE, { waitUntil: 'load' })
+    await mpage.waitForSelector('[data-testid="empty-state"]', { timeout: 20000 })
+    await mpage.locator('[data-testid="file-input"]').setInputFiles(path.join(FIX, 'v27-display.dxf'))
+    await waitLoaded(mpage)
+    await mpage.locator('[data-testid="btn-measure"]').tap()
+    await mpage.waitForSelector('[data-testid="measure-panel"]')
+    await mpage.waitForFunction(() => window.__ttakdomyeon.getIndexState().snap === true, null, { timeout: 60000 })
+    await mpage.waitForFunction(() => window.__ttakdomyeon.getSnapState().status !== 'building', null, { timeout: 5000 })
+
+    const gcfg = await mpage.evaluate(() => window.__ttakdomyeon.getGestureConfig())
+    check(
+      'v2.11 1손가락 제스처 설정: LONG_PRESS_MS=1000(사용자 확정 "1초오") · 이동 허용 8~10px(10px)',
+      !!gcfg && gcfg.longPressMs === 1000 && gcfg.moveTolPx >= 8 && gcfg.moveTolPx <= 10,
+      JSON.stringify(gcfg)
+    )
+
+    const viewAt = async (cx, cy, width) => {
+      await mpage.evaluate(([x, y, w]) => {
+        const v = window.__ttakdomyeon.getViewer()
+        const o = v.GetOrigin()
+        v.SetView({ x: x - o.x, y: y - o.y }, w)
+        v.Render()
+      }, [cx, cy, width])
+      await mpage.waitForTimeout(220)
+      return mpage.evaluate(() => {
+        const v = window.__ttakdomyeon.getViewer()
+        const o = v.GetOrigin()
+        const rect = v.GetCanvas().getBoundingClientRect()
+        const P = (x, y) => { const c = v.SceneToCanvasCoord(x - o.x, y - o.y); return { x: rect.left + c.x, y: rect.top + c.y } }
+        const c = v.GetCamera()
+        return { p00: P(0, 0), p2000: P(2000, 0), p2600_120: P(2600, 120), cam: { x: c.position.x, y: c.position.y, zoom: c.zoom } }
+      })
+    }
+    const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y, id: 1 }] })
+    const readM = () =>
+      mpage.evaluate(() => {
+        const v = window.__ttakdomyeon.getViewer()
+        const c = v.GetCamera()
+        const st = window.__ttakdomyeon.getMeasureState()
+        const lp = document.querySelector('[data-testid="measure-loupe"]')
+        return {
+          live: st.live ? st.live.b : null,
+          pending: st.pending,
+          measurements: st.measurements.length,
+          loupe: lp?.dataset.active ?? null,
+          loupeSnap: lp?.dataset.snap ?? null,
+          cam: { x: c.position.x, y: c.position.y, zoom: c.zoom },
+        }
+      })
+
+    // (A-1) 누르고 320ms — 아직 1초 전이라 루페·후보 없음 → 10px 이상 즉시 드래그 → 롱프레스 취소 + Pan
+    let mg = await viewAt(5000, 0, 12000)
+    await touch('touchStart', mg.p00.x + 2, mg.p00.y + 2)
+    await mpage.waitForTimeout(320)
+    const holdShort = await readM()
+    await touch('touchMove', mg.p00.x + 30, mg.p00.y + 16)
+    await mpage.waitForTimeout(90)
+    await touch('touchMove', mg.p2600_120.x, mg.p2600_120.y)
+    await mpage.waitForTimeout(240)
+    const panState = await readM()
+    await mpage.screenshot({ path: path.join(DL, 'ttakdomyeon-v211-gesture-pan.png') })
+    await touch('touchEnd', 0, 0)
+    await mpage.waitForTimeout(220)
+    const panEnd = await readM()
+    const camMoved = Math.abs(panState.cam.x - mg.cam.x) > 1 || Math.abs(panState.cam.y - mg.cam.y) > 1
+    check(
+      'v2.11 터치 1손가락 즉시 드래그 → Pan: 누름 직후(320ms) 루페 0·live null → 1초 전 10px 이상 움직이면 롱프레스 취소 + OrbitControls 도면 이동(카메라 Δ>1) · 루페 0 · 점 확정 없음',
+      holdShort.loupe === '0' && holdShort.live === null && panState.loupe === '0' && panState.live === null && camMoved && panEnd.pending === null && panEnd.measurements === 0,
+      JSON.stringify({ holdShort, panState, panEnd, camMoved })
+    )
+
+    // (A-2) 제자리 1초 홀드 → ×3 루페 활성 + 정밀 스냅(교차점 2000,0)
+    mg = await viewAt(5000, 0, 12000)
+    await touch('touchStart', mg.p2000.x, mg.p2000.y)
+    await mpage.waitForTimeout(300)
+    const before1s = await readM()
+    await mpage.waitForTimeout(820)
+    const held = await readM()
+    check(
+      'v2.11 터치 1손가락 제자리 1초 홀드 → ×3 루페 활성: 300ms 시점 loupe 0·live null → 1,120ms 시점 loupe 1 · data-snap=intersection · live=(2000,0) · 카메라 고정',
+      before1s.loupe === '0' && before1s.live === null && held.loupe === '1' && held.loupeSnap === 'intersection' && held.live && Math.abs(held.live.x - 2000) < 1e-6 && Math.abs(held.live.y) < 1e-6 && Math.abs(held.cam.x - mg.cam.x) < 1e-6 && Math.abs(held.cam.y - mg.cam.y) < 1e-6,
+      JSON.stringify({ before1s, held })
+    )
+    await mpage.screenshot({ path: path.join(DL, 'ttakdomyeon-v211-loupe-hold.png') })
+    await touch('touchMove', mg.p2000.x + 6, mg.p2000.y + 3)
+    await mpage.waitForTimeout(200)
+    const nudged = await readM()
+    await touch('touchEnd', 0, 0)
+    await mpage.waitForTimeout(260)
+    const heldEnd = await readM()
+    check(
+      'v2.11 루페 활성 후 미세 이동: 6px 이동에도 카메라 고정 · 루페 유지(후보 교차점 2000,0) · 손을 떼면 그 점 확정(pending=(2000,0) intersection) · 루페 닫힘',
+      nudged.loupe === '1' && nudged.live && Math.abs(nudged.live.x - 2000) < 1e-6 && Math.abs(nudged.live.y) < 1e-6 && Math.abs(nudged.cam.x - mg.cam.x) < 1e-6 && heldEnd.loupe === '0' && isHit211(heldEnd.pending, 2000, 0, 'intersection'),
+      JSON.stringify({ nudged, heldEnd })
+    )
+    await mpage.locator('[data-testid="measure-clear"]').tap()
+    await mpage.waitForTimeout(150)
+
+    // (A-3) 1초 미만 짧은 탭 → 그 위치 점 확정
+    await mpage.touchscreen.tap(mg.p00.x + 2, mg.p00.y + 2)
+    await mpage.waitForTimeout(280)
+    const tapState = await readM()
+    check(
+      'v2.11 터치 1손가락 짧은 탭(1초 미만·10px 미만): 루페 없이 그 위치 점 확정 — 끝점 (0,0) end',
+      tapState.loupe === '0' && isHit211(tapState.pending, 0, 0, 'end'),
+      JSON.stringify({ pending: tapState.pending, loupe: tapState.loupe })
+    )
+    await mpage.locator('[data-testid="measure-clear"]').tap()
+    await mpage.waitForTimeout(150)
+
+    // (A-4) 두 손가락 핀치: 롱프레스·루페 즉시 취소 + OrbitControls 핀치 줌
+    mg = await viewAt(5000, 0, 12000)
+    await touch('touchStart', mg.p2000.x, mg.p2000.y)
+    await mpage.waitForTimeout(1150)
+    const prePinch = await readM()
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: mg.p2000.x, y: mg.p2000.y, id: 1 }, { x: mg.p2000.x + 80, y: mg.p2000.y + 80, id: 2 }] })
+    await mpage.waitForTimeout(140)
+    const atPinch = await readM()
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: mg.p2000.x - 20, y: mg.p2000.y - 20, id: 1 }, { x: mg.p2000.x + 120, y: mg.p2000.y + 120, id: 2 }] })
+    await mpage.waitForTimeout(220)
+    const pinchMoved = await readM()
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    await mpage.waitForTimeout(200)
+    const pinchEnd = await readM()
+    check(
+      'v2.11 두 손가락 핀치: 루페 활성 중 두 번째 손가락이 닿으면 즉시 취소(loupe 0·live null) · OrbitControls 핀치 줌(zoom 1 → 1.2배 이상) · 점 확정 없음',
+      prePinch.loupe === '1' && atPinch.loupe === '0' && atPinch.live === null && pinchMoved.cam.zoom > mg.cam.zoom * 1.2 && pinchEnd.pending === null && pinchEnd.measurements === 0,
+      JSON.stringify({ prePinch, atPinch, zoom: [mg.cam.zoom, pinchMoved.cam.zoom], pinchEnd })
+    )
+    await mctx.close()
+  }
+
+  // ---- (B) v211-huge-snap.dxf: 뷰포트 우선 스냅 · 옛 FIFO 상한 대조 · NEAR 정확도 · 마커 일관성 ----
+  {
+    const BX = 500000
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 })
+    const page = await ctx.newPage()
+    wire(page, bucket, 'v211-viewport-snap')
+    await page.goto(BASE, { waitUntil: 'load' })
+    await page.waitForSelector('[data-testid="empty-state"]', { timeout: 20000 })
+    await page.locator('[data-testid="file-input"]').setInputFiles(path.join(FIX, 'v211-huge-snap.dxf'))
+    await waitLoaded(page)
+    const meta211 = await page.evaluate(() => window.__ttakdomyeon.getMeta())
+    check(
+      'v2.11 대형 픽스처 로드: 엔티티 1,357(앞쪽 더미 1,200 + 뒤쪽 구역 157) · 문자 0 · 경고 없음',
+      !!meta211 && meta211.entityCount === 1357 && meta211.textCount === 0 && (meta211.warnings?.length ?? 0) === 0,
+      JSON.stringify({ ent: meta211?.entityCount, txt: meta211?.textCount, warn: meta211?.warnings })
+    )
+
+    const canvas = await page.evaluate(() => {
+      const c = document.querySelector('[data-testid="viewer-host"] canvas')
+      return { w: c.clientWidth, h: c.clientHeight }
+    })
+    const aspect = canvas.w / canvas.h
+    // 뒤쪽 구역이 화면에 꽉 차게(세로 절반 5,000) — 영역 = 화면 + 50% 여유 → 더미(x 0..19,800)는 영역 밖
+    await setWorldView(page, BX, 4100, 10000 * aspect)
+    await page.locator('[data-testid="btn-measure"]').click()
+    await page.waitForSelector('[data-testid="measure-panel"]')
+    await page.waitForFunction(() => window.__ttakdomyeon.getIndexState().snap === true, null, { timeout: 60000 })
+    await page.waitForFunction(() => window.__ttakdomyeon.getSnapState().status !== 'building', null, { timeout: 8000 })
+    await page.waitForTimeout(150)
+    const back = await page.evaluate(() => ({ stats: window.__ttakdomyeon.getSnapIndexStats(), line: window.__ttakdomyeon.getSnapStatusLine(), status: window.__ttakdomyeon.getSnapState().status }))
+    check(
+      'v2.11 뷰포트 우선 스냅 인덱스: 뒤쪽 구역만 수집 — 점 476 · 선 160 · 원 0 · 최상위 기하 157 · truncated=false · region 이 더미(x 0..19,800) 제외 · 상태 1줄 "v2.11 · 스냅 준비됨 · 점 476 · 선 160 · 원 0"',
+      back.status === 'ready' &&
+        back.stats &&
+        back.stats.points === 476 &&
+        back.stats.segs === 160 &&
+        back.stats.arcs === 0 &&
+        back.stats.truncated === false &&
+        back.stats.stats.topLevelEntities === 157 &&
+        back.stats.region &&
+        back.stats.region.minX > 100000 &&
+        back.stats.region.maxX >= BX + 10000 &&
+        back.line === 'v2.11 · 스냅 준비됨 · 점 476 · 선 160 · 원 0',
+      JSON.stringify({ p: back.stats?.points, s: back.stats?.segs, a: back.stats?.arcs, top: back.stats?.stats?.topLevelEntities, region: back.stats?.region, line: back.line })
+    )
+
+    const backSnaps = await page.evaluate((BX) => {
+      const S = window.__ttakdomyeon.snapAtWorld
+      return {
+        greyCorner: S(BX - 3000, -1500, 30),
+        greyCorner2: S(BX - 2000, -500, 30),
+        greyMid: S(BX - 2500, -1500, 30),
+        whiteCorner: S(BX + 3000, -500, 30),
+        whiteMid: S(BX + 2500, -1500, 30),
+        redCross: S(BX, 2000, 30),
+        redEnd: S(BX - 4000, 2000, 30),
+        dummy: S(0, 0, 30),
+      }
+    }, BX)
+    check(
+      'v2.11 뒤쪽 구역 100% 스냅(색상 무관): 회색 사각 기둥(LWPOLYLINE) 끝점·중간점 · 무색 사각 기둥(LINE 4개) 끝점·중간점 · 빨간 구조물 교차점 (500000,2000)⊗ 모두 포착 — 더미(원점)는 새 영역 밖 null',
+      isHit211(backSnaps.greyCorner, BX - 3000, -1500, 'end') &&
+        isHit211(backSnaps.greyCorner2, BX - 2000, -500, 'end') &&
+        isHit211(backSnaps.greyMid, BX - 2500, -1500, 'mid') &&
+        isHit211(backSnaps.whiteCorner, BX + 3000, -500, 'end') &&
+        isHit211(backSnaps.whiteMid, BX + 2500, -1500, 'mid') &&
+        isHit211(backSnaps.redCross, BX, 2000, 'intersection') &&
+        isHit211(backSnaps.redEnd, BX - 4000, 2000, 'end') &&
+        backSnaps.dummy === null,
+      JSON.stringify(backSnaps)
+    )
+    await page.screenshot({ path: path.join(DL, 'ttakdomyeon-v211-viewport-snap.png') })
+
+    // 옛 FIFO 상한 대조: 같은 상한(maxTopEntities=200)에서 region:null 은 앞쪽 더미에서 잘려 뒤쪽 누락
+    const oldCap = await page.evaluate(async (BX) => {
+      const r = await window.__ttakdomyeon.debugSnapBuild({ limits: { maxTopEntities: 200 }, region: null })
+      return { status: r.state.status, reasons: r.state.stats?.truncationReasons, points: r.state.points, top: r.state.stats?.topLevelEntities, back: window.__ttakdomyeon.snapAtWorld(BX - 3000, -1500, 30) }
+    }, BX)
+    const newCap = await page.evaluate(async (BX) => {
+      const r = await window.__ttakdomyeon.debugSnapBuild({ limits: { maxTopEntities: 200 } })
+      return { status: r.state.status, reasons: r.state.stats?.truncationReasons, points: r.state.points, top: r.state.stats?.topLevelEntities, back: window.__ttakdomyeon.snapAtWorld(BX - 3000, -1500, 30) }
+    }, BX)
+    check(
+      'v2.11 상한 초과 근본 해소 대조: 같은 maxTopEntities=200 에서 (옛 방식 region:null) → truncated[top-entities]·뒤쪽 끝점 누락(null) vs (뷰포트 수집) → truncated=false·최상위 157·뒤쪽 끝점 (497000,-1500) end 포착',
+      oldCap.status === 'truncated' &&
+        (oldCap.reasons ?? []).includes('top-entities') &&
+        oldCap.back === null &&
+        newCap.status === 'ready' &&
+        newCap.points === 476 &&
+        newCap.top === 157 &&
+        isHit211(newCap.back, BX - 3000, -1500, 'end'),
+      JSON.stringify({ oldCap, newCap })
+    )
+    // 기본 한도·영역으로 복구
+    await page.evaluate(() => window.__ttakdomyeon.debugSnapBuild({}))
+    await page.waitForFunction(() => window.__ttakdomyeon.getSnapState().status === 'ready', null, { timeout: 8000 })
+    await page.waitForTimeout(120)
+
+    // NEAR 정확도: 조밀 수평선 150개 구역 — 후보 96개 상한 제거(가장 가까운 선 y=6074.5, 예전엔 앞 96개만 남아 6047.5)
+    const nearRes = await page.evaluate((BX) => {
+      const v = window.__ttakdomyeon.getViewer()
+      const s0 = v.CanvasToSceneCoord(0, 0)
+      const s1 = v.CanvasToSceneCoord(1, 1)
+      const upp = Math.max(Math.abs(s1.x - s0.x), Math.abs(s1.y - s0.y))
+      const tol = upp * 32
+      const r = window.__ttakdomyeon.resolvePoint(null, BX + 1000, 6100, tol, false)
+      return { upp, tol, r, screenDist: Math.abs(6100 - r.y) / upp }
+    }, BX)
+    check(
+      'v2.11 최근접(NEAR) 후보 상한 제거: 조밀 수평선 150개(줌 tol≈492)에서 포인터 (501000,6100) → 가장 가까운 선 y=6074.5 정확 포착(예전엔 후보 96개 절단으로 더 먼 선이 잡힘 — 라이브 v2.10 실측 y=6042.5) · 화면 거리 ≤ 32px',
+      nearRes.r && nearRes.r.kind === 'near' && Math.abs(nearRes.r.x - (BX + 1000)) < 1e-3 && Math.abs(nearRes.r.y - 6074.5) < 1e-3 && nearRes.screenDist <= 32,
+      JSON.stringify(nearRes)
+    )
+
+    // 루페 십자선 ↔ 최근접 마커 일관성(줌인): 실제 포인터 down → live 후보·마커 DOM 좌표·루페 data-snap
+    const nearPt = await page.evaluate((BX) => {
+      const v = window.__ttakdomyeon.getViewer()
+      const o = v.GetOrigin()
+      const rect = v.GetCanvas().getBoundingClientRect()
+      const c = v.SceneToCanvasCoord(BX + 1000 - o.x, 6100 - o.y)
+      return { x: rect.left + c.x, y: rect.top + c.y, rect: { left: rect.left, top: rect.top } }
+    }, BX)
+    await page.mouse.move(nearPt.x, nearPt.y)
+    await page.mouse.down()
+    await page.waitForTimeout(280)
+    const nearUi = await page.evaluate(() => {
+      const v = window.__ttakdomyeon.getViewer()
+      const o = v.GetOrigin()
+      const rect = v.GetCanvas().getBoundingClientRect()
+      const st = window.__ttakdomyeon.getMeasureState()
+      const b = st.live?.b ?? null
+      const c = b ? v.SceneToCanvasCoord(b.x - o.x, b.y - o.y) : null
+      const mk = document.querySelector('[data-testid="live-snap-marker"]')
+      const lp = document.querySelector('[data-testid="measure-loupe"]')
+      return {
+        live: b,
+        screen: c ? { x: c.x, y: c.y } : null,
+        rect: { left: rect.left, top: rect.top },
+        markerTransform: mk?.getAttribute('transform') ?? null,
+        loupeSnap: lp?.dataset.snap ?? null,
+        snapLabel: document.querySelector('[data-testid="live-snap-label"]')?.textContent ?? null,
+      }
+    })
+    const nearDist = nearUi.screen ? Math.hypot(nearUi.screen.x - (nearPt.x - nearUi.rect.left), nearUi.screen.y - (nearPt.y - nearUi.rect.top)) : 999
+    check(
+      'v2.11 루페 십자선 ↔ 최근접 마커 일관성(줌인): live near (501000,6074.5) · 화면 거리 ≤ 32px(약 1.7px) · 마커 transform = 화면 투영 좌표 · 루페 data-snap=near·라벨 "최근접"',
+      !!nearUi.live && nearUi.live.snap === 'near' && Math.abs(nearUi.live.x - (BX + 1000)) < 0.01 && Math.abs(nearUi.live.y - 6074.5) < 0.01 && nearDist <= 32 && nearUi.markerTransform === `translate(${nearUi.screen.x.toFixed(1)}, ${nearUi.screen.y.toFixed(1)})` && nearUi.loupeSnap === 'near' && nearUi.snapLabel === '최근접',
+      JSON.stringify({ nearUi, nearDist })
+    )
+    await page.mouse.up()
+    await page.waitForTimeout(150)
+    await page.locator('[data-testid="measure-clear"]').click()
+    await page.waitForTimeout(120)
+
+    // 줌아웃(폭 100,000) → 자동 재수집 후에도 십자선·마커가 포인터 32px 안 (스냅 결과 화면 거리 일관성)
+    await setWorldView(page, BX, 3000, 100000)
+    await page.waitForFunction(
+      (BX) => {
+        const r = window.__ttakdomyeon.getSnapIndexStats()?.region
+        return !!r && r.maxX >= BX + 60000 && window.__ttakdomyeon.getSnapState().status === 'ready'
+      },
+      BX,
+      { timeout: 10000 }
+    )
+    const zoomPt = await page.evaluate((BX) => {
+      const v = window.__ttakdomyeon.getViewer()
+      const o = v.GetOrigin()
+      const rect = v.GetCanvas().getBoundingClientRect()
+      const c = v.SceneToCanvasCoord(BX + 1000 - o.x, 6100 - o.y)
+      return { x: rect.left + c.x, y: rect.top + c.y }
+    }, BX)
+    await page.mouse.move(zoomPt.x, zoomPt.y)
+    await page.mouse.down()
+    await page.waitForTimeout(280)
+    const zoomUi = await page.evaluate(() => {
+      const v = window.__ttakdomyeon.getViewer()
+      const o = v.GetOrigin()
+      const rect = v.GetCanvas().getBoundingClientRect()
+      const b = window.__ttakdomyeon.getMeasureState().live?.b ?? null
+      const c = b ? v.SceneToCanvasCoord(b.x - o.x, b.y - o.y) : null
+      return { live: b, screen: c ? { x: c.x, y: c.y } : null, rect: { left: rect.left, top: rect.top }, loupeSnap: document.querySelector('[data-testid="measure-loupe"]')?.dataset.snap ?? null }
+    })
+    const zoomDist = zoomUi.screen ? Math.hypot(zoomUi.screen.x - (zoomPt.x - zoomUi.rect.left), zoomUi.screen.y - (zoomPt.y - zoomUi.rect.top)) : 999
+    check(
+      'v2.11 줌아웃(폭 100,000) 십자선·마커 일관성: 뷰 영역 자동 재수집 뒤에도 live mid (500000,6074.5) · 포인터에서 화면 거리 ≤ 32px(약 12.8px) · 루페 data-snap=mid',
+      zoomUi.loupeSnap === 'mid' && !!zoomUi.live && zoomUi.live.snap === 'mid' && Math.abs(zoomUi.live.x - BX) < 0.01 && Math.abs(zoomUi.live.y - 6074.5) < 0.01 && zoomDist <= 32,
+      JSON.stringify({ zoomUi, zoomDist })
+    )
+    await page.mouse.up()
+    await page.waitForTimeout(150)
+    await page.locator('[data-testid="measure-clear"]').click()
+    await page.waitForTimeout(120)
+
+    // 도면 이동 후 자동 재수집: 앞쪽(원점)으로 Pan → 더미 포함 영역으로 갱신 · 뒤쪽 구역은 새 영역 밖 null
+    await setWorldView(page, 5000, 4000, 8000)
+    await page.waitForFunction(
+      () => {
+        const r = window.__ttakdomyeon.getSnapIndexStats()?.region
+        return !!r && r.maxX < 100000 && window.__ttakdomyeon.getSnapState().status === 'ready'
+      },
+      null,
+      { timeout: 10000 }
+    )
+    const front = await page.evaluate((BX) => ({
+      stats: window.__ttakdomyeon.getSnapIndexStats(),
+      snap0: window.__ttakdomyeon.snapAtWorld(0, 0, 30),
+      back: window.__ttakdomyeon.snapAtWorld(BX - 3000, -1500, 30),
+    }), BX)
+    check(
+      'v2.11 도면 이동 후 자동 재수집: 앞쪽(원점)으로 이동 → 디바운스 뒤 region 갱신(더미 레이어 포함) · 더미 끝점 (0,0) end 포착 · 뒤쪽 구역은 새 영역 밖 null',
+      front.stats && front.stats.region && front.stats.region.maxX < 100000 && front.stats.layers.includes('V211-DUMMY') && isHit211(front.snap0, 0, 0, 'end') && front.back === null,
+      JSON.stringify({ region: front.stats?.region, top: front.stats?.stats?.topLevelEntities, layers: front.stats?.layers, snap0: front.snap0, back: front.back })
+    )
+    await ctx.close()
+  }
+
+  // ---- (C) 1920×945: X 증가 5자리(12자리) 값 잘림 0 ---------------------------------------
+  {
+    const ctx = await browser.newContext({ viewport: { width: 1920, height: 945 }, deviceScaleFactor: 1 })
+    const page = await ctx.newPage()
+    wire(page, bucket, 'v211-xdelta')
+    await page.goto(BASE, { waitUntil: 'load' })
+    await page.waitForSelector('[data-testid="empty-state"]', { timeout: 20000 })
+    await page.locator('[data-testid="file-input"]').setInputFiles(path.join(FIX, 'v27-display.dxf'))
+    await waitLoaded(page)
+    await page.locator('[data-testid="btn-measure"]').click()
+    await page.waitForSelector('[data-testid="measure-panel"]')
+    await page.waitForFunction(() => window.__ttakdomyeon.getIndexState().snap === true, null, { timeout: 60000 })
+    await page.waitForFunction(() => window.__ttakdomyeon.getSnapState().status !== 'building', null, { timeout: 5000 })
+    await setWorldView(page, 5000, 0, 15000)
+    const g = await page.evaluate(() => {
+      const v = window.__ttakdomyeon.getViewer()
+      const o = v.GetOrigin()
+      const rect = v.GetCanvas().getBoundingClientRect()
+      const P = (x, y) => { const c = v.SceneToCanvasCoord(x - o.x, y - o.y); return { x: rect.left + c.x, y: rect.top + c.y } }
+      return { p0: P(0, 0), p10000: P(10000, 0) }
+    })
+    await page.mouse.click(g.p0.x, g.p0.y)
+    await page.waitForTimeout(200)
+    await page.mouse.move(g.p10000.x, g.p10000.y)
+    await page.waitForTimeout(320)
+    const wide = await page.evaluate(() => {
+      const m = (sel) => {
+        const el = document.querySelector(sel)
+        return { text: el.textContent, cw: el.clientWidth, sw: el.scrollWidth }
+      }
+      const panel = document.querySelector('[data-testid="measure-panel"]').getBoundingClientRect()
+      const out = { dx: m('[data-testid="measure-live-dx"]'), dy: m('[data-testid="measure-live-dy"]'), len: m('[data-testid="measure-live-length"]'), ang: m('[data-testid="measure-live-angle"]'), panelW: Math.round(panel.width), panelH: Math.round(panel.height) }
+      const el = document.querySelector('[data-testid="measure-live-dx"]')
+      const old = el.textContent
+      el.textContent = '+5,000.0 mm'
+      out.plus5k = { cw: el.clientWidth, sw: el.scrollWidth }
+      el.textContent = '-12,345.6 mm'
+      out.wide12 = { cw: el.clientWidth, sw: el.scrollWidth }
+      el.textContent = old
+      return out
+    })
+    await page.screenshot({ path: path.join(DL, 'ttakdomyeon-v211-xdelta-wide.png') })
+    check(
+      'v2.11 X 증가 5자리(12자리) 값 잘림 0 @1920×945: 길이 10,000.0 mm · X 증가 +10,000.0 mm 표시 시 dx scrollWidth ≤ clientWidth · 패널 600×66(높이 ≤ 80 유지)',
+      wide.len.text === '10,000.0 mm' && wide.dx.text === '+10,000.0 mm' && wide.dx.sw <= wide.dx.cw && wide.dy.sw <= wide.dy.cw && wide.len.sw <= wide.len.cw && wide.ang.sw <= wide.ang.cw && wide.panelH <= 80 && wide.panelW === 600,
+      JSON.stringify(wide)
+    )
+    check(
+      'v2.11 X/Y 증가 칸 비례 확장: "+5,000.0 mm" · "-12,345.6 mm" 모두 scrollWidth ≤ clientWidth (··· 잘림 0)',
+      wide.plus5k.sw <= wide.plus5k.cw && wide.wide12.sw <= wide.wide12.cw,
+      JSON.stringify({ plus5k: wide.plus5k, wide12: wide.wide12 })
+    )
+    await page.mouse.up()
+    await ctx.close()
+  }
 }
 
 // ===========================================================================

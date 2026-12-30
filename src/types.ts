@@ -55,6 +55,14 @@ export interface SnapGrid {
   items: Int32Array
 }
 
+/** v2.11: 스냅 인덱스를 수집한 월드 영역(현재 뷰포트 + 여유 마진) */
+export interface SnapRegion {
+  minX: number
+  minY: number
+  maxX: number
+  maxY: number
+}
+
 export interface SnapStats {
   /** 최상위(ENTITIES)에서 스냅 인덱스에 넣은 기하 엔티티 수 */
   topLevelEntities: number
@@ -89,6 +97,8 @@ export interface SnapIndex {
   layerNames: string[]
   /** DXF LAYER 표에서 OFF(62<0)·동결(70&1)인 레이어 id → 1 (스냅 제외) */
   layerOff: Uint8Array
+  /** v2.11: 뷰포트 우선 수집 영역 — 이 영역 안에서만 후보를 모았다 (null = 전체 도면) */
+  region: SnapRegion | null
   /** v2.9: 상한 초과로 일부를 생략했는지와 빌드 통계 */
   truncated: boolean
   stats: SnapStats

@@ -27,6 +27,11 @@ interface Marker {
   snap: SnapKind
 }
 
+/** v2.11: 측정 모드 1손가락 터치 제스처 — 제자리 길게 누르기(ms) → 루페 활성 (사용자 확정 "1초오") */
+export const LONG_PRESS_MS = 1000
+/** v2.11: 롱프레스 전에 이만큼(CSS px) 움직이면 롱프레스 취소 + 1손가락 도면 이동(Pan) */
+export const LONG_PRESS_MOVE_TOL = 10
+
 /** 흰 테두리 정사각형 돋보기(루페) 크기(CSS px)와 확대 배율 */
 const LOUPE_CSS = 148
 const LOUPE_ZOOM = 3
@@ -283,16 +288,32 @@ export function ViewerStage(props: ViewerStageProps) {
     propsRef.current.onLive(null)
   }
 
-  // 측정 모드 포인터 상태 기계:
-  //  - 측정 모드에서 한 포인터를 누르면(마우스 왼쪽 · 터치 한 손가락) 정밀 포착 세션 시작 → 루페 표시
-  //  - 드래그로 미세 조정, 손을 떼면(pointerup) 그 위치에 점 확정
-  //  - 두 손가락(핀치)·휠·Shift+드래그·우클릭은 일반 팬/줌(OrbitControls)에 그대로 넘긴다
+  // 측정 모드 포인터 상태 기계 (v2.11):
+  //  - 마우스·펜: 누르면 즉시 정밀 포착 세션 시작 → 루페 표시 → 드래그 미세 조정 → pointerup 점 확정 (기존 유지)
+  //  - 터치 1손가락 (상용 CAD 와 같은 제스처 구분):
+  //      · 제자리 LONG_PRESS_MS(1000ms) 이상 꾹 누르기 → 루페 활성 + 정밀 스냅 포착 → 움직이면 미세 이동 → 손을 떼면 점 확정
+  //      · 1초가 되기 전에 LONG_PRESS_MOVE_TOL(10px) 이상 움직임 → 롱프레스 취소 + OrbitControls 1손가락 도면 이동(Pan) (루페 안 뜸)
+  //      · 1초 미만 짧은 탭(10px 미만) → 그 위치 점 확정
+  //  - 터치 2손가락: 즉시 롱프레스·루페 취소 후 OrbitControls 핀치 줌/이동
+  //
+  //  OrbitControls 는 touchstart 를 받아야 1손가락 Pan 상태가 된다. 그래서 1손가락 터치의 touchstart 는 그대로 넘기고,
+  //  롱프레스 대기·루페 활성 중에만 window 캡처 단계에서 touchmove 를 막아 도면이 끌려가지 않게 한다.
+  //  Pan 단계(10px 이상 이동)가 되면 touchmove 를 통과시켜 OrbitControls 가 처음 누른 지점 기준으로 도면을 민다.
   useEffect(() => {
     const viewer = viewerRef.current
     if (!viewer || !viewerReady) return
     const canvas = viewer.GetCanvas()
     let raf = 0
     let queued: { x: number; y: number; active: boolean } | null = null
+
+    // 터치 1손가락 제스처 상태 (v2.11)
+    type TouchGesture =
+      | { stage: 'idle' }
+      | { stage: 'pending'; pointerId: number; startX: number; startY: number; lastX: number; lastY: number; timer: number }
+      | { stage: 'loupe'; pointerId: number }
+      | { stage: 'pan'; pointerId: number }
+      | { stage: 'pinch' }
+    let gesture: TouchGesture = { stage: 'idle' }
 
     const flush = () => {
       raf = 0
@@ -320,27 +341,69 @@ export function ViewerStage(props: ViewerStageProps) {
       clearLive()
     }
 
-    const finishCapture = (e: PointerEvent, commit: boolean) => {
+    /** 루페 캡처 세션 종료 — 손을 떼면(commit=true) 그 위치에 점 확정 */
+    const finishAt = (pointerId: number, clientX: number, clientY: number, commit: boolean) => {
       const cap = captureRef.current
-      if (!cap || cap.pointerId !== e.pointerId) return
+      if (!cap || cap.pointerId !== pointerId) return false
       captureRef.current = null
       queued = null
       if (commit && propsRef.current.measureMode) {
-        const res = computeAt(e.clientX, e.clientY, true)
+        const res = computeAt(clientX, clientY, true)
         if (res) propsRef.current.onTapPoint(res.live.b)
       }
       clearLive()
+      return true
+    }
+
+    /** 제자리 1초 홀드 → 루페 활성 + 정밀 스냅 포착 시작 */
+    const activateLongPress = () => {
+      if (gesture.stage !== 'pending') return
+      const g = gesture
+      if (!propsRef.current.measureMode) {
+        gesture = { stage: 'idle' }
+        return
+      }
+      gesture = { stage: 'loupe', pointerId: g.pointerId }
+      captureRef.current = { pointerId: g.pointerId, pointerType: 'touch' }
+      try {
+        navigator.vibrate?.(20)
+      } catch {
+        /* 햅틱 미지원 환경 */
+      }
+      setLoupeOn(true)
+      const res = computeAt(g.lastX, g.lastY, true)
+      if (res) applyLive(res)
+    }
+
+    /** 1초 전에 10px 이상 움직임 → 롱프레스 취소 + OrbitControls 1손가락 Pan 에 넘긴다 */
+    const beginPan = (g: Extract<TouchGesture, { stage: 'pending' }>) => {
+      window.clearTimeout(g.timer)
+      gesture = { stage: 'pan', pointerId: g.pointerId }
+      // 터치 시작 때 OrbitControls 에 touchstart 를 넘겼으므로 이제 touchmove 를 통과시키면 그대로 도면이 밀린다
     }
 
     // 캡처 단계(창)에서 먼저 받아 OrbitControls(같은 캔버스의 버블 리스너)보다 앞선다
     const onWinPointerDown = (e: PointerEvent) => {
       if (!propsRef.current.measureMode) return
       if (e.target !== canvas) return
+      if (e.pointerType === 'touch') {
+        // v2.11: 1손가락 터치는 즉시 캡처하지 않는다 — 롱프레스 타이머만 걸고,
+        // OrbitControls 의 touchstart(1손가락 Pan 대기)는 그대로 받게 둔다.
+        if (!e.isPrimary) return // 두 번째 손가락은 touchstart(2손가락)에서 핀치로 처리
+        if (captureRef.current || gesture.stage !== 'idle') return
+        const pointerId = e.pointerId
+        const startX = e.clientX
+        const startY = e.clientY
+        const timer = window.setTimeout(activateLongPress, LONG_PRESS_MS)
+        gesture = { stage: 'pending', pointerId, startX, startY, lastX: startX, lastY: startY, timer }
+        return
+      }
+      // 마우스·펜: 기존처럼 즉시 정밀 포착 (데스크톱 회귀 없음)
       if (e.pointerType === 'mouse') {
         if (e.button !== 0) return // 가운데 버튼 등은 통과
         if (e.shiftKey || e.ctrlKey || e.metaKey) return // Shift+드래그 등은 팬/줌에 양보
       } else if (!e.isPrimary) {
-        return // 두 번째 손가락: 핀치로 넘긴다
+        return
       }
       if (captureRef.current) return
       e.stopPropagation()
@@ -352,16 +415,58 @@ export function ViewerStage(props: ViewerStageProps) {
       if (!propsRef.current.measureMode) return
       if (e.target !== canvas) return
       if (e.touches.length >= 2) {
-        // 두 손가락: 핀치 줌/이동은 OrbitControls 에 넘긴다 (진행 중이던 점 캡처는 취소)
+        // 두 손가락: 진행 중이던 롱프레스 타이머·루페 캡처를 즉시 취소하고 핀치 줌/이동은 OrbitControls 에 넘긴다
+        if (gesture.stage === 'pending') window.clearTimeout(gesture.timer)
         if (captureRef.current) cancelCapture()
+        gesture = { stage: 'pinch' }
         return
       }
-      // 한 손가락 이동(팬)으로 새지 않게 막는다 — 측정 중에는 정밀 포착 드래그
-      e.stopPropagation()
+      // 한 손가락: OrbitControls 가 touchstart(1손가락 Pan)를 받도록 막지 않는다.
+      // 도면 이동은 onWinTouchMove 가 pending/loupe 인 동안에만 막는다.
+    }
+
+    const onWinTouchMove = (e: TouchEvent) => {
+      if (!propsRef.current.measureMode) return
+      if (e.target !== canvas) return
+      // 롱프레스 대기/루페 활성 중에는 OrbitControls 에 touchmove 를 넘기지 않는다 → 도면이 끌려가지 않음
+      if (gesture.stage === 'pending' || gesture.stage === 'loupe') {
+        e.stopPropagation()
+      }
+    }
+
+    const onWinTouchEnd = (e: TouchEvent) => {
+      if (e.touches.length > 0) return
+      if (gesture.stage === 'pending') {
+        // touchend 가 pointerup 보다 먼저 오는 환경 대비 — 짧은 탭 확정
+        window.clearTimeout(gesture.timer)
+        const t = e.changedTouches[0]
+        gesture = { stage: 'idle' }
+        if (t && propsRef.current.measureMode) {
+          const res = computeAt(t.clientX, t.clientY, true)
+          if (res) propsRef.current.onTapPoint(res.live.b)
+        }
+        return
+      }
+      if (gesture.stage === 'loupe') {
+        const t = e.changedTouches[0]
+        const g = gesture
+        gesture = { stage: 'idle' }
+        if (t) finishAt(g.pointerId, t.clientX, t.clientY, true)
+        return
+      }
+      if (gesture.stage === 'pinch' || gesture.stage === 'pan') gesture = { stage: 'idle' }
     }
 
     const onWinPointerMove = (e: PointerEvent) => {
       if (!propsRef.current.measureMode) return
+      if (gesture.stage === 'pending') {
+        if (e.pointerId !== gesture.pointerId) return
+        gesture.lastX = e.clientX
+        gesture.lastY = e.clientY
+        const dist = Math.hypot(e.clientX - gesture.startX, e.clientY - gesture.startY)
+        if (dist >= LONG_PRESS_MOVE_TOL) beginPan(gesture)
+        return
+      }
       const cap = captureRef.current
       if (cap) {
         if (e.pointerId !== cap.pointerId) return
@@ -376,15 +481,48 @@ export function ViewerStage(props: ViewerStageProps) {
     }
 
     const onWinPointerUp = (e: PointerEvent) => {
+      if (gesture.stage === 'pending' && e.pointerId === gesture.pointerId) {
+        // 1초 미만 짧은 탭: 그 위치 점 확정 (스냅 적용)
+        window.clearTimeout(gesture.timer)
+        gesture = { stage: 'idle' }
+        if (propsRef.current.measureMode) {
+          const res = computeAt(e.clientX, e.clientY, true)
+          if (res) propsRef.current.onTapPoint(res.live.b)
+        }
+        return
+      }
+      if (gesture.stage === 'loupe' && e.pointerId === gesture.pointerId) {
+        gesture = { stage: 'idle' }
+        finishAt(e.pointerId, e.clientX, e.clientY, true)
+        return
+      }
+      if (gesture.stage === 'pan' && e.pointerId === gesture.pointerId) {
+        gesture = { stage: 'idle' }
+        return
+      }
       if (!captureRef.current) return
       if (e.pointerId !== captureRef.current.pointerId) return
-      finishCapture(e, true)
+      finishAt(e.pointerId, e.clientX, e.clientY, true)
     }
 
     const onWinPointerCancel = (e: PointerEvent) => {
+      if (gesture.stage === 'pending' && e.pointerId === gesture.pointerId) {
+        window.clearTimeout(gesture.timer)
+        gesture = { stage: 'idle' }
+        return
+      }
+      if (gesture.stage === 'loupe' && e.pointerId === gesture.pointerId) {
+        gesture = { stage: 'idle' }
+        finishAt(e.pointerId, e.clientX, e.clientY, false)
+        return
+      }
+      if (gesture.stage === 'pan' && e.pointerId === gesture.pointerId) {
+        gesture = { stage: 'idle' }
+        return
+      }
       if (!captureRef.current) return
       if (e.pointerId !== captureRef.current.pointerId) return
-      finishCapture(e, false)
+      finishAt(e.pointerId, e.clientX, e.clientY, false)
     }
 
     const onCanvasLeave = () => {
@@ -393,6 +531,8 @@ export function ViewerStage(props: ViewerStageProps) {
 
     window.addEventListener('pointerdown', onWinPointerDown, true)
     window.addEventListener('touchstart', onWinTouchStart, true)
+    window.addEventListener('touchmove', onWinTouchMove, true)
+    window.addEventListener('touchend', onWinTouchEnd, true)
     window.addEventListener('pointermove', onWinPointerMove, true)
     window.addEventListener('pointerup', onWinPointerUp, true)
     window.addEventListener('pointercancel', onWinPointerCancel, true)
@@ -400,11 +540,15 @@ export function ViewerStage(props: ViewerStageProps) {
     return () => {
       window.removeEventListener('pointerdown', onWinPointerDown, true)
       window.removeEventListener('touchstart', onWinTouchStart, true)
+      window.removeEventListener('touchmove', onWinTouchMove, true)
+      window.removeEventListener('touchend', onWinTouchEnd, true)
       window.removeEventListener('pointermove', onWinPointerMove, true)
       window.removeEventListener('pointerup', onWinPointerUp, true)
       window.removeEventListener('pointercancel', onWinPointerCancel, true)
       canvas.removeEventListener('pointerleave', onCanvasLeave)
       if (raf) cancelAnimationFrame(raf)
+      if (gesture.stage === 'pending') window.clearTimeout(gesture.timer)
+      gesture = { stage: 'idle' }
       captureRef.current = null
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps

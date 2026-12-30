@@ -6,7 +6,7 @@ import type { DrawingMeta, LayerInfo, LiveState, Measurement, MeasurePoint, Poin
 import { setViewerPixelRatio, useDxfViewer } from './lib/useDxfViewer'
 import { convertDwgToDxf, createDxfWorker, drawingUnitToMm } from './lib/dwg'
 import { findAuxSnap, findNearestSnap, measureMetrics, resolveMeasurePoint, SNAP_RADIUS_PX } from './lib/snap'
-import { buildSnapIndexFromDxf, buildTextIndexFromDxf, readDxfHeaderQuick, type SnapLimits } from './lib/dxfScan'
+import { buildSnapIndexFromDxf, buildTextIndexFromDxf, readDxfHeaderQuick, type SnapLimits, type SnapRegion } from './lib/dxfScan'
 import { formatSnapStatusLine, IDLE_SNAP_STATUS } from './lib/snapStatus'
 import { detectDxfEncoding, looksLikeAsciiDxf, looksLikeDwg } from './lib/encoding'
 import {
@@ -32,7 +32,7 @@ import {
 } from './lib/storage'
 import { Header } from './components/Header'
 import { EmptyState } from './components/EmptyState'
-import { ViewerStage } from './components/ViewerStage'
+import { ViewerStage, LONG_PRESS_MOVE_TOL, LONG_PRESS_MS } from './components/ViewerStage'
 import { Toolbar } from './components/Toolbar'
 import { MeasurePanel } from './components/MeasurePanel'
 import { LayersSheet } from './components/LayersSheet'
@@ -58,6 +58,10 @@ const FONT_URLS = FONT_PATHS.map((p) => assetUrl(p))
 const MAX_FILE_BYTES = 300 * 1024 * 1024
 /** 맞춤/초기 로드 여백 — FitView의 padding(전체 여유 비율)이라 0.16 → 좌우/상하 각 약 8% */
 const FIT_PADDING = 0.16
+/** v2.11: 뷰포트 우선 스냅 수집 — 현재 화면의 이 비율만큼 사방으로 여유를 둔 영역까지 한 번에 모은다 */
+const SNAP_VIEW_MARGIN = 0.5
+/** v2.11: 도면을 이동/확대한 뒤 뷰포트 밖으로 나가면 이만큼 쉬었다가 그 영역을 다시 모은다 */
+const SNAP_REGION_DEBOUNCE_MS = 260
 const VIEW_SAVE_DEBOUNCE_MS = 450
 const STATE_SAVE_DEBOUNCE_MS = 400
 
@@ -210,15 +214,56 @@ export function App() {
     setSnapState(next)
   }, [])
 
+  /** v2.11: 현재 카메라가 보는 월드 영역(사각형) + 여유 마진 */
+  const viewWorldRect = useCallback(
+    (margin = SNAP_VIEW_MARGIN): SnapRegion | null => {
+      const v = viewerRef.current
+      if (!v) return null
+      try {
+        const c = v.GetCanvas()
+        const w = c.clientWidth || c.width
+        const h = c.clientHeight || c.height
+        if (!(w > 0) || !(h > 0)) return null
+        const o = v.GetOrigin()
+        const ox = o?.x ?? 0
+        const oy = o?.y ?? 0
+        const pts = [v.CanvasToSceneCoord(0, 0), v.CanvasToSceneCoord(w, 0), v.CanvasToSceneCoord(0, h), v.CanvasToSceneCoord(w, h)]
+        let minX = Infinity
+        let minY = Infinity
+        let maxX = -Infinity
+        let maxY = -Infinity
+        for (const p of pts) {
+          const x = p.x + ox
+          const y = p.y + oy
+          if (!Number.isFinite(x) || !Number.isFinite(y)) return null
+          if (x < minX) minX = x
+          if (x > maxX) maxX = x
+          if (y < minY) minY = y
+          if (y > maxY) maxY = y
+        }
+        if (!(maxX > minX) || !(maxY > minY)) return null
+        const padX = (maxX - minX) * margin
+        const padY = (maxY - minY) * margin
+        return { minX: minX - padX, minY: minY - padY, maxX: maxX + padX, maxY: maxY + padY }
+      } catch {
+        return null
+      }
+    },
+    [viewerRef]
+  )
+
   /**
    * v2.9: 스냅 인덱스 빌드 실행 — 예외를 반드시 붙잡아 상태(error)로 남기고,
    * 결과가 상한에 걸렸으면 truncated 상태·통계를 표시한다. snapRef 가 조용히 null 로 남지 않는다.
+   * v2.11: 현재 뷰포트 영역(+여유 마진) 안의 기하만 우선 수집한다 — 대형 도면에서 앞쪽에서 상한으로
+   * 잘려 다른 구역이 통째로 누락되던 문제를 없앤다. (region: null 을 넘기면 전체 도면을 옛 방식으로 수집)
    */
   const runSnapBuild = useCallback(
-    async (buildOpts?: { limits?: SnapLimits; debugFail?: string }): Promise<SnapIndex | null> => {
+    async (buildOpts?: { limits?: SnapLimits; debugFail?: string; region?: SnapRegion | null }): Promise<SnapIndex | null> => {
       const src = dxfSourceRef.current
       if (!src) return null
       const token = scanTokenRef.current
+      const region = buildOpts?.region === undefined ? viewWorldRect(SNAP_VIEW_MARGIN) : buildOpts.region
       updateSnapState({ status: 'building', progress: 0, error: null, errorDetail: null, stats: null, points: null, segs: null, arcs: null })
       setSnapProgress(0)
       try {
@@ -235,6 +280,7 @@ export function App() {
           },
           isCancelled: () => scanTokenRef.current !== token,
           limits: buildOpts?.limits,
+          region,
           debugFail: buildOpts?.debugFail,
         })
         if (scanTokenRef.current !== token) return null
@@ -278,11 +324,25 @@ export function App() {
         if (scanTokenRef.current === token) setSnapProgress(null)
       }
     },
-    [updateSnapState]
+    [updateSnapState, viewWorldRect]
+  )
+
+  /** v2.11: 현재 뷰가 이미 수집된 영역 안에 있는지 */
+  const viewCoveredBy = useCallback(
+    (region: SnapRegion | null, view: SnapRegion): boolean => {
+      if (!region) return true
+      return view.minX >= region.minX && view.maxX <= region.maxX && view.minY >= region.minY && view.maxY <= region.maxY
+    },
+    []
   )
 
   const ensureSnapIndex = useCallback(async (): Promise<SnapIndex | null> => {
-    if (snapRef.current) return snapRef.current
+    const cur = snapRef.current
+    if (cur) {
+      // v2.11: 영역 기반 인덱스인데 카메라가 영역 밖으로 나갔으면 다시 모은다
+      const view = cur.region ? viewWorldRect(0.05) : null
+      if (!cur.region || !view || viewCoveredBy(cur.region, view)) return cur
+    }
     if (snapBuildingRef.current) return snapBuildingRef.current
     if (!dxfSourceRef.current) return null
     const p = runSnapBuild()
@@ -292,7 +352,51 @@ export function App() {
     } finally {
       if (snapBuildingRef.current === p) snapBuildingRef.current = null
     }
-  }, [runSnapBuild])
+  }, [runSnapBuild, viewWorldRect, viewCoveredBy])
+
+  // v2.11: 측정 모드에서 도면을 이동/확대해 현재 뷰가 수집 영역 밖으로 나가면 그 영역을 다시 모은다 (디바운스)
+  useEffect(() => {
+    const v = viewerRef.current
+    if (!v || !viewerReady) return
+    let timer = 0
+    const scheduleCheck = () => {
+      if (timer) window.clearTimeout(timer)
+      timer = window.setTimeout(() => {
+        timer = 0
+        if (!measureModeRef.current) return
+        const cur = snapRef.current
+        if (!cur || !cur.region) return
+        const view = viewWorldRect(0.05)
+        if (!view || viewCoveredBy(cur.region, view)) return
+        if (snapBuildingRef.current) {
+          scheduleCheck()
+          return
+        }
+        const p = runSnapBuild()
+        snapBuildingRef.current = p
+        void p.finally(() => {
+          if (snapBuildingRef.current === p) snapBuildingRef.current = null
+        })
+      }, SNAP_REGION_DEBOUNCE_MS)
+    }
+    const onView = () => {
+      if (!measureModeRef.current) return
+      const cur = snapRef.current
+      if (!cur || !cur.region) return
+      const view = viewWorldRect(0.05)
+      if (!view || viewCoveredBy(cur.region, view)) return
+      scheduleCheck()
+    }
+    v.Subscribe('viewChanged', onView)
+    return () => {
+      try {
+        v.Unsubscribe('viewChanged', onView)
+      } catch {
+        /* 무시 */
+      }
+      if (timer) window.clearTimeout(timer)
+    }
+  }, [viewerReady, viewerRef, runSnapBuild, viewWorldRect, viewCoveredBy])
 
   const ensureTextIndex = useCallback(async (): Promise<TextIndex | null> => {
     if (textIndexRef.current) return textIndexRef.current
@@ -345,7 +449,7 @@ export function App() {
       getSnapState: () => snapStateRef.current,
       getSnapStatusLine: () => formatSnapStatusLine(snapStateRef.current),
       formatSnapStatus: (st: Partial<SnapStatusInfo>) => formatSnapStatusLine({ ...IDLE_SNAP_STATUS, ...st }),
-      debugSnapBuild: async (opts?: { limits?: SnapLimits; debugFail?: string }) => {
+      debugSnapBuild: async (opts?: { limits?: SnapLimits; debugFail?: string; region?: SnapRegion | null }) => {
         if (!dxfSourceRef.current) return { ok: false, state: snapStateRef.current }
         const p = runSnapBuild(opts)
         snapBuildingRef.current = p
@@ -370,6 +474,10 @@ export function App() {
       /* v2.8 보조 스냅(수직·최근접) 검증용 */
       snapAuxAtWorld: (x: number, y: number, tol: number, p1: Point2 | null = null) => findAuxSnap(snapRef.current, hiddenLayersRef.current, x, y, tol, p1),
       getSnapRadiusPx: () => SNAP_RADIUS_PX,
+      /* v2.11: 1손가락 제스처 설정값 (롱프레스 ms · 이동 허용 px) */
+      getGestureConfig: () => ({ longPressMs: LONG_PRESS_MS, moveTolPx: LONG_PRESS_MOVE_TOL }),
+      /* v2.11: 현재 뷰포트 영역(여유 마진 포함) */
+      getViewRegion: (margin = SNAP_VIEW_MARGIN) => viewWorldRect(margin),
       getSnapIndexStats: () => {
         const s = snapRef.current
         if (!s) return null
@@ -381,6 +489,7 @@ export function App() {
           offLayers: s.layerNames.filter((_, i) => s.layerOff[i] === 1),
           layers: s.layerNames,
           truncated: s.truncated,
+          region: s.region ?? null,
           stats: s.stats,
         }
       },
@@ -395,7 +504,7 @@ export function App() {
         updateView: updateViewState,
       },
     }
-  }, [viewerRef, ensureSnapIndex, ensureTextIndex, runSnapBuild])
+  }, [viewerRef, ensureSnapIndex, ensureTextIndex, runSnapBuild, viewWorldRect])
 
   const showToast = useCallback((msg: string) => {
     setToast(msg)

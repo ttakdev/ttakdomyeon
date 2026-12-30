@@ -253,12 +253,22 @@ function resolveLimits(limits?: SnapLimits): Required<SnapLimits> {
   return out
 }
 
+/** v2.11: 스냅 인덱스 월드 영역(현재 뷰포트 + 여유 마진). 지정하면 이 영역과 겹치는 기하만 수집한다 */
+export interface SnapRegion {
+  minX: number
+  minY: number
+  maxX: number
+  maxY: number
+}
+
 interface ScanOptions {
   yieldEvery?: number
   onProgress?: (fraction: number) => void
   isCancelled?: () => boolean
   /** v2.9: 상한 조정 (기본값 DEFAULT_SNAP_LIMITS) */
   limits?: SnapLimits
+  /** v2.11: 뷰포트 우선 수집 — 이 월드 영역과 겹치는 기하만 스냅 인덱스에 넣는다 (없으면 전체 도면) */
+  region?: SnapRegion | null
   /** v2.9: 예외 방어 검증용 — 지정하면 빌드 시작 시 그 메시지로 예외를 던진다 */
   debugFail?: string
 }
@@ -356,6 +366,76 @@ interface BlockDef {
   baseX: number
   baseY: number
   entities: RawEntity[]
+}
+
+/** 블록 정의의 로컬 바운딩 박스 (중첩 INSERT 포함, 보수적) — v2.11 영역 밖 인스턴스 enqueue 생략용 */
+function blockLocalBBox(
+  key: string,
+  blockDefs: Map<string, BlockDef>,
+  cache: Map<string, Box2 | null>,
+  stack: string[] = []
+): Box2 | null {
+  if (cache.has(key)) return cache.get(key) ?? null
+  const def = blockDefs.get(key)
+  if (!def) {
+    cache.set(key, null)
+    return null
+  }
+  if (stack.includes(key) || stack.length >= 8) return null
+  let minX = Infinity
+  let minY = Infinity
+  let maxX = -Infinity
+  let maxY = -Infinity
+  const addBox = (b: Box2) => {
+    if (b.minX < minX) minX = b.minX
+    if (b.minY < minY) minY = b.minY
+    if (b.maxX > maxX) maxX = b.maxX
+    if (b.maxY > maxY) maxY = b.maxY
+  }
+  let any = false
+  for (const e of def.entities) {
+    if (e.hidden) continue
+    if (e.type === 'INSERT') {
+      const ck = e.blockName.trim().toUpperCase()
+      const cdef = blockDefs.get(ck)
+      const cb = blockLocalBBox(ck, blockDefs, cache, stack.concat(key))
+      if (!cdef || !cb) continue
+      const sx = Number.isFinite(e.sx) && e.sx !== 0 ? e.sx : 1
+      const sy = Number.isFinite(e.sy) && e.sy !== 0 ? e.sy : 1
+      const rot = Number.isFinite(e.rot) ? e.rot : 0
+      const th = (rot * Math.PI) / 180
+      const cos = Math.cos(th)
+      const sin = Math.sin(th)
+      const base = insertMatrix(cdef.baseX, cdef.baseY, sx, sy, cos, sin, e.x, e.y)
+      const ocs = ocsMatrix(e.extX, e.extY, e.extZ, e.elev)
+      const M = ocs ? compose(ocs, base) : base
+      if (!Number.isFinite(M.tx) || !Number.isFinite(M.ty)) continue
+      const corners = [
+        applyMat(M, cb.minX, cb.minY),
+        applyMat(M, cb.maxX, cb.minY),
+        applyMat(M, cb.maxX, cb.maxY),
+        applyMat(M, cb.minX, cb.maxY),
+      ]
+      addBox({
+        minX: Math.min(...corners.map((c) => c.x)),
+        minY: Math.min(...corners.map((c) => c.y)),
+        maxX: Math.max(...corners.map((c) => c.x)),
+        maxY: Math.max(...corners.map((c) => c.y)),
+      })
+      any = true
+      continue
+    }
+    if (!isSnapGeometryType(e.type)) continue
+    const ocs = entityOcsMatrix(e)
+    const b = entityWorldBBox(e, ocs ?? IDENTITY)
+    if (b) {
+      addBox(b)
+      any = true
+    }
+  }
+  const out = any ? { minX, minY, maxX, maxY } : null
+  cache.set(key, out)
+  return out
 }
 
 const IDENTITY: Mat2D = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 }
@@ -611,6 +691,23 @@ async function expandBlocks(expansions: ExpandSeed[], blockDefs: Map<string, Blo
   const queue: ExpandTask[] = []
   let head = 0
   let instanceCount = 0
+  const bboxCache = new Map<string, Box2 | null>()
+  /** v2.11: 블록 인스턴스의 월드 bbox 가 영역 밖이면 enqueue·예산 소비를 생략 */
+  const instanceOutsideRegion = (key: string, W: Mat2D): boolean => {
+    const r = acc.region
+    if (!r) return false
+    const b = blockLocalBBox(key, blockDefs, bboxCache)
+    if (!b) return false // bbox 를 모르면(순환 등) 안전하게 포함
+    const c0 = applyMat(W, b.minX, b.minY)
+    const c1 = applyMat(W, b.maxX, b.minY)
+    const c2 = applyMat(W, b.maxX, b.maxY)
+    const c3 = applyMat(W, b.minX, b.maxY)
+    const minX = Math.min(c0.x, c1.x, c2.x, c3.x)
+    const maxX = Math.max(c0.x, c1.x, c2.x, c3.x)
+    const minY = Math.min(c0.y, c1.y, c2.y, c3.y)
+    const maxY = Math.max(c0.y, c1.y, c2.y, c3.y)
+    return !regionHasBox(r, minX, minY, maxX, maxY)
+  }
   const enqueueInsert = (e: RawEntity, parentM: Mat2D, parentLayer: string, stack: string[]) => {
     const key = e.blockName.trim().toUpperCase()
     if (!key) return
@@ -655,7 +752,10 @@ async function expandBlocks(expansions: ExpandSeed[], blockDefs: Map<string, Blo
         if (!Number.isFinite(shiftX) || !Number.isFinite(shiftY)) continue
         if (!Number.isFinite(e.x) || !Number.isFinite(e.y)) continue
         const Nw = ox !== 0 || oy !== 0 ? compose({ a: 1, b: 0, c: 0, d: 1, tx: shiftX, ty: shiftY }, worldBase) : worldBase
-        queue.push({ blockKey: key, M: compose(parentM, Nw), layer: insLayer, stack: nextStack })
+        const W = compose(parentM, Nw)
+        // v2.11: 현재 뷰포트 영역 밖 블록 인스턴스는 펼치지 않는다 (예산·큐 소비 없음)
+        if (instanceOutsideRegion(key, W)) continue
+        queue.push({ blockKey: key, M: W, layer: insLayer, stack: nextStack })
         instanceCount++
         acc.blockInstanceCount++
       }
@@ -681,6 +781,10 @@ async function expandBlocks(expansions: ExpandSeed[], blockDefs: Map<string, Blo
         continue
       }
       if (!isSnapGeometryType(e.type)) continue
+      const ocs = entityOcsMatrix(e)
+      const M = ocs ? compose(task.M, ocs) : task.M
+      // v2.11: 영역 밖 기하는 펼치지 않고 예산(blockCount·instEmitted)도 소비하지 않는다
+      if (!entityIntersectsRegion(e, M, acc.region)) continue
       if (acc.blockCount >= limits.maxBlockEntities) {
         acc.truncReasons.add('block-entities')
         cappedGlobal = true
@@ -690,8 +794,7 @@ async function expandBlocks(expansions: ExpandSeed[], blockDefs: Map<string, Blo
         acc.truncReasons.add('block-instance-limit')
         break
       }
-      const ocs = entityOcsMatrix(e)
-      emitTransformed(e, ocs ? compose(task.M, ocs) : task.M, layer, acc)
+      emitTransformed(e, M, layer, acc)
       instEmitted++
       acc.blockCount++
       work++
@@ -784,6 +887,10 @@ interface Accum {
   arcLayer: IntBuf
   /** DXF LAYER 표 — 정규화 이름(trim·대문자) → OFF/동결 여부 */
   layerOff: Map<string, boolean>
+  /** 레이어 id 별 OFF/동결 여부 (lid 에서 한 번만 계산) — v2.11 빌드 단계 제외용 */
+  layerOffById: number[]
+  /** v2.11: 뷰포트 우선 수집 영역 (null 이면 전체 도면) */
+  region: SnapRegion | null
   // v2.9 진단·상한
   limits: Required<SnapLimits>
   topCount: number
@@ -795,7 +902,7 @@ interface Accum {
   truncReasons: Set<string>
 }
 
-function newAccum(limits?: SnapLimits): Accum {
+function newAccum(limits?: SnapLimits, region?: SnapRegion | null): Accum {
   return {
     xs: new NumBuf(4096),
     ys: new NumBuf(4096),
@@ -816,6 +923,8 @@ function newAccum(limits?: SnapLimits): Accum {
     arcA1: new NumBuf(512),
     arcLayer: new IntBuf(512),
     layerOff: new Map(),
+    layerOffById: [],
+    region: region ?? null,
     limits: resolveLimits(limits),
     topCount: 0,
     blockCount: 0,
@@ -833,31 +942,121 @@ function lid(acc: Accum, name: string): number {
     i = acc.layerNames.length
     acc.layerMap.set(name, i)
     acc.layerNames.push(name)
+    // v2.11: OFF/동결 레이어는 후보·예산에서 모두 제외 — 레이어 이름은 통계(offLayers)에 남긴다
+    acc.layerOffById.push(acc.layerOff.get(name.trim().toUpperCase()) ? 1 : 0)
   }
   return i
 }
 
+/** 점이 스냅 수집 영역 안인지 (region 이 없으면 항상 참) */
+function regionHasPoint(r: SnapRegion | null, x: number, y: number): boolean {
+  if (!r) return true
+  return x >= r.minX && x <= r.maxX && y >= r.minY && y <= r.maxY
+}
+
+/** 두 점의 바운딩 박스가 스냅 수집 영역과 겹치는지 (region 이 없으면 항상 참) */
+function regionHasBox(r: SnapRegion | null, x1: number, y1: number, x2: number, y2: number): boolean {
+  if (!r) return true
+  const loX = x1 < x2 ? x1 : x2
+  const hiX = x1 < x2 ? x2 : x1
+  const loY = y1 < y2 ? y1 : y2
+  const hiY = y1 < y2 ? y2 : y1
+  return !(hiX < r.minX || loX > r.maxX || hiY < r.minY || loY > r.maxY)
+}
+
+interface Box2 {
+  minX: number
+  minY: number
+  maxX: number
+  maxY: number
+}
+
+/** 엔티티의 월드 바운딩 박스 (변환 M 적용 후) — 영역 판정·블록 bbox 캐시용 */
+function entityWorldBBox(e: RawEntity, M: Mat2D): Box2 | null {
+  const tp = (x: number, y: number) => ({ x: M.a * x + M.b * y + M.tx, y: M.c * x + M.d * y + M.ty })
+  const k = Math.sqrt(Math.abs(M.a * M.d - M.b * M.c)) || 1
+  switch (e.type) {
+    case 'LINE': {
+      if (!Number.isFinite(e.x) || !Number.isFinite(e.y) || !Number.isFinite(e.x2) || !Number.isFinite(e.y2)) return null
+      const p1 = tp(e.x, e.y)
+      const p2 = tp(e.x2, e.y2)
+      return { minX: Math.min(p1.x, p2.x), minY: Math.min(p1.y, p2.y), maxX: Math.max(p1.x, p2.x), maxY: Math.max(p1.y, p2.y) }
+    }
+    case 'LWPOLYLINE':
+    case 'POLYLINE':
+    case 'SPLINE':
+    case 'SOLID':
+    case '3DFACE': {
+      let minX = Infinity
+      let minY = Infinity
+      let maxX = -Infinity
+      let maxY = -Infinity
+      for (const p of e.pts) {
+        if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) continue
+        const q = tp(p.x, p.y)
+        if (q.x < minX) minX = q.x
+        if (q.x > maxX) maxX = q.x
+        if (q.y < minY) minY = q.y
+        if (q.y > maxY) maxY = q.y
+      }
+      if (!(minX <= maxX)) return null
+      return { minX, minY, maxX, maxY }
+    }
+    case 'CIRCLE':
+    case 'ARC': {
+      if (!Number.isFinite(e.x) || !Number.isFinite(e.y) || !Number.isFinite(e.radius) || !(e.radius > 0)) return null
+      const c = tp(e.x, e.y)
+      const rr = e.radius * k
+      return { minX: c.x - rr, minY: c.y - rr, maxX: c.x + rr, maxY: c.y + rr }
+    }
+    case 'ELLIPSE':
+    case 'POINT': {
+      if (!Number.isFinite(e.x) || !Number.isFinite(e.y)) return null
+      const q = tp(e.x, e.y)
+      return { minX: q.x, minY: q.y, maxX: q.x, maxY: q.y }
+    }
+    default:
+      return null
+  }
+}
+
+/** 엔티티의 월드 바운딩 박스가 스냅 수집 영역과 겹치는지 — 빌드 전 예산(topCount 등) 판정용 */
+function entityIntersectsRegion(e: RawEntity, M: Mat2D, r: SnapRegion | null): boolean {
+  if (!r) return true
+  const b = entityWorldBBox(e, M)
+  if (!b) return false
+  return regionHasBox(r, b.minX, b.minY, b.maxX, b.maxY)
+}
 function pushSnap(acc: Accum, x: unknown, y: unknown, kind: number, layer: string) {
   if (typeof x !== 'number' || typeof y !== 'number' || !Number.isFinite(x) || !Number.isFinite(y)) return
+  const id = lid(acc, layer)
+  if (acc.layerOffById[id]) return // v2.11: OFF/동결 레이어는 빌드 단계에서 제외
+  if (!regionHasPoint(acc.region, x, y)) return // v2.11: 뷰포트 영역 밖 제외
   acc.xs.push(x)
   acc.ys.push(y)
   acc.kinds.push(kind)
-  acc.layerIds.push(lid(acc, layer))
+  acc.layerIds.push(id)
 }
 
 function pushSeg(acc: Accum, x1: number, y1: number, x2: number, y2: number, layer: string) {
   if (!Number.isFinite(x1) || !Number.isFinite(y1) || !Number.isFinite(x2) || !Number.isFinite(y2)) return
   if (x1 === x2 && y1 === y2) return
+  const id = lid(acc, layer)
+  if (acc.layerOffById[id]) return
+  if (!regionHasBox(acc.region, x1, y1, x2, y2)) return
   acc.segX1.push(x1)
   acc.segY1.push(y1)
   acc.segX2.push(x2)
   acc.segY2.push(y2)
-  acc.segLayer.push(lid(acc, layer))
+  acc.segLayer.push(id)
 }
 
 function pushArc(acc: Accum, cx: number, cy: number, r: number, a0: number, a1: number, layer: string) {
   if (!Number.isFinite(cx) || !Number.isFinite(cy) || !Number.isFinite(r) || r <= 0) return
   if (!Number.isFinite(a0) || !Number.isFinite(a1)) return
+  const id = lid(acc, layer)
+  if (acc.layerOffById[id]) return
+  if (!regionHasBox(acc.region, cx - r, cy - r, cx + r, cy + r)) return
   const TWO_PI = Math.PI * 2
   let s = ((a0 % TWO_PI) + TWO_PI) % TWO_PI
   let span = a1 - a0
@@ -869,7 +1068,7 @@ function pushArc(acc: Accum, cx: number, cy: number, r: number, a0: number, a1: 
   acc.arcR.push(r)
   acc.arcA0.push(s)
   acc.arcA1.push(s + span)
-  acc.arcLayer.push(lid(acc, layer))
+  acc.arcLayer.push(id)
 }
 
 /** 엔티티 하나를 스냅 포인트·문자 목록으로 반영한다 (기존 buildIndices와 같은 규칙). */
@@ -886,14 +1085,23 @@ function emitEntity(e: RawEntity, acc: Accum, wantSnap: boolean, wantText: boole
         pushSnap(acc, p.x, p.y, K_END, layer)
       }
     } else if (isSnapGeometryType(type)) {
-      if (acc.topCount >= acc.limits.maxTopEntities) {
-        acc.truncReasons.add('top-entities')
+      // v2.11: 레이어 이름은 통계(offLayers)에 남기되 OFF/동결 레이어는 후보·예산에서 제외
+      const layerId = lid(acc, layer)
+      if (acc.layerOffById[layerId]) {
+        // OFF·동결 레이어 — 스냅 후보에서 제외
       } else {
-        acc.topCount++
-        // v2.9: dxf-viewer 와 같이 OCS(210/220/230) 엔티티는 월드로 변환해 넣는다
-        // (ARC/CIRCLE/LWPOLYLINE/POLYLINE/SOLID). LINE·SPLINE·POINT·3DFACE·ELLIPSE 는 WCS.
         const ocs = entityOcsMatrix(e)
-        emitTransformed(e, ocs ?? IDENTITY, layer, acc)
+        const M = ocs ?? IDENTITY
+        if (!entityIntersectsRegion(e, M, acc.region)) {
+          // v2.11: 현재 뷰포트 영역 밖 엔티티 — 수집하지 않고 예산(topCount)도 소비하지 않는다
+        } else if (acc.topCount >= acc.limits.maxTopEntities) {
+          acc.truncReasons.add('top-entities')
+        } else {
+          acc.topCount++
+          // v2.9: dxf-viewer 와 같이 OCS(210/220/230) 엔티티는 월드로 변환해 넣는다
+          // (ARC/CIRCLE/LWPOLYLINE/POLYLINE/SOLID). LINE·SPLINE·POINT·3DFACE·ELLIPSE 는 WCS.
+          emitTransformed(e, M, layer, acc)
+        }
       }
     }
   }
@@ -925,7 +1133,7 @@ async function scanEntities(
 ): Promise<Accum> {
   const data = toScannableBytes(bytes, encoding)
   const sc = new PairScanner(data, encoding)
-  const acc = newAccum(opts.limits)
+  const acc = newAccum(opts.limits, opts.region ?? null)
   const yieldEvery = opts.yieldEvery ?? 20000
   let section = ''
   let expectSectionName = false
@@ -1290,6 +1498,7 @@ export async function buildSnapIndexFromDxf(bytes: Uint8Array, encoding: string,
     layerIds: acc.layerIds.finish(),
     layerNames,
     layerOff,
+    region: acc.region,
     truncated: stats.truncated,
     stats,
     grid,

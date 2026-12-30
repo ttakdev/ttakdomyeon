@@ -718,7 +718,7 @@ p {
   left: 50%;
   bottom: 8px;
   transform: translateX(-50%);
-  width: min(540px, calc(100% - 16px));
+  width: min(600px, calc(100% - 16px));
   z-index: 5;
   background: color-mix(in srgb, var(--surface) 94%, transparent);
   backdrop-filter: blur(10px);
@@ -1018,7 +1018,8 @@ p {
   flex: 1 1 auto;
   min-width: 0;
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  /* v2.11: 길이·각도는 짧고 X/Y 증가는 5자리(+5,000.0 mm · -12,345.6 mm)까지 보이도록 칸 너비를 비례 배분 */
+  grid-template-columns: minmax(0, 0.86fr) minmax(0, 0.64fr) minmax(0, 1.25fr) minmax(0, 1.25fr);
   gap: 0 6px;
 }
 

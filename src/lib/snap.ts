@@ -337,12 +337,49 @@ function gatherNear(index: SnapIndex, hidden: Set<string>, x: number, y: number,
 
 const MAX_INTER_CANDIDATES = 96
 
+/** 점 → 축 정렬 박스 최소 거리 제곱 (후보 우선순위 정렬용) */
+function boxDist2(px: number, py: number, minX: number, minY: number, maxX: number, maxY: number): number {
+  const dx = px < minX ? minX - px : px > maxX ? px - maxX : 0
+  const dy = py < minY ? minY - py : py > maxY ? py - maxY : 0
+  return dx * dx + dy * dy
+}
+
+/**
+ * v2.11: 후보가 상한을 넘으면 "가까운 것부터" 남긴다.
+ * (이전에는 gatherNear 순서의 앞 96개를 그냥 잘라서, 줌아웃 시 엉뚱하게 먼 교차·최근접이
+ *  잡혀 루페 십자선과 마커가 어긋났다.)
+ */
+function nearestSegs(snap: SnapIndex, segs: number[], x: number, y: number, cap: number): number[] {
+  if (segs.length <= cap) return segs
+  const scored = segs.map((i) => {
+    const x1 = snap.segX1[i]
+    const y1 = snap.segY1[i]
+    const x2 = snap.segX2[i]
+    const y2 = snap.segY2[i]
+    return { i, d: boxDist2(x, y, Math.min(x1, x2), Math.min(y1, y2), Math.max(x1, x2), Math.max(y1, y2)) }
+  })
+  scored.sort((a, b) => a.d - b.d)
+  return scored.slice(0, cap).map((s) => s.i)
+}
+
+function nearestArcs(snap: SnapIndex, arcs: number[], x: number, y: number, cap: number): number[] {
+  if (arcs.length <= cap) return arcs
+  const scored = arcs.map((i) => {
+    const cx = snap.arcCx[i]
+    const cy = snap.arcCy[i]
+    const r = snap.arcR[i]
+    return { i, d: boxDist2(x, y, cx - r, cy - r, cx + r, cy + r) }
+  })
+  scored.sort((a, b) => a.d - b.d)
+  return scored.slice(0, cap).map((s) => s.i)
+}
+
 /** 포인터 (x,y) 반경 tol 안의 교차점 중 가장 가까운 것 */
 function nearestIntersection(index: SnapIndex, hidden: Set<string>, x: number, y: number, tol: number): SnapHit | null {
   if (index.segLayer.length === 0 && index.arcLayer.length === 0) return null
-  const { segs, arcs } = gatherNear(index, hidden, x, y, tol)
-  if (segs.length > MAX_INTER_CANDIDATES) segs.length = MAX_INTER_CANDIDATES
-  if (arcs.length > MAX_INTER_CANDIDATES) arcs.length = MAX_INTER_CANDIDATES
+  const gathered = gatherNear(index, hidden, x, y, tol)
+  const segs = nearestSegs(index, gathered.segs, x, y, MAX_INTER_CANDIDATES)
+  const arcs = nearestArcs(index, gathered.arcs, x, y, MAX_INTER_CANDIDATES)
   const maxD2 = tol * tol
   let bestD2 = maxD2
   let bx = 0
@@ -484,10 +521,12 @@ export function findAuxSnap(
 ): SnapHit | null {
   if (!snap || tol <= 0) return null
   if (snap.segLayer.length === 0 && snap.arcLayer.length === 0) return null
-  const { segs, arcs } = gatherNear(snap, hiddenLayers, x, y, tol)
+  const gathered = gatherNear(snap, hiddenLayers, x, y, tol)
+  // v2.11: 보조 스냅(NEAR·PERP)은 전수 선형 계산이라 후보를 자를 필요가 없다.
+  // 예전에는 앞 96개만 남겨, 줌아웃 시 반경 안의 더 가까운 선을 놓치고 먼 곳에 마커가 튀었다.
+  const segs = gathered.segs
+  const arcs = gathered.arcs
   if (segs.length === 0 && arcs.length === 0) return null
-  if (segs.length > MAX_INTER_CANDIDATES) segs.length = MAX_INTER_CANDIDATES
-  if (arcs.length > MAX_INTER_CANDIDATES) arcs.length = MAX_INTER_CANDIDATES
   const maxD2 = tol * tol
   const S = snap
 

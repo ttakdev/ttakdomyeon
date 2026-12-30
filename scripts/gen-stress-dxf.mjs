@@ -1692,6 +1692,53 @@ export function buildV29LargeOrigin() {
   return w.text()
 }
 
+// 13) v211-huge-snap.dxf — 딱도면 v2.11 뷰포트 우선 스냅(대형 도면 상한 초과 근본 해소)
+//     · 줌아웃 시 보조 스냅(최근접) 반경 일관성
+//     앞쪽(원점 부근)에 더미 LINE 1,200개 → 옛 FIFO 상한(작은 maxTopEntities)이면 뒤쪽 구역이 잘려 누락된다.
+//     맨 뒤쪽 구역(BX=500000)은 전부 익명 기하:
+//       - V211-GREY  : 회색 사각 기둥 (닫힌 LWPOLYLINE, 레이어 색 8)  (BX-3000..BX-2000, -1500..-500)
+//       - V211-WHITE : 무색(기본 흰색) 사각 기둥 (LINE 4개)            (BX+2000..BX+3000, -1500..-500)
+//       - V211-RED   : 빨간 구조물 교차선 — 가로 y=2000 (BX±4000) · 세로 x=BX (y 0..4000) → 교차 (BX,2000)
+//       - 조밀 수평선 150개 y=6000..6074.5 (0.5 간격, BX±10000) → 최근접(NEAR) 후보가 96개 상한을 넘는 상황
+//     기대 인덱스(뒤쪽 구역만): 점 476 · 선 160 · 원 0 · 최상위 기하 157
+// ===========================================================================
+export function buildV211HugeSnap() {
+  const BX = 500000
+  const w = new DxfWriter()
+  writeHeader(w, { ltscale: 1 })
+  writeLayerTable(w, [
+    { name: '0', color: 7 },
+    { name: 'V211-DUMMY', color: 7 },
+    { name: 'V211-GREY', color: 8 },
+    { name: 'V211-WHITE', color: 7 },
+    { name: 'V211-RED', color: 1 },
+  ])
+  w.section('BLOCKS')
+  beginBlock(w, '*Model_Space', [0, 0])
+  endBlock(w)
+  w.endsec()
+  w.section('ENTITIES')
+  for (let k = 0; k < 1200; k++) {
+    const x1 = (k % 40) * 500
+    const y1 = Math.floor(k / 40) * 500
+    line(w, 'V211-DUMMY', x1, y1, x1 + 300, y1 + 200)
+  }
+  lwpoly(w, 'V211-GREY', [[BX - 3000, -1500], [BX - 2000, -1500], [BX - 2000, -500], [BX - 3000, -500]], true)
+  line(w, 'V211-WHITE', BX + 2000, -1500, BX + 3000, -1500)
+  line(w, 'V211-WHITE', BX + 3000, -1500, BX + 3000, -500)
+  line(w, 'V211-WHITE', BX + 3000, -500, BX + 2000, -500)
+  line(w, 'V211-WHITE', BX + 2000, -500, BX + 2000, -1500)
+  line(w, 'V211-RED', BX - 4000, 2000, BX + 4000, 2000)
+  line(w, 'V211-RED', BX, 0, BX, 4000)
+  for (let i = 0; i < 150; i++) {
+    const y = 6000 + i * 0.5
+    line(w, 'V211-RED', BX - 10000, y, BX + 10000, y)
+  }
+  w.endsec()
+  w.g(0, 'EOF')
+  return w.text()
+}
+
 // CLI
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const a = buildXclipBasic()
@@ -1716,6 +1763,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   fs.writeFileSync(path.join(FIX, 'v29-display.dxf'), k29)
   const l29 = buildV29LargeOrigin()
   fs.writeFileSync(path.join(FIX, 'v29-large-origin.dxf'), l29)
+  const m211 = buildV211HugeSnap()
+  fs.writeFileSync(path.join(FIX, 'v211-huge-snap.dxf'), m211)
   console.log(`[gen-stress-dxf] xclip-basic.dxf ${(a.length / 1024).toFixed(1)} KB`)
   console.log(`[gen-stress-dxf] stress-135layers.dxf ${(b.length / 1024 / 1024).toFixed(2)} MB`)
   console.log(`[gen-stress-dxf] v22-display.dxf ${(d.length / 1024).toFixed(1)} KB`)
@@ -1727,6 +1776,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   console.log(`[gen-stress-dxf] v28-display.dxf ${(j.length / 1024).toFixed(1)} KB`)
   console.log(`[gen-stress-dxf] v29-display.dxf ${(k29.length / 1024).toFixed(1)} KB`)
   console.log(`[gen-stress-dxf] v29-large-origin.dxf ${(l29.length / 1024).toFixed(1)} KB`)
+  console.log(`[gen-stress-dxf] v211-huge-snap.dxf ${(m211.length / 1024).toFixed(1)} KB`)
   // --big: 성능 실측용 대형 변형(약 27만 엔티티, 21MB급 현장 DWG 의 DXF 규모에 가깝게)
   if (process.argv.includes('--big')) {
     const c = buildStress135(10)
