@@ -1188,7 +1188,7 @@ export function App() {
 
           {drawing && measureMode && (
             <div className="measure-guide" data-testid="measure-guide" role="status">
-              <span className="measure-guide-text">{pending ? '다음 점(길게 눌러 정밀하게 포착)을 지정하십시오' : '첫 번째 점(길게 눌러 정밀하게 포착)을 지정하십시오'}</span>
+              <span className="measure-guide-text">{pending ? '2점 선택' : '1점 선택'}</span>
               <button type="button" className="measure-guide-close" onClick={handleToggleMeasure} aria-label="측정 모드 닫기" data-testid="measure-guide-close">
                 <IconClose width={16} height={16} />
               </button>
@@ -1251,8 +1251,6 @@ export function App() {
               readoutClosed={readoutClosed}
               measureMode={measureMode}
               snapProgress={snapProgress}
-              snapStatus={snapState}
-              snapStatusLine={snapStatusLine}
               onClear={handleClearMeasure}
               onCancel={handleMeasureCancel}
               onDone={handleMeasureDone}

@@ -423,6 +423,9 @@ const bucket = { consoleErrors: [], consoleWarnings: [], pageErrors: [], failedR
   await page.waitForTimeout(200)
   await page.mouse.click(pts.x2 - 5, pts.y2 + 4)
   await page.waitForTimeout(350)
+  // v2.10: 이전 측정 목록은 기본 접힘 — `기록 N건 ▾` 토글로 펼친 뒤 확인
+  await page.locator('[data-testid="measure-history-toggle"]').click()
+  await page.waitForTimeout(100)
   const val1 = await page.locator('[data-testid="measure-value"]').first().innerText()
   check('측정: 2점 탭 + 끝점 스냅 → 5,000.0 mm', val1.replace(/\s/g, '') === '5,000.0mm', `value="${val1}"`)
   const others = await page.locator('[data-testid="measure-list"] li').first().innerText()
@@ -435,12 +438,15 @@ const bucket = { consoleErrors: [], consoleWarnings: [], pageErrors: [], failedR
   await page.waitForTimeout(150)
   const valIn = await page.locator('[data-testid="measure-value"]').first().innerText()
   check('단위 전환 in → 196.85 in', valIn.replace(/\s/g, '') === '196.85in', `value="${valIn}"`)
+  // v2.10: 슬림 기본(접힘) 상태로 되돌려 캡처
+  await page.locator('[data-testid="measure-history-toggle"]').click()
+  await page.waitForTimeout(100)
   await page.screenshot({ path: path.join(DL, 'ttakdomyeon-preview-measure.png') })
   await page.locator('[data-testid="unit-mm"]').click()
   await page.waitForTimeout(150)
   await page.locator('[data-testid="measure-clear"]').click()
   await page.waitForTimeout(200)
-  check('측정 초기화: 목록 비워짐', (await page.locator('[data-testid="measure-list"]').count()) === 0)
+  check('측정 초기화: 목록 비워짐', (await page.locator('[data-testid="measure-list"]').count()) === 0 && (await page.locator('[data-testid="measure-history-toggle"]').count()) === 0)
   await page.locator('[data-testid="btn-measure"]').click()
   await page.waitForTimeout(200)
 
@@ -708,8 +714,13 @@ const bucket = { consoleErrors: [], consoleWarnings: [], pageErrors: [], failedR
   await page.waitForTimeout(250)
   await page.touchscreen.tap(mpts.x2 - 3, mpts.y2 + 2)
   await page.waitForTimeout(400)
+  // v2.10: 목록 기본 접힘 — 기록 토글로 펼쳐 값 확인 후 다시 접고 캡처
+  await page.locator('[data-testid="measure-history-toggle"]').tap()
+  await page.waitForTimeout(100)
   const mval = await page.locator('[data-testid="measure-value"]').first().innerText().catch(() => '')
   check('모바일 터치 2점 측정 + 스냅 → 5,000.0 mm', mval.replace(/\s/g, '') === '5,000.0mm', `value="${mval}"`)
+  await page.locator('[data-testid="measure-history-toggle"]').tap()
+  await page.waitForTimeout(100)
   await page.screenshot({ path: path.join(DL, 'ttakdomyeon-preview-mobile-measure.png') })
 
   // 레이어 시트 모바일 확인
@@ -3126,7 +3137,8 @@ print(json.dumps(res))
 
   // ---- (D) 가이드 바 · 루페(돋보기) ----------------------------------------------------
   const guideFirst = await page.locator('[data-testid="measure-guide"]').innerText()
-  check('v2.7 상단 안내 바: 첫 점 안내 문구 + 닫기(×) 버튼', /첫 번째 점\(길게 눌러 정밀하게 포착\)을 지정하십시오/.test(guideFirst) && (await page.locator('[data-testid="measure-guide-close"]').count()) === 1, guideFirst.replace(/\n/g, ' | '))
+  // v2.10: 상단 배너 문구 단축 — "첫 번째 점(길게 눌러 정밀하게 포착)을 지정하십시오" → "1점 선택"
+  check('v2.7 상단 안내 바(v2.10 단축 “1점 선택”): 첫 점 안내 문구 + 닫기(×) 버튼', guideFirst.trim() === '1점 선택' && (await page.locator('[data-testid="measure-guide-close"]').count()) === 1, guideFirst.replace(/\n/g, ' | '))
 
   // 교차점(2000,0) 위에서 길게 누르기 → 루페 표시
   await page.mouse.move(geom27.p2000_0.x, geom27.p2000_0.y)
@@ -3203,8 +3215,8 @@ print(json.dumps(res))
   }))
   const guideSecond = await page.locator('[data-testid="measure-guide"]').innerText()
   check(
-    'v2.7 루페 pointerup 확정: 첫 점 = 교차점 (2000,0) · 루페 닫힘 · 상단 안내가 “다음 점(길게 눌러 정밀하게 포착)을 지정하십시오”로 바뀜',
-    isHit(afterFirst.st.pending, 2000, 0, 'intersection') && afterFirst.loupeActive === '0' && /다음 점\(길게 눌러 정밀하게 포착\)을 지정하십시오/.test(guideSecond),
+    'v2.7 루페 pointerup 확정(v2.10 단축 “2점 선택”): 첫 점 = 교차점 (2000,0) · 루페 닫힘 · 상단 안내가 “2점 선택”으로 바뀜',
+    isHit(afterFirst.st.pending, 2000, 0, 'intersection') && afterFirst.loupeActive === '0' && guideSecond.trim() === '2점 선택',
     JSON.stringify({ pending: afterFirst.st.pending, loupeActive: afterFirst.loupeActive, guide: guideSecond })
   )
 
@@ -3244,6 +3256,9 @@ print(json.dumps(res))
   await page.mouse.up()
   await page.waitForTimeout(200)
   const afterSecond = await page.evaluate(() => window.__ttakdomyeon.getMeasureState())
+  // v2.10: 기록 N건 ▾ 펼침
+  await page.locator('[data-testid="measure-history-toggle"]').click()
+  await page.waitForTimeout(100)
   const listVal1 = await page.locator('[data-testid="measure-value"]').first().innerText().catch(() => '')
   check(
     'v2.7 pointerup 확정 → 측정 목록에 2,600.0 mm 등록 (두 번째 점 y=0)',
@@ -3299,6 +3314,9 @@ print(json.dumps(res))
   // ---- (H) 완료(✓) · 취소(×) ----------------------------------------------------------
   await page.locator('[data-testid="measure-done"]').click()
   await page.waitForTimeout(200)
+  // v2.10: 기본 접힌 기록 목록을 펼쳐 항목 수 확인
+  await page.locator('[data-testid="measure-history-toggle"]').click()
+  await page.waitForTimeout(100)
   const doneState = await page.evaluate(() => ({
     st: window.__ttakdomyeon.getMeasureState(),
     len: document.querySelector('[data-testid="measure-live-length"]').textContent,
@@ -3390,6 +3408,9 @@ print(json.dumps(res))
   await mpage.waitForTimeout(250)
   await mpage.touchscreen.tap(mgeom.p2000.x - 2, mgeom.p2000.y + 2)
   await mpage.waitForTimeout(300)
+  // v2.10: 목록 기본 접힘 — 기록 토글 펼침
+  await mpage.locator('[data-testid="measure-history-toggle"]').tap()
+  await mpage.waitForTimeout(100)
   const mTap = await mpage.evaluate(() => ({ st: window.__ttakdomyeon.getMeasureState(), val: document.querySelector('[data-testid="measure-value"]')?.textContent ?? '' }))
   check(
     'v2.7 모바일 터치 탭 2점: 끝점 (0,0) → 교차점 (2000,0) 스냅 측정 2,000.0 mm',
@@ -3796,15 +3817,16 @@ print(json.dumps(res))
     )
     const beforeMeasure = await page.evaluate(() => ({ st: window.__ttakdomyeon.getSnapState().status, line: window.__ttakdomyeon.getSnapStatusLine(), idx: window.__ttakdomyeon.getIndexState() }))
     check(
-      'v2.9 측정 전: 스냅 상태 idle · 상태 1줄 "v2.9 · 스냅 대기" · 지연 인덱스(스냅 아직 없음)',
-      beforeMeasure.st === 'idle' && beforeMeasure.line === 'v2.9 · 스냅 대기' && beforeMeasure.idx.snap === false,
+      'v2.9 측정 전: 스냅 상태 idle · 상태 1줄 "v2.10 · 스냅 대기" · 지연 인덱스(스냅 아직 없음)',
+      beforeMeasure.st === 'idle' && beforeMeasure.line === 'v2.10 · 스냅 대기' && beforeMeasure.idx.snap === false,
       JSON.stringify({ st: beforeMeasure.st, line: beforeMeasure.line })
     )
 
     await page.locator('[data-testid="btn-measure"]').click()
     await page.waitForSelector('[data-testid="measure-panel"]')
     await page.waitForFunction(() => window.__ttakdomyeon.getIndexState().snap === true, null, { timeout: 60000 })
-    await page.waitForFunction(() => document.querySelector('[data-testid="snap-status-line"]')?.getAttribute('data-status') === 'ready', null, { timeout: 5000 })
+    // v2.10: 스냅 진단 1줄(snap-status-line)은 측정 패널에서 완전히 제거 — 상태 객체로 대기하고 설정 창에서 확인
+    await page.waitForFunction(() => window.__ttakdomyeon.getSnapState().status === 'ready', null, { timeout: 5000 })
     await page.waitForTimeout(150)
 
     const statsV29 = await page.evaluate(() => window.__ttakdomyeon.getSnapIndexStats())
@@ -3826,12 +3848,16 @@ print(json.dumps(res))
         statsV29.layers.includes('V29-MAIN'),
       JSON.stringify({ points: statsV29?.points, segs: statsV29?.segs, arcs: statsV29?.arcs, stats: statsV29?.stats })
     )
-    const statusLineText = await page.locator('[data-testid="snap-status-line"]').innerText()
-    const statusLineState = await page.locator('[data-testid="snap-status-line"]').getAttribute('data-status')
+    // v2.10: 측정 패널에서 진단 1줄(snap-status-line)·안내문이 완전히 빠졌는지 (사유: v2.10 측정 UI 다이어트)
+    const panelClean = await page.evaluate(() => ({
+      snapStatusLine: document.querySelectorAll('[data-testid="snap-status-line"]').length,
+      panelHasStatusText: /스냅 준비됨|스냅 상한|스냅 빌드|길게 눌러|지정하십시오/.test(document.querySelector('[data-testid="measure-panel"]')?.textContent ?? ''),
+      line: window.__ttakdomyeon.getSnapStatusLine(),
+    }))
     check(
-      'v2.9 측정 패널 하단 상태 1줄: "v2.9 · 스냅 준비됨 · 점 98 · 선 21 · 원 7" · data-status=ready · 상태 객체 ready',
-      statusLineText === 'v2.9 · 스냅 준비됨 · 점 98 · 선 21 · 원 7' && statusLineState === 'ready' && stV29.status === 'ready' && stV29.points === 98,
-      JSON.stringify({ text: statusLineText, dataStatus: statusLineState, state: stV29.status })
+      'v2.10 측정 패널 진단 1줄 제거: snap-status-line 미노출 · 패널에 스냅 진단·안내문 없음 · getSnapStatusLine()="v2.10 · 스냅 준비됨 · 점 98 · 선 21 · 원 7" · 상태 ready',
+      panelClean.snapStatusLine === 0 && !panelClean.panelHasStatusText && panelClean.line === 'v2.10 · 스냅 준비됨 · 점 98 · 선 21 · 원 7' && stV29.status === 'ready' && stV29.points === 98,
+      JSON.stringify({ ...panelClean, state: stV29.status })
     )
 
     // 설정 창에도 버전 + 스냅 상태 1줄
@@ -3845,8 +3871,8 @@ print(json.dumps(res))
     await page.locator('[data-testid="settings-modal"] button[aria-label="닫기"]').click()
     await page.waitForSelector('[data-testid="settings-modal"]', { state: 'detached' })
     check(
-      'v2.9 설정 창: 버전 + 스냅 상태 1줄("v2.9 · 스냅 준비됨 …") + 상세(블록 정의 5 · 인스턴스 8 · 블록 기하 18 · 최상위 기하 4)',
-      settingsSnap.line === 'v2.9 · 스냅 준비됨 · 점 98 · 선 21 · 원 7' &&
+      'v2.9 설정 창: 버전 + 스냅 상태 1줄("v2.10 · 스냅 준비됨 …") + 상세(블록 정의 5 · 인스턴스 8 · 블록 기하 18 · 최상위 기하 4)',
+      settingsSnap.line === 'v2.10 · 스냅 준비됨 · 점 98 · 선 21 · 원 7' &&
         settingsSnap.status === 'ready' &&
         /블록 정의 5/.test(settingsSnap.detail ?? '') &&
         /펼친 인스턴스 8/.test(settingsSnap.detail ?? '') &&
@@ -4018,30 +4044,32 @@ print(json.dumps(res))
       error: window.__ttakdomyeon.formatSnapStatus({ status: 'error', error: '메모리 부족' }),
     }))
     check(
-      'v2.9 상태 1줄 서식: "v2.9 · 스냅 대기" / "v2.9 · 스냅 생성 중... 42%" / "v2.9 · 스냅 생성 중..." / "v2.9 · 스냅 준비됨 · 점 142,300 · 선 85,200 · 원 4,120" / "v2.9 · 스냅 상한 초과(일부 생략) · …" / "v2.9 · 스냅 빌드 실패: 메모리 부족"',
-      fmt.idle === 'v2.9 · 스냅 대기' &&
-        fmt.building === 'v2.9 · 스냅 생성 중... 42%' &&
-        fmt.buildingNoP === 'v2.9 · 스냅 생성 중...' &&
-        fmt.ready === 'v2.9 · 스냅 준비됨 · 점 142,300 · 선 85,200 · 원 4,120' &&
-        fmt.truncated === 'v2.9 · 스냅 상한 초과(일부 생략) · 점 142,300 · 선 85,200 · 원 4,120' &&
-        fmt.error === 'v2.9 · 스냅 빌드 실패: 메모리 부족',
+      'v2.9 상태 1줄 서식: "v2.10 · 스냅 대기" / "v2.10 · 스냅 생성 중... 42%" / "v2.10 · 스냅 생성 중..." / "v2.10 · 스냅 준비됨 · 점 142,300 · 선 85,200 · 원 4,120" / "v2.10 · 스냅 상한 초과(일부 생략) · …" / "v2.10 · 스냅 빌드 실패: 메모리 부족"',
+      fmt.idle === 'v2.10 · 스냅 대기' &&
+        fmt.building === 'v2.10 · 스냅 생성 중... 42%' &&
+        fmt.buildingNoP === 'v2.10 · 스냅 생성 중...' &&
+        fmt.ready === 'v2.10 · 스냅 준비됨 · 점 142,300 · 선 85,200 · 원 4,120' &&
+        fmt.truncated === 'v2.10 · 스냅 상한 초과(일부 생략) · 점 142,300 · 선 85,200 · 원 4,120' &&
+        fmt.error === 'v2.10 · 스냅 빌드 실패: 메모리 부족',
       JSON.stringify(fmt)
     )
 
     // (D-1) 상한 초과(truncated): 블록 기하 3개로 제한해 재빌드
     const trRes = await page.evaluate(() => window.__ttakdomyeon.debugSnapBuild({ limits: { maxBlockEntities: 3 } }))
-    await page.waitForFunction(() => document.querySelector('[data-testid="snap-status-line"]')?.getAttribute('data-status') === 'truncated', null, { timeout: 5000 })
-    const trDom = await page.evaluate(() => {
-      const el = document.querySelector('[data-testid="snap-status-line"]')
-      return { text: el?.textContent ?? null, status: el?.getAttribute('data-status') ?? null }
-    })
+    await page.waitForFunction(() => window.__ttakdomyeon.getSnapState().status === 'truncated', null, { timeout: 5000 })
+    const trDom = await page.evaluate(() => ({
+      text: window.__ttakdomyeon.getSnapStatusLine(),
+      status: window.__ttakdomyeon.getSnapState().status,
+      panelLines: document.querySelectorAll('[data-testid="snap-status-line"]').length,
+    }))
     check(
-      'v2.9 상한 초과(truncated) 상태: debugSnapBuild(maxBlockEntities=3) → state=truncated · reasons=["block-entities"] · DOM "v2.9 · 스냅 상한 초과(일부 생략) · 점 37 · 선 6 · 원 3" · data-status=truncated',
+      'v2.9 상한 초과(truncated) 상태: debugSnapBuild(maxBlockEntities=3) → state=truncated · reasons=["block-entities"] · 상태 1줄 "v2.10 · 스냅 상한 초과(일부 생략) · 점 37 · 선 6 · 원 3" · 측정 패널 snap-status-line 0개(v2.10: 설정 창 전용)',
       trRes.state.status === 'truncated' &&
         trRes.state.stats?.truncated === true &&
         (trRes.state.stats?.truncationReasons ?? []).includes('block-entities') &&
         trDom.status === 'truncated' &&
-        /^v2\.9 · 스냅 상한 초과\(일부 생략\) · 점 37 · 선 6 · 원 3$/.test(trDom.text ?? ''),
+        trDom.panelLines === 0 &&
+        /^v2\.10 · 스냅 상한 초과\(일부 생략\) · 점 37 · 선 6 · 원 3$/.test(trDom.text ?? ''),
       JSON.stringify({ state: trRes.state.status, reasons: trRes.state.stats?.truncationReasons, dom: trDom })
     )
     await page.locator('[data-testid="header-settings"]').click()
@@ -4054,27 +4082,30 @@ print(json.dumps(res))
     await page.locator('[data-testid="settings-modal"] button[aria-label="닫기"]').click()
     await page.waitForSelector('[data-testid="settings-modal"]', { state: 'detached' })
     check(
-      'v2.9 설정 창 truncated 상세: "v2.9 · 스냅 상한 초과(일부 생략) …" · 생략 사유 "블록 기하 상한" 노출',
-      setTrunc.status === 'truncated' && /^v2\.9 · 스냅 상한 초과\(일부 생략\)/.test(setTrunc.line ?? '') && /생략 사유: 블록 기하 상한/.test(setTrunc.detail ?? ''),
+      'v2.9 설정 창 truncated 상세: "v2.10 · 스냅 상한 초과(일부 생략) …" · 생략 사유 "블록 기하 상한" 노출',
+      setTrunc.status === 'truncated' && /^v2\.10 · 스냅 상한 초과\(일부 생략\) · 점 37 · 선 6 · 원 3$/.test(setTrunc.line ?? '') && /생략 사유: 블록 기하 상한/.test(setTrunc.detail ?? ''),
       JSON.stringify(setTrunc)
     )
 
     // (D-2) 예외 방어: 빌드가 던져도 조용히 null 로 남지 않고 error 상태 + 1줄 표시
     const errRes = await page.evaluate(() => window.__ttakdomyeon.debugSnapBuild({ debugFail: '메모리 부족(테스트)' }))
-    await page.waitForFunction(() => document.querySelector('[data-testid="snap-status-line"]')?.getAttribute('data-status') === 'error', null, { timeout: 5000 })
-    const errDom = await page.evaluate(() => {
-      const el = document.querySelector('[data-testid="snap-status-line"]')
-      return { text: el?.textContent ?? null, status: el?.getAttribute('data-status') ?? null, idx: window.__ttakdomyeon.getIndexState(), state: window.__ttakdomyeon.getSnapState() }
-    })
+    await page.waitForFunction(() => window.__ttakdomyeon.getSnapState().status === 'error', null, { timeout: 5000 })
+    const errDom = await page.evaluate(() => ({
+      text: window.__ttakdomyeon.getSnapStatusLine(),
+      status: window.__ttakdomyeon.getSnapState().status,
+      panelLines: document.querySelectorAll('[data-testid="snap-status-line"]').length,
+      idx: window.__ttakdomyeon.getIndexState(),
+    }))
     check(
-      'v2.9 예외 방어: buildSnapIndexFromDxf 예외 → state=error · 오류 메시지·스택 요약 기록 · DOM "v2.9 · 스냅 빌드 실패: 메모리 부족(테스트)" · data-status=error · snap=false',
+      'v2.9 예외 방어: buildSnapIndexFromDxf 예외 → state=error · 오류 메시지·스택 요약 기록 · 상태 1줄 "v2.10 · 스냅 빌드 실패: 메모리 부족(테스트)" · 측정 패널 snap-status-line 0개 · snap=false',
       errRes.ok === false &&
         errRes.state.status === 'error' &&
         errRes.state.error === '메모리 부족(테스트)' &&
         typeof errRes.state.errorDetail === 'string' &&
         errRes.state.errorDetail.length > 0 &&
         errDom.status === 'error' &&
-        errDom.text === 'v2.9 · 스냅 빌드 실패: 메모리 부족(테스트)' &&
+        errDom.panelLines === 0 &&
+        errDom.text === 'v2.10 · 스냅 빌드 실패: 메모리 부족(테스트)' &&
         errDom.idx.snap === false,
       JSON.stringify({ state: errRes.state.status, error: errRes.state.error, detail: (errRes.state.errorDetail ?? '').slice(0, 80), dom: errDom.text })
     )
@@ -4088,17 +4119,17 @@ print(json.dumps(res))
     await page.waitForSelector('[data-testid="settings-modal"]', { state: 'detached' })
     check(
       'v2.9 설정 창 error 상세: 실패 1줄 + 스택 요약 노출',
-      setErr.line === 'v2.9 · 스냅 빌드 실패: 메모리 부족(테스트)' && typeof setErr.detail === 'string' && setErr.detail.length > 0,
+      setErr.line === 'v2.10 · 스냅 빌드 실패: 메모리 부족(테스트)' && typeof setErr.detail === 'string' && setErr.detail.length > 0,
       JSON.stringify(setErr)
     )
 
     // (D-3) 정상 재빌드로 복구
     const restore = await page.evaluate(() => window.__ttakdomyeon.debugSnapBuild())
-    await page.waitForFunction(() => document.querySelector('[data-testid="snap-status-line"]')?.getAttribute('data-status') === 'ready', null, { timeout: 5000 })
-    const restoreDom = await page.locator('[data-testid="snap-status-line"]').innerText()
+    await page.waitForFunction(() => window.__ttakdomyeon.getSnapState().status === 'ready', null, { timeout: 5000 })
+    const restoreDom = await page.evaluate(() => window.__ttakdomyeon.getSnapStatusLine())
     check(
       'v2.9 스냅 빌드 복구: 다시 빌드 → ready · 점 98 · 선 21 · 원 7 · 상태 1줄 복귀',
-      restore.ok === true && restore.state.status === 'ready' && restore.state.points === 98 && restore.state.segs === 21 && restore.state.arcs === 7 && restoreDom === 'v2.9 · 스냅 준비됨 · 점 98 · 선 21 · 원 7',
+      restore.ok === true && restore.state.status === 'ready' && restore.state.points === 98 && restore.state.segs === 21 && restore.state.arcs === 7 && restoreDom === 'v2.10 · 스냅 준비됨 · 점 98 · 선 21 · 원 7',
       JSON.stringify({ status: restore.state.status, p: restore.state.points, dom: restoreDom })
     )
 
@@ -4213,21 +4244,21 @@ print(json.dumps(res))
       const mk = document.querySelector('[data-testid="live-snap-marker"]')
       const lb = document.querySelector('[data-testid="live-snap-label"]')
       const lp = document.querySelector('[data-testid="measure-loupe"]')
-      const sl = document.querySelector('[data-testid="snap-status-line"]')
       return {
         snap: mk?.dataset.snap ?? null,
         hasCircle: !!mk?.querySelector('circle'),
         label: lb?.textContent?.trim() ?? null,
         loupeSnap: lp?.dataset.snap ?? null,
         loupeLabel: lp?.dataset.snapLabel ?? '',
-        statusLine: sl?.textContent ?? null,
-        statusState: sl?.getAttribute('data-status') ?? null,
+        statusLine: window.__ttakdomyeon.getSnapStatusLine(),
+        statusState: window.__ttakdomyeon.getSnapState().status,
+        panelStatusLines: document.querySelectorAll('[data-testid="snap-status-line"]').length,
       }
     })
     await page.screenshot({ path: path.join(DL, 'ttakdomyeon-v29-status-bar.png') })
     check(
-      'v2.9 OCS 미러 블록 UI: 210=(0,0,-1) B_TEE 원 중심 (14500,4250) 스냅 — 초록 ○ 마커 · 라벨 "중심" · 루페 data-snap=center/label=중심 · 상태 1줄 "v2.9 · 스냅 준비됨 · …"',
-      ocsUI.snap === 'center' && ocsUI.hasCircle && ocsUI.label === '중심' && ocsUI.loupeSnap === 'center' && ocsUI.loupeLabel === '중심' && ocsUI.statusState === 'ready' && /^v2\.9 · 스냅 준비됨 · 점 98 · 선 21 · 원 7$/.test(ocsUI.statusLine ?? ''),
+      'v2.9 OCS 미러 블록 UI: 210=(0,0,-1) B_TEE 원 중심 (14500,4250) 스냅 — 초록 ○ 마커 · 라벨 "중심" · 루페 data-snap=center/label=중심 · 상태 1줄 "v2.10 · 스냅 준비됨 · …"',
+      ocsUI.snap === 'center' && ocsUI.hasCircle && ocsUI.label === '중심' && ocsUI.loupeSnap === 'center' && ocsUI.loupeLabel === '중심' && ocsUI.statusState === 'ready' && ocsUI.panelStatusLines === 0 && /^v2\.10 · 스냅 준비됨 · 점 98 · 선 21 · 원 7$/.test(ocsUI.statusLine ?? ''),
       JSON.stringify(ocsUI)
     )
     await page.mouse.up()
@@ -4269,12 +4300,12 @@ print(json.dumps(res))
     await page.locator('[data-testid="btn-measure"]').click()
     await page.waitForSelector('[data-testid="measure-panel"]')
     await page.waitForFunction(() => window.__ttakdomyeon.getIndexState().snap === true, null, { timeout: 60000 })
-    await page.waitForFunction(() => document.querySelector('[data-testid="snap-status-line"]')?.getAttribute('data-status') === 'ready', null, { timeout: 5000 })
+    await page.waitForFunction(() => window.__ttakdomyeon.getSnapState().status === 'ready', null, { timeout: 5000 })
     await page.waitForTimeout(150)
     const stL = await page.evaluate(() => window.__ttakdomyeon.getSnapState())
     check(
-      'v2.9 큰 원점 스냅 상태 1줄: "v2.9 · 스냅 준비됨 · 점 48 · 선 15 · 원 2" · truncated=false',
-      stL.status === 'ready' && stL.points === 48 && stL.segs === 15 && stL.arcs === 2 && (await page.locator('[data-testid="snap-status-line"]').innerText()) === 'v2.9 · 스냅 준비됨 · 점 48 · 선 15 · 원 2',
+      'v2.9 큰 원점 스냅 상태 1줄: "v2.10 · 스냅 준비됨 · 점 48 · 선 15 · 원 2" · truncated=false',
+      stL.status === 'ready' && stL.points === 48 && stL.segs === 15 && stL.arcs === 2 && (await page.evaluate(() => window.__ttakdomyeon.getSnapStatusLine())) === 'v2.10 · 스냅 준비됨 · 점 48 · 선 15 · 원 2' && (await page.locator('[data-testid="snap-status-line"]').count()) === 0,
       JSON.stringify({ status: stL.status, points: stL.points, segs: stL.segs, arcs: stL.arcs })
     )
 
@@ -4370,6 +4401,163 @@ print(json.dumps(res))
 
     await ctx.close()
   }
+}
+
+// ===========================================================================
+// 4.14) v2.10 — 측정 UI 다이어트: 슬림 배너("1점 선택"/"2점 선택") · 2줄 컴팩트 패널
+//        · 안내문·스냅 진단 1줄 제거(설정 창 전용) · 기록 N건 접힘/펼침
+// ===========================================================================
+{
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 })
+  const page = await ctx.newPage()
+  wire(page, bucket, 'v210-measure-ui')
+  await page.goto(BASE, { waitUntil: 'load' })
+  await page.waitForSelector('[data-testid="empty-state"]', { timeout: 20000 })
+  await page.locator('[data-testid="file-input"]').setInputFiles(path.join(FIX, 'v29-display.dxf'))
+  await waitLoaded(page)
+  await page.locator('[data-testid="btn-measure"]').click()
+  await page.waitForSelector('[data-testid="measure-panel"]')
+  await page.waitForFunction(() => window.__ttakdomyeon.getIndexState().snap === true, null, { timeout: 60000 })
+  await page.waitForFunction(() => window.__ttakdomyeon.getSnapState().status === 'ready', null, { timeout: 8000 })
+  await page.waitForTimeout(250)
+
+  const readUi = () =>
+    page.evaluate(() => {
+      const panel = document.querySelector('[data-testid="measure-panel"]')
+      const guide = document.querySelector('[data-testid="measure-guide"]')
+      const r = panel?.getBoundingClientRect()
+      const g = guide?.getBoundingClientRect()
+      const txt = (sel) => document.querySelector(sel)?.textContent ?? null
+      return {
+        panelH: r ? Math.round(r.height) : null,
+        panelW: r ? Math.round(r.width) : null,
+        guideH: g ? Math.round(g.height) : null,
+        guideText: guide?.innerText?.trim() ?? null,
+        panelText: panel?.textContent ?? '',
+        hints: document.querySelectorAll('.measure-hint').length,
+        snapStatusLines: document.querySelectorAll('[data-testid="snap-status-line"]').length,
+        unitNote: document.querySelectorAll('.measure-unit-note').length,
+        measureTitle: document.querySelectorAll('.measure-title').length,
+        labels: Array.from(document.querySelectorAll('[data-testid="measure-panel"] .measure-readout-label')).map((e) => e.textContent),
+        values: {
+          len: txt('[data-testid="measure-live-length"]'),
+          ang: txt('[data-testid="measure-live-angle"]'),
+          dx: txt('[data-testid="measure-live-dx"]'),
+          dy: txt('[data-testid="measure-live-dy"]'),
+        },
+        live: document.querySelector('[data-testid="measure-readout"]')?.getAttribute('data-live'),
+      }
+    })
+
+  const ui0 = await readUi()
+  check(
+    'v2.10 측정 패널 기본(빈 상태): 안내문·스냅 진단 1줄·“측정 단위”/“도면 단위 mm” 표기 없음 · 길이·각도·X 증가·Y 증가 기본 표시(—) · mm/m/in 세그먼트·×/✓·초기화 유지',
+    ui0.hints === 0 &&
+      ui0.snapStatusLines === 0 &&
+      ui0.unitNote === 0 &&
+      ui0.measureTitle === 0 &&
+      !/길게 눌러|지정하십시오|도면 단위|스냅 준비됨/.test(ui0.panelText) &&
+      ui0.labels.join('|') === '길이|각도|X 증가|Y 증가' &&
+      ui0.values.len === '—' && ui0.values.ang === '—' && ui0.values.dx === '—' && ui0.values.dy === '—' &&
+      (await page.locator('[data-testid="unit-mm"]').count()) === 1 &&
+      (await page.locator('[data-testid="unit-m"]').count()) === 1 &&
+      (await page.locator('[data-testid="unit-in"]').count()) === 1 &&
+      (await page.locator('[data-testid="measure-clear"]').count()) === 1 &&
+      (await page.locator('[data-testid="measure-cancel"]').count()) === 1 &&
+      (await page.locator('[data-testid="measure-done"]').count()) === 1,
+    JSON.stringify({ ...ui0, panelText: undefined })
+  )
+  check('v2.10 측정 패널 컴팩트 높이(기본): 슬림 2줄 ≤ 80px (v2.9: 147px)', ui0.panelH !== null && ui0.panelH <= 80, `panelH=${ui0.panelH}px (v2.9 147px) · panelW=${ui0.panelW}px`)
+  check(
+    'v2.10 상단 측정 배너: “1점 선택” · 높이 ≤ 30px (v2.9: 38px · “첫 번째 점(길게 눌러 정밀하게 포착)을 지정하십시오”)',
+    ui0.guideText === '1점 선택' && ui0.guideH !== null && ui0.guideH <= 30,
+    JSON.stringify({ text: ui0.guideText, h: ui0.guideH })
+  )
+
+  // 첫 점(끝점 5000,2000) 클릭 → 배너 “2점 선택” · 두 번째 점 위 마우스 호버로 실시간 값
+  await setWorldView(page, 5200, 2200, 4000)
+  const g210 = await page.evaluate(() => {
+    const v = window.__ttakdomyeon.getViewer()
+    const o = v.GetOrigin()
+    const rect = v.GetCanvas().getBoundingClientRect()
+    const P = (x, y) => {
+      const c = v.SceneToCanvasCoord(x - o.x, y - o.y)
+      return { x: rect.left + c.x, y: rect.top + c.y }
+    }
+    return { p1: P(5000, 2000), p2: P(5400, 2000) }
+  })
+  await page.mouse.click(g210.p1.x, g210.p1.y)
+  await page.waitForTimeout(200)
+  await page.mouse.move(g210.p2.x, g210.p2.y)
+  await page.waitForTimeout(300)
+  const ui1 = await readUi()
+  check(
+    'v2.10 측정 중(2번째 점 호버): 배너 “2점 선택” · 길이 400.0 mm · 각도 0.0° · X 증가 +400.0 mm · Y 증가 +0.0 mm · 진단 줄 없음',
+    ui1.guideText === '2점 선택' &&
+      ui1.values.len === '400.0 mm' && ui1.values.ang === '0.0°' && ui1.values.dx === '+400.0 mm' && ui1.values.dy === '+0.0 mm' &&
+      ui1.snapStatusLines === 0 && ui1.hints === 0 &&
+      !/스냅 준비됨|스냅 상한|스냅 빌드|길게 눌러|지정하십시오|도면 단위/.test(ui1.panelText),
+    JSON.stringify({ ...ui1, panelText: undefined })
+  )
+  check('v2.10 측정 패널 컴팩트 높이(측정 중·호버): ≤ 80px 유지 (v2.9: 133px)', ui1.panelH !== null && ui1.panelH <= 80, `panelH=${ui1.panelH}px`)
+  await page.screenshot({ path: path.join(DL, 'ttakdomyeon-v210-compact-measure.png') })
+
+  // 두 번째 점 클릭 완료 → 측정 1건 · 기록 목록은 기본 접힘 (`기록 1건 ▾`) · 펼침/접힘 토글
+  await page.mouse.click(g210.p2.x, g210.p2.y)
+  await page.waitForTimeout(350)
+  const histCollapsed = await page.evaluate(() => ({
+    panelH: Math.round(document.querySelector('[data-testid="measure-panel"]')?.getBoundingClientRect().height ?? 0),
+    toggle: document.querySelector('[data-testid="measure-history-toggle"]')?.textContent ?? null,
+    expanded: document.querySelector('[data-testid="measure-history-toggle"]')?.getAttribute('aria-expanded') ?? null,
+    list: document.querySelectorAll('[data-testid="measure-list"]').length,
+    listItems: document.querySelectorAll('[data-testid="measure-list"] li').length,
+  }))
+  check(
+    'v2.10 이전 측정 목록 기본 접힘: “기록 1건 ▾” 토글만 보이고 measure-list 미노출 · 패널 높이 ≤ 80px (v2.9: 170px)',
+    histCollapsed.toggle !== null && /^기록 1건/.test(histCollapsed.toggle ?? '') && histCollapsed.expanded === 'false' && histCollapsed.list === 0 && histCollapsed.listItems === 0 && histCollapsed.panelH <= 80,
+    JSON.stringify(histCollapsed)
+  )
+  await page.locator('[data-testid="measure-history-toggle"]').click()
+  await page.waitForTimeout(150)
+  const histOpen = await page.evaluate(() => ({
+    expanded: document.querySelector('[data-testid="measure-history-toggle"]')?.getAttribute('aria-expanded') ?? null,
+    list: document.querySelectorAll('[data-testid="measure-list"]').length,
+    listItems: document.querySelectorAll('[data-testid="measure-list"] li').length,
+    value: document.querySelector('[data-testid="measure-value"]')?.textContent ?? null,
+  }))
+  check(
+    'v2.10 기록 토글 펼침: aria-expanded=true · measure-list 1건 표시 “400.0 mm”',
+    histOpen.expanded === 'true' && histOpen.list === 1 && histOpen.listItems === 1 && histOpen.value === '400.0 mm',
+    JSON.stringify(histOpen)
+  )
+  await page.locator('[data-testid="measure-history-toggle"]').click()
+  await page.waitForTimeout(150)
+  const histClosed = await page.evaluate(() => ({
+    expanded: document.querySelector('[data-testid="measure-history-toggle"]')?.getAttribute('aria-expanded') ?? null,
+    list: document.querySelectorAll('[data-testid="measure-list"]').length,
+  }))
+  check('v2.10 기록 토글 다시 접힘: aria-expanded=false · measure-list 사라짐', histClosed.expanded === 'false' && histClosed.list === 0, JSON.stringify(histClosed))
+
+  // 설정 창 안 스냅 상태 1줄(v2.10 · 스냅 준비됨 …) + 캡처 — 측정 패널에는 여전히 없음
+  await page.locator('[data-testid="header-settings"]').click()
+  await page.waitForSelector('[data-testid="settings-modal"]')
+  await page.waitForTimeout(200)
+  const set210 = await page.evaluate(() => ({
+    line: document.querySelector('[data-testid="settings-snap-status"]')?.textContent ?? null,
+    status: document.querySelector('[data-testid="settings-snap-status"]')?.getAttribute('data-status') ?? null,
+    detail: document.querySelector('[data-testid="settings-snap-detail"]')?.textContent ?? null,
+    panelSnapStatus: document.querySelectorAll('[data-testid="snap-status-line"]').length,
+  }))
+  await page.screenshot({ path: path.join(DL, 'ttakdomyeon-v210-settings-status.png') })
+  await page.locator('[data-testid="settings-modal"] button[aria-label="닫기"]').click()
+  await page.waitForSelector('[data-testid="settings-modal"]', { state: 'detached' })
+  check(
+    'v2.10 설정 창 안 스냅 상태 1줄: settings-snap-status = "v2.10 · 스냅 준비됨 · 점 98 · 선 21 · 원 7" · data-status=ready · 상세 “블록 정의 5” · 측정 패널 snap-status-line 0개',
+    set210.line === 'v2.10 · 스냅 준비됨 · 점 98 · 선 21 · 원 7' && set210.status === 'ready' && /블록 정의 5/.test(set210.detail ?? '') && set210.panelSnapStatus === 0,
+    JSON.stringify(set210)
+  )
+
+  await ctx.close()
 }
 
 // ===========================================================================

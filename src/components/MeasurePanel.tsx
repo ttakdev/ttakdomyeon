@@ -1,4 +1,5 @@
-import type { LiveState, Measurement, MeasurePoint, SnapStatusInfo, Unit } from '../types'
+import { useEffect, useState } from 'react'
+import type { LiveState, Measurement, MeasurePoint, Unit } from '../types'
 import { drawingUnitToMm, formatAngle, formatDelta, formatDistance, measureMetrics } from '../lib/dwg'
 import { IconTrash } from './Icons'
 
@@ -16,10 +17,6 @@ interface MeasurePanelProps {
   measureMode: boolean
   /** 스냅 포인트 인덱스를 처음 만들고 있는 동안 진행률(0~1), 아니면 null */
   snapProgress?: number | null
-  /** v2.9: 스냅 인덱스 빌드 상태 (idle/building/ready/truncated/error) */
-  snapStatus?: SnapStatusInfo
-  /** v2.9: `v2.9 · 스냅 준비됨 · 점 … · 선 … · 원 …` 1줄 상태 */
-  snapStatusLine?: string
   onClear: () => void
   onCancel: () => void
   onDone: () => void
@@ -31,7 +28,19 @@ const UNITS: { key: Unit; label: string }[] = [
   { key: 'in', label: 'in' },
 ]
 
-export function MeasurePanel({ unit, onUnit, insunits, measurements, pending, live, readoutClosed, measureMode, snapProgress = null, snapStatus, snapStatusLine, onClear, onCancel, onDone }: MeasurePanelProps) {
+/**
+ * 딱도면 v2.10 측정 패널 — 슬림(2줄) 다이어트.
+ * 기본 표시: (1줄) 길이 · 각도 · X 증가 · Y 증가 + × / ✓, (2줄) 단위(mm/m/in) + 기록 N건 토글 + 초기화.
+ * v2.9의 2줄 안내문·스냅 진단 1줄은 패널에서 제거했다(진단은 설정 창으로 이동, 진행률만 슬림 막대).
+ * 이전 측정 목록은 기본 접힘 — `기록 N건 ▾` 토글로 펼친다.
+ */
+export function MeasurePanel({ unit, onUnit, insunits, measurements, pending, live, readoutClosed, measureMode, snapProgress = null, onClear, onCancel, onDone }: MeasurePanelProps) {
+  // v2.10: 이전 측정 목록은 기본 접힘
+  const [historyOpen, setHistoryOpen] = useState(false)
+  useEffect(() => {
+    if (measurements.length === 0) setHistoryOpen(false)
+  }, [measurements.length])
+
   const unitInfo = drawingUnitToMm(insunits)
   const rows = measurements.map((m) => {
     const dUnits = Math.hypot(m.b.x - m.a.x, m.b.y - m.a.y)
@@ -47,9 +56,24 @@ export function MeasurePanel({ unit, onUnit, insunits, measurements, pending, li
   const angleText = met ? formatAngle(met.angle) : '—'
   const dxText = met ? formatDelta(met.dx, unitInfo.factor, unit) : '—'
   const dyText = met ? formatDelta(met.dy, unitInfo.factor, unit) : '—'
+  const snapPct = snapProgress === null ? null : Math.round(Math.max(0, Math.min(1, snapProgress)) * 100)
+  const unitNote = `도면 단위 ${unitInfo.label}${unitInfo.assumed ? '(가정)' : ''}`
 
   return (
     <section className="measure-panel" aria-label="거리 측정" data-testid="measure-panel">
+      {snapPct !== null && (
+        <div
+          className="measure-snap-progress"
+          role="progressbar"
+          aria-label={`스냅 포인트를 준비하는 중… ${snapPct}%`}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={snapPct}
+          data-testid="snap-progress"
+        >
+          <span style={{ width: `${snapPct}%` }} />
+        </div>
+      )}
       <div className="measure-readout" data-testid="measure-readout" data-live={livePair ? '1' : '0'} data-ortho={shown?.orthoLocked ? '1' : '0'}>
         <div className="measure-readout-grid">
           <div className="measure-readout-row">
@@ -88,8 +112,7 @@ export function MeasurePanel({ unit, onUnit, insunits, measurements, pending, li
       </div>
 
       <div className="measure-top">
-        <span className="measure-title">측정 단위</span>
-        <div className="segmented" role="group" aria-label="측정 단위 전환">
+        <div className="segmented" role="group" aria-label={`측정 단위 전환 · ${unitNote}`} title={unitNote}>
           {UNITS.map((u) => (
             <button
               key={u.key}
@@ -103,17 +126,24 @@ export function MeasurePanel({ unit, onUnit, insunits, measurements, pending, li
             </button>
           ))}
         </div>
-        <span className="measure-unit-note">
-          도면 단위 {unitInfo.label}
-          {unitInfo.assumed ? '(가정)' : ''}
-        </span>
+        {rows.length > 0 && (
+          <button
+            type="button"
+            className="measure-history-toggle"
+            aria-expanded={historyOpen}
+            onClick={() => setHistoryOpen((v) => !v)}
+            data-testid="measure-history-toggle"
+          >
+            기록 {rows.length}건 <span aria-hidden>{historyOpen ? '▴' : '▾'}</span>
+          </button>
+        )}
         <button type="button" className="measure-clear" onClick={onClear} disabled={measurements.length === 0 && !pending} data-testid="measure-clear">
-          <IconTrash width={14} height={14} />
+          <IconTrash width={13} height={13} />
           초기화
         </button>
       </div>
 
-      {rows.length > 0 && (
+      {historyOpen && rows.length > 0 && (
         <ul className="measure-list" data-testid="measure-list">
           {rows.map((mm, i) => {
             const others = UNITS.filter((u) => u.key !== unit)
@@ -132,24 +162,6 @@ export function MeasurePanel({ unit, onUnit, insunits, measurements, pending, li
         </ul>
       )}
 
-      <div className="measure-hint">{pending ? '첫 점을 찍었어요 · 다음 점을 길게 눌러 미세 조정한 뒤 손을 떼세요' : '거리를 잴 두 점을 길게 눌러 정밀 포착하세요 · 점 가까이에서 끝점(□)·교차점(⊗)·중간점/중심(○)·수직(⊥)·최근접(◇)에 스냅돼요'}</div>
-      {snapProgress !== null && (
-        <div className="measure-hint measure-hint-snap" role="status" data-testid="snap-progress">
-          스냅 포인트를 준비하는 중… {Math.round(Math.max(0, Math.min(1, snapProgress)) * 100)}%
-        </div>
-      )}
-      {/* v2.9: 버전 + 스냅 인덱스 상태 1줄 — 캐시/빌드 실패/0점/상한 초과/좌표 어긋남을 화면만으로 판단 */}
-      {snapStatusLine && (
-        <div
-          className={`measure-snap-status is-${snapStatus?.status ?? 'idle'}`}
-          role="status"
-          data-testid="snap-status-line"
-          data-status={snapStatus?.status ?? 'idle'}
-          title={snapStatus?.errorDetail ?? undefined}
-        >
-          {snapStatusLine}
-        </div>
-      )}
       {!measureMode && <div className="measure-hint measure-hint-warn">측정 모드가 꺼져 있어요 · 아래 ‘측정’ 버튼을 눌러 계속하세요</div>}
     </section>
   )

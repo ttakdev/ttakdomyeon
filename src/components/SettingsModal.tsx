@@ -12,7 +12,7 @@ interface SettingsModalProps {
   snapStatusLine?: string
 }
 
-/** 딱도면 v2.9 설정 창 — 직교(ORTHO) 스냅 등 측정 설정 + 스냅 인덱스 진단 상태 */
+/** 딱도면 v2.10 설정 창 — 직교(ORTHO) 스냅 등 측정 설정 + 스냅 인덱스 진단 상태(상태 1줄은 여기서만) */
 export function SettingsModal({ open, onClose, ortho, onToggleOrtho, snapStatus, snapStatusLine }: SettingsModalProps) {
   if (!open) return null
   const st = snapStatus
