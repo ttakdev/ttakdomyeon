@@ -1,7 +1,7 @@
 import type { TextHit, TextIndex } from '../types'
 
-export { findNearestSnap, findAuxSnap, findAxisSnap, resolveMeasurePoint, measureMetrics, formatAngle, SNAP_RADIUS_PX, SNAP_STRENGTH_PX, AUX_SNAP_RADIUS_SCALE, SNAP_STRENGTH_STORAGE_KEY, parseSnapStrength, snapStrengthRadiusPx, ORTHO_TOLERANCE_DEG, ORTHO_PERP_PX } from './snap'
-export type { SnapHit, SnapHitKind, OrthoSnapResult, MeasureMetrics, SnapStrength } from './snap'
+export { findNearestSnap, findAuxSnap, findAxisSnap, resolveMeasurePoint, measureMetrics, formatAngle, SNAP_RADIUS_PX, AUX_SNAP_RADIUS_SCALE, ORTHO_TOLERANCE_DEG, ORTHO_PERP_PX } from './snap'
+export type { SnapHit, SnapHitKind, OrthoSnapResult, MeasureMetrics } from './snap'
 
 let reqSeq = 0
 

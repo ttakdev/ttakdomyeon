@@ -10,11 +10,8 @@ import {
   findAuxSnap,
   findNearestSnap,
   measureMetrics,
-  parseSnapStrength,
   resolveMeasurePoint,
-  SNAP_STRENGTH_STORAGE_KEY,
-  snapStrengthRadiusPx,
-  type SnapStrength,
+  SNAP_RADIUS_PX,
 } from './lib/snap'
 import { buildSnapIndexFromDxf, buildTextIndexFromDxf, readDxfHeaderQuick, type SnapLimits, type SnapRegion } from './lib/dxfScan'
 import { formatSnapStatusLine, IDLE_SNAP_STATUS } from './lib/snapStatus'
@@ -184,19 +181,8 @@ export function App() {
   })
   const orthoRef = useRef(ortho)
   orthoRef.current = ortho
-  /** v2.12 스냅 자력(민감도) — 약 6 / 보통 10(기본) / 강 18 CSS px, 설정 창에서 고른다 (사용자 확정 "6 10 18 좋다") */
-  const [snapStrength, setSnapStrength] = useState<SnapStrength>(() => {
-    try {
-      return parseSnapStrength(localStorage.getItem(SNAP_STRENGTH_STORAGE_KEY))
-    } catch {
-      return 'normal'
-    }
-  })
-  const snapStrengthRef = useRef(snapStrength)
-  snapStrengthRef.current = snapStrength
-  const snapRadiusPx = snapStrengthRadiusPx(snapStrength)
-  const snapRadiusPxRef = useRef(snapRadiusPx)
-  snapRadiusPxRef.current = snapRadiusPx
+  /** v2.15: 스냅 자력(민감도) 6 CSS px 고정 — v2.12 의 약/보통/강 상태 · localStorage 읽기/쓰기 · 설정 창 선택 UI 제거 (과거 저장값이 남아 있어도 무시) */
+  const snapRadiusPx = SNAP_RADIUS_PX
   /** v2.14: 얇은 선 — 항상 ON 고정 (과거 localStorage 값이 남아 있어도 무시 · 설정 창 토글 제거) */
   const thinLinesRef = useRef(true)
   const measureModeRef = useRef(measureMode)
@@ -916,10 +902,9 @@ export function App() {
       snapAtWorld: (x: number, y: number, tol: number) => findNearestSnap(snapRef.current, hiddenLayersRef.current, x, y, tol),
       /* v2.8 보조 스냅(수직·최근접) 검증용 */
       snapAuxAtWorld: (x: number, y: number, tol: number, p1: Point2 | null = null) => findAuxSnap(snapRef.current, hiddenLayersRef.current, x, y, tol, p1),
-      getSnapRadiusPx: () => snapRadiusPxRef.current,
-      /* v2.12: 스냅 자력(약/보통/강) · 얇은 선 모드 */
-      getSnapStrength: () => snapStrengthRef.current,
-      setSnapStrength: (s: SnapStrength) => handleChangeSnapStrength(s),
+      /* v2.15: 스냅 자력 반경 6 CSS px 고정 (v2.12 약/보통/강 3단계 제거) */
+      getSnapRadiusPx: () => SNAP_RADIUS_PX,
+      /* v2.14: 얇은 선 모드 — 항상 ON 고정 */
       getThinLines: () => true,
       /* v2.11: 1손가락 제스처 설정값 (롱프레스 ms · 이동 허용 px) */
       getGestureConfig: () => ({ longPressMs: LONG_PRESS_MS, moveTolPx: LONG_PRESS_MOVE_TOL }),
@@ -941,7 +926,7 @@ export function App() {
         }
       },
       resolvePoint: (p1: Point2 | null, x: number, y: number, tol: number, orthoOn: boolean, radiusPx?: number) =>
-        resolveMeasurePoint(snapRef.current, hiddenLayersRef.current, p1, x, y, tol, orthoOn, radiusPx ?? snapRadiusPxRef.current),
+        resolveMeasurePoint(snapRef.current, hiddenLayersRef.current, p1, x, y, tol, orthoOn, radiusPx ?? SNAP_RADIUS_PX),
       measureMetrics: (a: Point2, b: Point2) => measureMetrics(a, b),
       /* v2.13: 2분할 보기 · UI 포인트 색상 팔레트 검증용 핸들 */
       getSplitState: () => ({
@@ -986,7 +971,7 @@ export function App() {
       getSubUnit: () => subUnitRef.current,
       getSubInsunits: () => subDrawingRef.current?.insunits ?? null,
       resolveSubPoint: (p1: Point2 | null, x: number, y: number, tol: number, orthoOn: boolean, radiusPx?: number) =>
-        resolveMeasurePoint(subSnapRef.current, subHiddenLayersRef.current, p1, x, y, tol, orthoOn, radiusPx ?? snapRadiusPxRef.current),
+        resolveMeasurePoint(subSnapRef.current, subHiddenLayersRef.current, p1, x, y, tol, orthoOn, radiusPx ?? SNAP_RADIUS_PX),
       getPalette: () => paletteRef.current,
       setPalette: (p: UiPalette) => handleChangePalette(p),
       getPaletteDefs: () => UI_PALETTES,
@@ -1961,16 +1946,6 @@ export function App() {
     }
   }, [])
 
-  /** v2.12: 설정 창 스냅 자력 3단계 (약 6 / 보통 10 / 강 18px) — localStorage 저장 */
-  const handleChangeSnapStrength = useCallback((s: SnapStrength) => {
-    setSnapStrength(s)
-    try {
-      localStorage.setItem(SNAP_STRENGTH_STORAGE_KEY, s)
-    } catch {
-      /* 무시 */
-    }
-  }, [])
-
   /** v2.14: 얇은 선은 항상 ON 고정 — 토글·localStorage 저장 없음. 과거 저장값(false)도 무시한다 */
   useEffect(() => {
     const v = viewerRef.current
@@ -2340,9 +2315,6 @@ export function App() {
         onChangePalette={handleChangePalette}
         ortho={ortho}
         onToggleOrtho={handleToggleOrtho}
-        snapStrength={snapStrength}
-        snapRadiusPx={snapRadiusPx}
-        onChangeSnapStrength={handleChangeSnapStrength}
         snapStatus={activeSnapState}
         snapStatusLine={activeSnapStatusLine}
       />

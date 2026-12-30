@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type RefObject } from 'react'
+import * as THREE from 'three'
 import type { DxfViewer } from 'dxf-viewer'
 import type { LiveState, MeasurePoint, Measurement, Point2, SnapIndex, SnapKind, Unit } from '../types'
 import { drawingUnitToMm, formatDistance, measureMetrics, resolveMeasurePoint, snapKindLabel } from '../lib/dwg'
@@ -38,11 +39,39 @@ export const LONG_PRESS_MOVE_TOL = 10
 
 /** 흰 테두리 정사각형 돋보기(루페) 크기(CSS px)와 확대 배율 */
 const LOUPE_CSS = 148
-const LOUPE_ZOOM = 3
+/** v2.15: 루페 확대 배율 3 → 5 (사용자 선택 "×5 (볼트·작은 교차점 딱 맞추기 좋은 추천!)") */
+export const LOUPE_ZOOM = 5
 const LOUPE_MARGIN = 10
 /** 상단 안내 바 아래에 루페를 둔다 */
 const LOUPE_TOP = 54
-const LOUPE_BACKING = LOUPE_CSS * 2
+/** v2.15: 루페 백킹 해상도 상한 DPR — LOUPE_CSS * Math.min(devicePixelRatio, 3) */
+const LOUPE_MAX_DPR = 3
+/** 루페 벡터 재렌더 RenderTarget 멀티샘플(MSAA) — 메인 캔버스(antialias:true)와 같은 선 가장자리 품질 */
+const LOUPE_TARGET_SAMPLES = 4
+
+/** v2.15: 루페 캔버스 백킹 해상도(px) = LOUPE_CSS * Math.min(devicePixelRatio, 3) */
+export function loupeBackingSize(dprInput?: number): number {
+  const raw = dprInput ?? (typeof window !== 'undefined' ? window.devicePixelRatio : 1)
+  const ratio = Number.isFinite(raw) && raw > 0 ? raw : 1
+  return Math.max(1, Math.round(LOUPE_CSS * Math.min(ratio, LOUPE_MAX_DPR)))
+}
+
+/** v2.15: 루페 벡터 재렌더 진단(검증용) — 모듈 전역 누적 · `window.__ttakdomyeonLoupe` 로도 읽힌다 */
+export const loupeDiag = {
+  vectorFrames: 0,
+  fallbackFrames: 0,
+  targetsCreated: 0,
+  targetsDisposed: 0,
+  lastMode: '' as '' | 'vector' | 'fallback',
+  lastError: '',
+  lastBacking: 0,
+  lastZoom: LOUPE_ZOOM,
+  lastCameraWidth: 0,
+  lastCenter: { x: 0, y: 0 },
+}
+if (typeof window !== 'undefined') {
+  ;(window as unknown as Record<string, unknown>).__ttakdomyeonLoupe = loupeDiag
+}
 
 function loupeCornerFor(cx: number, cy: number): 'top-left' | 'top-right' {
   // 기본은 좌상단. 포인터가 좌상단 루페 영역 안(또는 가까이)이면 반대편(우상단)으로 비켜 둔다.
@@ -147,6 +176,31 @@ export function ViewerStage(props: ViewerStageProps) {
   const loupeBoxRef = useRef<HTMLDivElement | null>(null)
   const loupeCanvasRef = useRef<HTMLCanvasElement | null>(null)
   const captureRef = useRef<{ pointerId: number; pointerType: string } | null>(null)
+  // ---- v2.15: 루페 벡터 실렌더용 GPU 자원 + requestAnimationFrame 스로틀 ----
+  const loupeCamRef = useRef<THREE.OrthographicCamera | null>(null)
+  const loupeTargetRef = useRef<THREE.WebGLRenderTarget | null>(null)
+  const loupePixelBufRef = useRef<Uint8Array | null>(null)
+  const loupeImageDataRef = useRef<ImageData | null>(null)
+  const loupeRafRef = useRef(0)
+  const loupeQueuedRef = useRef<{ live: LiveState; cx: number; cy: number } | null>(null)
+  const loupeFramesRef = useRef({ vector: 0, fallback: 0 })
+
+  /** v2.15: 언마운트·뷰어 리셋 시 루페용 GPU 자원(WebGLRenderTarget · 카메라 · 픽셀 버퍼)을 dispose() */
+  const disposeLoupeGpu = () => {
+    const rt = loupeTargetRef.current
+    if (rt) {
+      try {
+        rt.dispose()
+        loupeDiag.targetsDisposed += 1
+      } catch {
+        /* 무시 */
+      }
+    }
+    loupeTargetRef.current = null
+    loupePixelBufRef.current = null
+    loupeImageDataRef.current = null
+    loupeCamRef.current = null
+  }
 
   // 뷰(이동/확대)가 바뀌면 측정 오버레이 좌표를 다시 계산한다
   useEffect(() => {
@@ -197,26 +251,123 @@ export function ViewerStage(props: ViewerStageProps) {
     return { live: next, cx, cy, corner: loupeCornerFor(cx, cy) }
   }
 
-  /** 루페 캔버스에 현재 포인터 주변 도면을 확대해 그리고 십자선·진행 측정선·스냅 마커를 겹친다 */
-  const drawLoupe = (res: { live: LiveState; cx: number; cy: number }) => {
-    const lc = loupeCanvasRef.current
-    const v = viewerRef.current
-    if (!lc || !v) return
-    const ctx = lc.getContext('2d')
-    if (!ctx) return
-    const gl = v.GetCanvas()
-    const rect = gl.getBoundingClientRect()
-    const W = lc.width
-    const scale = rect.width > 0 ? gl.width / rect.width : 1
+  /**
+   * v2.15 루페 벡터 실렌더 — 메인 dxf-viewer 와 **같은 Three.js scene · 같은 WebGLRenderer** 를 재사용해
+   * 터치/커서 좌표 중심의 ×5 OrthographicCamera 로 오프스크린 WebGLRenderTarget 에 한 번 더 그린다.
+   * (도면 재파싱 · 두 번째 dxf-viewer 씬 생성 없음 → 21MB 도면 메모리 2배 방지)
+   * 루페 백킹 해상도는 LOUPE_CSS * Math.min(devicePixelRatio, 3).
+   * 렌더러 손실 등으로 실패하면 false 를 돌려 drawImage 래스터 폴백으로 넘긴다.
+   */
+  const renderLoupeVector = (v: DxfViewer, ctx: CanvasRenderingContext2D, W: number, cx: number, cy: number): boolean => {
+    const renderer = v.GetRenderer()
+    const scene = v.GetScene()
+    const mainCam = v.GetCamera()
+    const glCanvas = v.GetCanvas()
+    if (!renderer || !scene || !mainCam || !glCanvas) return false
+    const glCtx = renderer.getContext()
+    if (!glCtx || (typeof glCtx.isContextLost === 'function' && glCtx.isContextLost())) return false
+    const pixelRatio = renderer.getPixelRatio() || 1
+    const cssW = glCanvas.width / pixelRatio
+    const cssH = glCanvas.height / pixelRatio
+    if (!(cssW > 0) || !(cssH > 0)) return false
+    const camZoom = mainCam.zoom || 1
+    const unitsPerCssX = (mainCam.right - mainCam.left) / camZoom / cssW
+    const unitsPerCssY = (mainCam.top - mainCam.bottom) / camZoom / cssH
+    const unitsPerCss = Math.max(Math.abs(unitsPerCssX), Math.abs(unitsPerCssY))
+    if (!(unitsPerCss > 0) || !Number.isFinite(unitsPerCss)) return false
+    // 루페 중심 = 포인터의 캔버스 좌표를 메인 카메라로 씬 좌표에 투영한 위치
+    const center = v.CanvasToSceneCoord(cx, cy)
+    if (!center || !Number.isFinite(center.x) || !Number.isFinite(center.y)) return false
+    const half = (unitsPerCss * (LOUPE_CSS / LOUPE_ZOOM)) / 2
+    let cam = loupeCamRef.current
+    if (!cam) {
+      cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 2)
+      cam.position.z = 1
+      loupeCamRef.current = cam
+    }
+    cam.left = -half
+    cam.right = half
+    cam.top = half
+    cam.bottom = -half
+    cam.zoom = 1
+    cam.position.set(center.x, center.y, 1)
+    cam.rotation.set(0, 0, 0)
+    cam.updateMatrix()
+    cam.updateMatrixWorld(true)
+    cam.updateProjectionMatrix()
+    let rt = loupeTargetRef.current
+    if (!rt || rt.width !== W || rt.height !== W) {
+      if (rt) {
+        try {
+          rt.dispose()
+          loupeDiag.targetsDisposed += 1
+        } catch {
+          /* 무시 */
+        }
+      }
+      rt = new THREE.WebGLRenderTarget(W, W, {
+        minFilter: THREE.LinearFilter,
+        magFilter: THREE.LinearFilter,
+        format: THREE.RGBAFormat,
+        type: THREE.UnsignedByteType,
+        depthBuffer: false,
+        stencilBuffer: false,
+        samples: LOUPE_TARGET_SAMPLES,
+      })
+      rt.texture.generateMipmaps = false
+      loupeTargetRef.current = rt
+      loupePixelBufRef.current = new Uint8Array(W * W * 4)
+      loupeImageDataRef.current = null
+      loupeDiag.targetsCreated += 1
+    }
+    let buf = loupePixelBufRef.current
+    if (!buf || buf.length !== W * W * 4) {
+      buf = new Uint8Array(W * W * 4)
+      loupePixelBufRef.current = buf
+    }
+    const prevTarget = renderer.getRenderTarget()
+    try {
+      renderer.setRenderTarget(rt)
+      // 같은 씬 · 같은 렌더러로 루페 카메라를 1회 추가 렌더 (메인 캔버스는 건드리지 않는다)
+      renderer.render(scene, cam)
+      renderer.readRenderTargetPixels(rt, 0, 0, W, W, buf)
+    } finally {
+      try {
+        renderer.setRenderTarget(prevTarget ?? null)
+      } catch {
+        /* 무시 */
+      }
+    }
+    // readRenderTargetPixels 는 아래→위 순서 — 2D 캔버스용으로 위→아래 뒤집어 putImageData
+    let img = loupeImageDataRef.current
+    if (!img || img.width !== W || img.height !== W) {
+      img = new ImageData(W, W)
+      loupeImageDataRef.current = img
+    }
+    const dst = img.data
+    const rowBytes = W * 4
+    for (let y = 0; y < W; y++) {
+      const srcOff = (W - 1 - y) * rowBytes
+      dst.set(buf.subarray(srcOff, srcOff + rowBytes), y * rowBytes)
+    }
+    ctx.putImageData(img, 0, 0)
+    loupeDiag.lastCameraWidth = cam.right - cam.left
+    loupeDiag.lastCenter = { x: center.x, y: center.y }
+    return true
+  }
+
+  /** v2.15 폴백: WebGL 씬 직접 렌더가 실패했을 때만 기존처럼 메인 캔버스를 drawImage 로 확대한다 */
+  const drawLoupeRasterFallback = (v: DxfViewer, ctx: CanvasRenderingContext2D, gl: HTMLCanvasElement, rect: DOMRect, W: number, cx: number, cy: number) => {
     try {
       v.Render()
     } catch {
       /* 렌더러 손실 등은 무시 */
     }
+    const scale = rect.width > 0 ? gl.width / rect.width : 1
     const regionCss = LOUPE_CSS / LOUPE_ZOOM
     const sw = regionCss * scale
-    const sx = (res.cx - regionCss / 2) * scale
-    const sy = (res.cy - regionCss / 2) * scale
+    const sx = (cx - regionCss / 2) * scale
+    const sy = (cy - regionCss / 2) * scale
     ctx.save()
     ctx.fillStyle = '#000000'
     ctx.fillRect(0, 0, W, W)
@@ -226,6 +377,42 @@ export function ViewerStage(props: ViewerStageProps) {
       /* 화면 복사 실패 시 십자선만이라도 그린다 */
     }
     ctx.restore()
+  }
+
+  /** 루페 캔버스에 현재 포인터 주변 도면을(벡터 실렌더) 확대해 그리고 십자선·진행 측정선·스냅 마커를 겹친다 */
+  const drawLoupe = (res: { live: LiveState; cx: number; cy: number }) => {
+    const lc = loupeCanvasRef.current
+    const v = viewerRef.current
+    if (!lc || !v) return
+    const ctx = lc.getContext('2d')
+    if (!ctx) return
+    const gl = v.GetCanvas()
+    const rect = gl.getBoundingClientRect()
+    const W = loupeBackingSize()
+    if (lc.width !== W || lc.height !== W) {
+      lc.width = W
+      lc.height = W
+    }
+    let vectorOk = false
+    let errMsg = ''
+    try {
+      vectorOk = renderLoupeVector(v, ctx, W, res.cx, res.cy)
+    } catch (err) {
+      vectorOk = false
+      errMsg = err instanceof Error ? err.message : String(err)
+    }
+    if (!vectorOk) drawLoupeRasterFallback(v, ctx, gl, rect, W, res.cx, res.cy)
+    if (vectorOk) loupeFramesRef.current.vector += 1
+    else loupeFramesRef.current.fallback += 1
+    loupeDiag.lastMode = vectorOk ? 'vector' : 'fallback'
+    loupeDiag.lastBacking = W
+    if (errMsg) loupeDiag.lastError = errMsg
+    lc.dataset.render = vectorOk ? 'vector' : 'fallback'
+    lc.dataset.zoom = String(LOUPE_ZOOM)
+    lc.dataset.backing = String(W)
+    lc.dataset.vectorFrames = String(loupeFramesRef.current.vector)
+    lc.dataset.fallbackFrames = String(loupeFramesRef.current.fallback)
+    lc.dataset.sceneShared = vectorOk ? '1' : '0'
     const k = W / LOUPE_CSS // 루페 백킹 px / CSS px
     const zk = LOUPE_ZOOM * k
     const origin = v.GetOrigin()
@@ -281,6 +468,19 @@ export function ViewerStage(props: ViewerStageProps) {
     }
   }
 
+  /** v2.15: 포인터 이동 중 루페 갱신은 requestAnimationFrame 으로 합쳐 한 프레임에 한 번만 그린다 */
+  const scheduleLoupeDraw = (res: { live: LiveState; cx: number; cy: number }) => {
+    loupeQueuedRef.current = res
+    if (loupeRafRef.current) return
+    loupeRafRef.current = requestAnimationFrame(() => {
+      loupeRafRef.current = 0
+      const q = loupeQueuedRef.current
+      loupeQueuedRef.current = null
+      if (!q || !captureRef.current) return
+      drawLoupe(q)
+    })
+  }
+
   const applyLive = (res: { live: LiveState; cx: number; cy: number; corner: 'top-left' | 'top-right' }) => {
     liveRef.current = res.live
     setLive(res.live)
@@ -288,7 +488,7 @@ export function ViewerStage(props: ViewerStageProps) {
     propsRef.current.onLive(res.live)
     if (captureRef.current) {
       setLoupeOn(true)
-      drawLoupe(res)
+      scheduleLoupeDraw(res)
     }
   }
 
@@ -558,9 +758,16 @@ export function ViewerStage(props: ViewerStageProps) {
       window.removeEventListener('pointercancel', onWinPointerCancel, true)
       canvas.removeEventListener('pointerleave', onCanvasLeave)
       if (raf) cancelAnimationFrame(raf)
+      if (loupeRafRef.current) {
+        cancelAnimationFrame(loupeRafRef.current)
+        loupeRafRef.current = 0
+      }
+      loupeQueuedRef.current = null
       if (gesture.stage === 'pending') window.clearTimeout(gesture.timer)
       gesture = { stage: 'idle' }
       captureRef.current = null
+      // v2.15: 뷰어가 바뀌거나 언마운트될 때 루페용 GPU 자원을 해제한다
+      disposeLoupeGpu()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [viewerReady, viewerRef])
@@ -789,7 +996,8 @@ export function ViewerStage(props: ViewerStageProps) {
           style={boxStyle}
           aria-hidden={!loupeOn}
         >
-          <canvas ref={loupeCanvasRef} width={LOUPE_BACKING} height={LOUPE_BACKING} />
+          {/* v2.15: 백킹 해상도 = LOUPE_CSS * Math.min(devicePixelRatio, 3) — drawLoupe 가 현재 DPR 로 맞춘다 */}
+          <canvas ref={loupeCanvasRef} width={loupeBackingSize()} height={loupeBackingSize()} />
           <span className="measure-loupe-zoom" aria-hidden>
             ×{LOUPE_ZOOM}
           </span>

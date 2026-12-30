@@ -1,6 +1,6 @@
 // 딱도면 v2.8 — 정밀 측정 OSNAP(끝점 □ · 교차점 ⊗ · 중심/중간점 ○) + 보조 스냅(수직 ⊥ · 최근접 ◇) + 직교(ORTHO) 보정
 //
-// - 포인트 스냅: 셀 그리드(CSR)로 화면 반경(32 CSS px) 안의 후보만 훑는다 (대형 도면 성능).
+// - 포인트 스냅: 셀 그리드(CSR)로 화면 반경(고정 6 CSS px) 안의 후보만 훑는다 (대형 도면 성능).
 // - 교차점 스냅: 선분(LINE·POLYLINE 변)·원/호를 바운딩 박스 그리드에 넣고
 //   포인터 주변 후보끼리만 교차 계산한다 (선분×선분, 선분×원/호, 원/호×원/호).
 // - 보조 스냅(v2.8): 끝점/교차점/중점/중심이 반경 안에 없을 때
@@ -17,25 +17,14 @@ export const K_INTER = 3
 export const K_PERP = 4
 export const K_NEAR = 5
 
-/** v2.12 스냅 자력(민감도) 3단계 — 설정 창의 약 / 보통 / 강 (CSS px) */
-export type SnapStrength = 'low' | 'normal' | 'high'
-export const SNAP_STRENGTH_PX: Record<SnapStrength, number> = { low: 6, normal: 10, high: 18 }
-/** 기본 스냅 자력 = 보통(10 CSS px) — v2.12: 32 → 10 (사용자 확정 "6 10 18 좋다": 밀도 높은 도면에서 32px 자력이 허공까지 끌어당김) */
-export const SNAP_RADIUS_PX = SNAP_STRENGTH_PX.normal
-/** v2.12: 보조 스냅(PERP·NEAR) 허용 반경 배율 — 주 스냅보다 좁게(보통 10px → 6px) */
+/**
+ * v2.15 스냅 자력(민감도) — 6 CSS px 고정 (사용자 확정 "자력민감도는 6으로 고정해주라").
+ * v2.12 의 약 6 / 보통 10 / 강 18 3단계와 설정 창 선택 UI · localStorage ttakdomyeon.snapStrength 는
+ * 제거되었고, 과거 저장값이 남아 있어도 읽지 않는다(항상 6).
+ */
+export const SNAP_RADIUS_PX = 6
+/** 보조 스냅(PERP·NEAR) 허용 반경 배율 — 주 스냅보다 좁게 (고정 6px → 3.6px) */
 export const AUX_SNAP_RADIUS_SCALE = 0.6
-/** 스냅 자력 선택 저장 키 (localStorage: 'low' | 'normal' | 'high') */
-export const SNAP_STRENGTH_STORAGE_KEY = 'ttakdomyeon.snapStrength'
-
-/** 저장값을 스냅 자력 선택으로 (알 수 없으면 기본 'normal') */
-export function parseSnapStrength(v: unknown): SnapStrength {
-  return v === 'low' || v === 'normal' || v === 'high' ? v : 'normal'
-}
-
-/** 스냅 자력 선택 → 반경(CSS px) */
-export function snapStrengthRadiusPx(s: SnapStrength): number {
-  return SNAP_STRENGTH_PX[s] ?? SNAP_RADIUS_PX
-}
 
 /** 직교(ORTHO) 자동 고정 허용 각도(±도) */
 export const ORTHO_TOLERANCE_DEG = 5
