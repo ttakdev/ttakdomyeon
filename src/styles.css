@@ -2381,6 +2381,26 @@ p {
   margin-top: 2px;
 }
 
+/* v2.12: 설정 창 스냅 자력(약/보통/강) — 행 아래 전체 폭 3버튼 */
+.vault-setting-row.vault-setting-col {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.settings-snap-seg {
+  display: flex;
+  width: 100%;
+}
+
+.settings-snap-seg button {
+  flex: 1;
+  padding: 5px 6px;
+  font-size: 11px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
 .vault-switch {
   position: relative;
   flex: 0 0 auto;

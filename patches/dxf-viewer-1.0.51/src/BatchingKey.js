@@ -17,8 +17,12 @@ export class BatchingKey {
      *  a polygon filled with the drawing background (or the mask color) that is drawn above line
      *  work and below text, hiding what lies behind the label (v2.6). Its color is not corrected
      *  against the background.
+     * @param {number} [ribbon] Thin-line stand-in for wide polylines (v2.12): 0 = ordinary
+     *  geometry, 1 = thick ribbon mesh of a wide LWPOLYLINE/POLYLINE (constant or variable
+     *  width), 2 = hairline centre line emitted next to the ribbon so the viewer can switch
+     *  between them instantly ("얇은 선" ON shows 2 and hides 1, OFF the other way round).
      */
-    constructor(layerName, blockName, geometryType, color, lineType, isText = false, isMask = false) {
+    constructor(layerName, blockName, geometryType, color, lineType, isText = false, isMask = false, ribbon = 0) {
         this.layerName = layerName ?? null
         this.blockName = blockName ?? null
         this.geometryType = geometryType ?? null
@@ -26,6 +30,7 @@ export class BatchingKey {
         this.lineType = lineType ?? null
         this.isText = !!isText
         this.isMask = !!isMask
+        this.ribbon = ribbon | 0
     }
 
     /** Comparator function. Fields lexical order corresponds to the constructor arguments order.
@@ -58,7 +63,12 @@ export class BatchingKey {
             return c
         }
         /* Plain fills before background masks of the same color/type. */
-        return CompareValues(this.isMask ? 1 : 0, other.isMask ? 1 : 0)
+        c = CompareValues(this.isMask ? 1 : 0, other.isMask ? 1 : 0)
+        if (c !== 0) {
+            return c
+        }
+        /* v2.12: ordinary geometry, thick ribbon (1) and its thin centre line (2) apart. */
+        return CompareValues(this.ribbon | 0, other.ribbon | 0)
     }
 
     IsIndexed() {

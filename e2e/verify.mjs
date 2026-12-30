@@ -1484,6 +1484,8 @@ const bucket = { consoleErrors: [], consoleWarnings: [], pageErrors: [], failedR
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 })
   const page = await ctx.newPage()
   wire(page, bucket, 'v22-display')
+  // v2.12: 이 구역은 도면에 지정된 폴리라인 폭(리본) 자체를 검증한다 → '얇은 선' OFF 로 연다 (앱 기본은 ON)
+  await ctx.addInitScript(() => { try { localStorage.setItem('ttakdomyeon.thinLines', '0') } catch { /* 무시 */ } })
   await page.goto(BASE, { waitUntil: 'load' })
   await page.waitForSelector('[data-testid="empty-state"]', { timeout: 20000 })
   await page.locator('[data-testid="file-input"]').setInputFiles(path.join(FIX, 'v22-display.dxf'))
@@ -1518,6 +1520,8 @@ const bucket = { consoleErrors: [], consoleWarnings: [], pageErrors: [], failedR
       objs.push({
         kind: obj.isMesh ? 'mesh' : obj.isLineSegments ? 'lines' : obj.isPoints ? 'points' : 'other',
         layer: obj._dxfViewerLayer?.name ?? null,
+        ribbon: obj._dxfViewerRibbon ?? 0,
+        visible: !!obj.visible,
         renderOrder: obj.renderOrder ?? 0,
         tier: obj._dxfViewerTier ?? 0,
         isText: !!obj._dxfViewerText,
@@ -1660,13 +1664,14 @@ print(json.dumps(res))
   await page.waitForTimeout(150)
 
   // ---- (3) 굵은 파란 대시 테두리 (LWPOLYLINE 상수폭 43 + LTYPE 대시) -----------
-  const border = objs.find((o) => o.layer === 'V22-BORDER')
+  // v2.12: 얇은 선용 헤어라인 대체 선(ribbon=2)이 같은 레이어에 함께 있으므로 리본(mesh)만 고른다
+  const border = objs.find((o) => o.layer === 'V22-BORDER' && o.kind === 'mesh' && o.ribbon === 1)
   check(
     'v2.2 굵은 파란 테두리: 상수폭 80 LWPOLYLINE이 리본(TRIANGLES)으로 — 경계 ±40 두께 정점',
     border && border.kind === 'mesh' && border.indexed && border.count >= 48 && border.maxY >= 4035 && border.minY <= 465 && border.maxX >= 36035 && border.minX <= 29965 && border.color === '0000ff',
     JSON.stringify(border ? { kind: border.kind, count: border.count, minX: +border.minX.toFixed(1), maxX: +border.maxX.toFixed(1), minY: +border.minY.toFixed(1), maxY: +border.maxY.toFixed(1), color: border.color } : null)
   )
-  const taper = objs.find((o) => o.layer === 'V22-TAPER')
+  const taper = objs.find((o) => o.layer === 'V22-TAPER' && o.kind === 'mesh' && o.ribbon === 1)
   const taperSpans = (() => {
     if (!taper) return null
     const near = (lo, hi) => {
@@ -1804,6 +1809,8 @@ print(json.dumps(res))
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 })
   const page = await ctx.newPage()
   wire(page, bucket, 'v23-display')
+  // v2.12: 이 구역은 굵은 리본(폭 70/120)의 두께·그리기 순서를 검증한다 → '얇은 선' OFF 로 연다 (앱 기본은 ON)
+  await ctx.addInitScript(() => { try { localStorage.setItem('ttakdomyeon.thinLines', '0') } catch { /* 무시 */ } })
   await page.goto(BASE, { waitUntil: 'load' })
   await page.waitForSelector('[data-testid="empty-state"]', { timeout: 20000 })
   await page.locator('[data-testid="file-input"]').setInputFiles(path.join(FIX, 'v23-display.dxf'))
@@ -1840,6 +1847,7 @@ print(json.dumps(res))
         order: order++,
         kind: obj.isMesh ? 'mesh' : obj.isLineSegments ? 'lines' : obj.isPoints ? 'points' : 'other',
         layer: obj._dxfViewerLayer?.name ?? null,
+        ribbon: obj._dxfViewerRibbon ?? 0,
         tier: obj._dxfViewerTier ?? 0,
         isText: !!obj._dxfViewerText,
         color: obj.material?.uniforms?.color?.value?.getHexString?.() ?? null,
@@ -1857,8 +1865,9 @@ print(json.dumps(res))
   const grayText = objs.find((o) => o.layer === 'ZZ-GRAY' && o.isText)
   const whiteText = objs.find((o) => o.layer === 'A0-WHITE' && o.isText)
   const yelText = objs.find((o) => o.layer === 'A1-YEL' && o.isText)
-  const magRibbon = objs.find((o) => o.layer === 'A2-MAG' && !o.isText)
-  const fillRibbon = objs.find((o) => o.layer === 'A3-FILL' && !o.isText)
+  // v2.12: 얇은 선용 헤어라인 대체 선(ribbon=2)이 같은 레이어에 함께 있으므로 리본(mesh)만 고른다
+  const magRibbon = objs.find((o) => o.layer === 'A2-MAG' && !o.isText && o.kind === 'mesh' && o.ribbon === 1)
+  const fillRibbon = objs.find((o) => o.layer === 'A3-FILL' && !o.isText && o.kind === 'mesh' && o.ribbon === 1)
   check(
     'v2.3 그리기 계층: 중립 채움 0 < 회색 글자 1 < 선·유채색 2 < 흰 글자 3 < 유채색 글자 4',
     fillRibbon?.tier === 0 && grayText?.tier === 1 && magRibbon?.tier === 2 && whiteText?.tier === 3 && yelText?.tier === 4 &&
@@ -2345,6 +2354,8 @@ print(json.dumps(r))
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 })
   const page = await ctx.newPage()
   wire(page, bucket, 'v25-display')
+  // v2.12: 이 구역은 치수 마커 ◆ 와 대조군 굵은 폴리라인(리본 8정점)을 검증한다 → '얇은 선' OFF 로 연다 (앱 기본은 ON)
+  await ctx.addInitScript(() => { try { localStorage.setItem('ttakdomyeon.thinLines', '0') } catch { /* 무시 */ } })
   await page.goto(BASE, { waitUntil: 'load' })
   await page.waitForSelector('[data-testid="empty-state"]', { timeout: 20000 })
   await page.locator('[data-testid="file-input"]').setInputFiles(path.join(FIX, 'v25-display.dxf'))
@@ -2501,8 +2512,8 @@ print(json.dumps(r))
     'v2.5 치수 마커 도형: H-DIM TRIANGLES 배치 정점 12개 = 치수 마커 2개(4×2) + 단독 점 폴리라인(4) — 대조군 굵은 폴리라인(리본 8정점)은 마름모로 바뀌지 않는다',
     !!dimTri && dimTri.nv === 12 &&
       count25((o) => o.layer === 'H-DIM' && !o.text && o.visible, [15050, 15350, -550, -250]) === 4 &&
-      count25((o) => o.layer === 'H-CTRL' && !o.text, [15900, 16600, -700, -200]) === 8,
-    JSON.stringify({ dimTriNv: dimTri?.nv, standalone: count25((o) => o.layer === 'H-DIM' && !o.text && o.visible, [15050, 15350, -550, -250]), ctrl: count25((o) => o.layer === 'H-CTRL' && !o.text, [15900, 16600, -700, -200]) })
+      count25((o) => o.layer === 'H-CTRL' && !o.text && o.visible, [15900, 16600, -700, -200]) === 8,
+    JSON.stringify({ dimTriNv: dimTri?.nv, standalone: count25((o) => o.layer === 'H-DIM' && !o.text && o.visible, [15050, 15350, -550, -250]), ctrl: count25((o) => o.layer === 'H-CTRL' && !o.text && o.visible, [15900, 16600, -700, -200]) })
   )
   // 단독 점 폴리라인(E201, (15200,-400), r=100) 도 마름모 꼭짓점
   const solo = []
@@ -2984,6 +2995,8 @@ print(json.dumps(res))
       p4600_100: P(4600, 100),
       p4600_300: P(4600, 300),
       p3100_200: P(3100, 200),
+      /* v2.12: 반경 10px — 축 위 교차점 (3000,0) 까지 along 60 도면단위(≈7px ≤ 10px) */
+      p3060_150: P(3060, 150),
       p2600_100: P(2600, 100),
       p2600_400: P(2600, 400),
     }
@@ -3099,7 +3112,7 @@ print(json.dumps(res))
   await page.waitForTimeout(250)
   await page.screenshot({ path: path.join(DL, 'ttakdomyeon-v27-settings-ortho.png') })
 
-  await page.locator('[data-testid="settings-modal"] .vault-switch').click()
+  await page.locator('[data-testid="settings-modal"] [data-testid="ortho-switch"]').click()
   await page.waitForTimeout(150)
   const offState = await page.evaluate(() => ({ checked: document.querySelector('[data-testid="ortho-toggle"]').checked, ls: localStorage.getItem('ttakdomyeon.ortho'), ortho: window.__ttakdomyeon.getMeasureState().ortho }))
   check('v2.7 설정 토글 OFF: 체크 해제 · localStorage ttakdomyeon.ortho=0 · 상태 ortho=false', offState.checked === false && offState.ls === '0' && offState.ortho === false, JSON.stringify(offState))
@@ -3129,7 +3142,7 @@ print(json.dumps(res))
   await page.locator('[data-testid="measure-clear"]').click()
   await page.locator('[data-testid="header-settings"]').click()
   await page.waitForSelector('[data-testid="settings-modal"]')
-  await page.locator('[data-testid="settings-modal"] .vault-switch').click()
+  await page.locator('[data-testid="settings-modal"] [data-testid="ortho-switch"]').click()
   await page.waitForTimeout(150)
   const onState = await page.evaluate(() => ({ checked: document.querySelector('[data-testid="ortho-toggle"]').checked, ls: localStorage.getItem('ttakdomyeon.ortho'), ortho: window.__ttakdomyeon.getMeasureState().ortho }))
   await page.locator('[data-testid="settings-modal"] button[aria-label="닫기"]').click()
@@ -3271,7 +3284,7 @@ print(json.dumps(res))
   await page.locator('[data-testid="measure-clear"]').click()
   await page.mouse.click(geom27.p00.x, geom27.p00.y)
   await page.waitForTimeout(150)
-  await page.mouse.move(geom27.p3100_200.x, geom27.p3100_200.y)
+  await page.mouse.move(geom27.p3060_150.x, geom27.p3060_150.y)
   await page.mouse.down()
   await page.waitForTimeout(250)
   const axisLive = await page.evaluate(() => ({
@@ -3283,7 +3296,7 @@ print(json.dumps(res))
   await page.mouse.up()
   await page.waitForTimeout(150)
   check(
-    'v2.7 직교 고정 + 축 위 교차점 우선(실제 드래그): (0,0)에서 (3100,200) 드래그 → 수평 축 y=0 과 L6(x=3000)의 교차점 (3000,0) 포착(⊗) · 길이 3,000.0 mm',
+    'v2.7 직교 고정 + 축 위 교차점 우선(실제 드래그): (0,0)에서 (3060,150) 드래그(2.8°, v2.12 반경 10px 안) → 수평 축 y=0 과 L6(x=3000)의 교차점 (3000,0) 포착(⊗) · 길이 3,000.0 mm',
     liveOrtho.live && axisLive.live && isHit(axisLive.live.b, 3000, 0, 'intersection') && axisLive.live.orthoLocked === true && axisLive.len === '3,000.0 mm' && axisLive.dy === '+0.0 mm' && axisLive.marker === 'intersection',
     JSON.stringify(axisLive)
   )
@@ -3484,8 +3497,9 @@ print(json.dumps(res))
       !statsV28.layers.includes('0'),
     JSON.stringify(statsV28)
   )
-  const radiusPx28 = await page.evaluate(() => window.__ttakdomyeon.getSnapRadiusPx())
-  check('v2.8 스냅 반경 SNAP_RADIUS_PX = 32 CSS px (기존 20 → 32)', radiusPx28 === 32, `radius=${radiusPx28}`)
+  const radiusPx28 = await page.evaluate(() => ({ radius: window.__ttakdomyeon.getSnapRadiusPx(), strength: window.__ttakdomyeon.getSnapStrength() }))
+  // v2.12: 32px 자력이 허공까지 끌어당겨 10px(보통, 기본) 로 축소. 3단계 약 6 / 보통 10 / 강 18 (사용자 확정 "6 10 18 좋다") 은 설정 창에서 고른다.
+  check('v2.12[v2.8 갱신] 스냅 반경 기본값 = 10 CSS px(보통) · 자력 선택 normal (v2.8 32 → v2.12 약 6 / 보통 10 / 강 18)', radiusPx28.radius === 10 && radiusPx28.strength === 'normal', JSON.stringify(radiusPx28))
 
   // ---- (A) INSERT/중첩 INSERT 블록 내부 기하 스냅 정확도 (익명 픽스처) --------------------
   const snapCases28 = [
@@ -3623,8 +3637,9 @@ print(json.dumps(res))
 
   const rp28 = await page.evaluate(() => ({
     endFirst: window.__ttakdomyeon.resolvePoint({ x: 1200, y: 1500 }, 1005, 1005, 60, false),
-    blockPerp: window.__ttakdomyeon.resolvePoint({ x: 1200, y: 1500 }, 1200, 1040, 60, false),
-    blockNear: window.__ttakdomyeon.resolvePoint(null, 1200, 1040, 60, false),
+    /* v2.12: 보조 스냅(PERP/NEAR) 반경이 tol*0.6 로 좁아져(80*0.6=48 ≥ 포인터 거리 40) tol 60 → 80 */
+    blockPerp: window.__ttakdomyeon.resolvePoint({ x: 1200, y: 1500 }, 1200, 1040, 80, false),
+    blockNear: window.__ttakdomyeon.resolvePoint(null, 1200, 1040, 80, false),
     nearCircle30: window.__ttakdomyeon.resolvePoint(null, 2000 + 1000 * Math.cos(Math.PI / 6), -8000 + 1000 * Math.sin(Math.PI / 6), 100, false),
     orthoAxis: window.__ttakdomyeon.resolvePoint({ x: 1000, y: -4500 }, 1030, -4960, 150, true),
     orthoOff: window.__ttakdomyeon.resolvePoint({ x: 1000, y: -4500 }, 1030, -4960, 150, false),
@@ -3664,27 +3679,35 @@ print(json.dumps(res))
       upp: Math.max(Math.abs(s1.x - s0.x), Math.abs(s1.y - s0.y)),
       pEnd: P(1005, 1003),
       pFree: P(1200, 1500),
-      pPerp: P(1300, 1040),
-      pNear: P(1300, 1040),
+      /* v2.12: 보조 스냅 반경 6px 안으로 포인터를 수직발 (1200,1000) 가까이(≈2.9px) · 최근접은 선 위 3.8px */
+      pPerp: P(1208, 1008),
+      pNear: P(1300, 1015),
     }
   })
   const upp28 = geom28.upp
+  // v2.12: 기본 반경 10px — 주 스냅 9px 안 / 11px 밖, 보조 스냅(PERP·NEAR)은 0.6×(6px) 로 더 좁게
   const radiusRes28 = await page.evaluate(
     ([tol, upp]) => ({
-      near: window.__ttakdomyeon.snapAtWorld(2500, 1000 + 31 * upp, tol),
-      far: window.__ttakdomyeon.snapAtWorld(2500, 1000 + 33 * upp, tol),
-      auxNear: window.__ttakdomyeon.resolvePoint(null, 2500, 1000 + 31 * upp, tol, false),
-      auxFar: window.__ttakdomyeon.resolvePoint(null, 2500, 1000 + 33 * upp, tol, false),
+      near: window.__ttakdomyeon.snapAtWorld(2500, 1000 + 9 * upp, tol),
+      far: window.__ttakdomyeon.snapAtWorld(2500, 1000 + 11 * upp, tol),
+      auxPoint: window.__ttakdomyeon.resolvePoint(null, 2500, 1000 + 9 * upp, tol, false),
+      auxNear: window.__ttakdomyeon.resolvePoint(null, 1200, 1000 + 5 * upp, tol, false),
+      auxNarrowFree: window.__ttakdomyeon.resolvePoint(null, 1200, 1000 + 7 * upp, tol, false),
+      free16: window.__ttakdomyeon.resolvePoint(null, 1200, 1000 + 16 * upp, tol, false),
     }),
-    [32 * upp28, upp28]
+    [10 * upp28, upp28]
   )
   check(
-    'v2.8 반경 32px 동작: 원 중심에서 31px 위는 중심 스냅 · 33px 위는 스냅 없음(보조 스냅까지 확인 → 자유점)',
-    isHit(radiusRes28.near, 2500, 1000, 'center') &&
-      radiusRes28.far === null &&
-      radiusRes28.auxNear && radiusRes28.auxNear.kind === 'center' &&
-      radiusRes28.auxFar && radiusRes28.auxFar.kind === 'free',
-    JSON.stringify({ near: radiusRes28.near, far: radiusRes28.far, auxNear: radiusRes28.auxNear, auxFar: radiusRes28.auxFar, upp: Number(upp28.toFixed(3)) })
+    'v2.12[v2.8 갱신] 반경 10px 동작: 원 중심에서 9px 위는 중심 스냅 · 11px 위는 스냅 없음',
+    isHit(radiusRes28.near, 2500, 1000, 'center') && radiusRes28.far === null && radiusRes28.auxPoint && radiusRes28.auxPoint.kind === 'center',
+    JSON.stringify({ near: radiusRes28.near, far: radiusRes28.far, auxPoint: radiusRes28.auxPoint, upp: Number(upp28.toFixed(3)) })
+  )
+  check(
+    'v2.12[v2.8 갱신] 보조 스냅 좁은 반경(tol*0.6=6px): 선 위 5px 는 최근접(NEAR) · 7px 는 자유점(free) · 16px 허공은 자유점(free) (v2.8 32px 자력이면 16px 도 끌려감)',
+    radiusRes28.auxNear && radiusRes28.auxNear.kind === 'near' && Math.abs(radiusRes28.auxNear.y - 1000) < 1e-6 &&
+      radiusRes28.auxNarrowFree && radiusRes28.auxNarrowFree.kind === 'free' &&
+      radiusRes28.free16 && radiusRes28.free16.kind === 'free',
+    JSON.stringify({ auxNear: radiusRes28.auxNear, auxNarrowFree: radiusRes28.auxNarrowFree, free16: radiusRes28.free16 })
   )
 
   const readSnapUI = () =>
@@ -3735,7 +3758,15 @@ print(json.dumps(res))
   const firstPoint28 = await page.evaluate(() => window.__ttakdomyeon.getMeasureState())
   check('v2.8 pointerup 확정: 첫 점 = 블록 내부 끝점 (1000,1000)', isHit(firstPoint28.pending, 1000, 1000, 'end'), JSON.stringify(firstPoint28.pending))
 
-  // (2) 수직발(PERP ⊥): 첫 점 (1200,1500) 자유점 → (1300,1040) 드래그 (직교 ±5° 밖)
+  // (2) 수직발(PERP ⊥): 첫 점 (1200,1500) 자유점 → (1208,1008) 드래그
+  // v2.12: 보조 스냅 반경이 0.6× 로 좁아져 수직발 (1200,1000) 에 가까운 포인터로 바꿨다.
+  //       포인터가 첫 점 바로 아래(수직 ±5° 안)라 ORTHO 자동 고정을 끄고 수직발 스냅 자체를 검증한다.
+  await page.locator('[data-testid="header-settings"]').click()
+  await page.waitForSelector('[data-testid="settings-modal"]')
+  await page.locator('[data-testid="settings-modal"] [data-testid="ortho-switch"]').click()
+  await page.waitForTimeout(120)
+  await page.locator('[data-testid="settings-modal"] button[aria-label="닫기"]').click()
+  await page.waitForSelector('[data-testid="settings-modal"]', { state: 'detached' })
   await page.locator('[data-testid="measure-clear"]').click()
   await page.waitForTimeout(150)
   await page.mouse.click(geom28.pFree.x, geom28.pFree.y)
@@ -3746,7 +3777,7 @@ print(json.dumps(res))
   await page.waitForTimeout(260)
   const perpUI = await readSnapUI()
   check(
-    'v2.8 UI 수직(⊥): 첫 점 (1200,1500) → (1300,1040) 드래그에서 수직발 (1200,1000) 스냅 — 도면 마커 ⊥ + 라벨 "수직" · 루페 label=수직 · 초록 픽셀',
+    'v2.8 UI 수직(⊥): 첫 점 (1200,1500) → (1208,1008) 드래그에서 수직발 (1200,1000) 스냅 — 도면 마커 ⊥ + 라벨 "수직" · 루페 label=수직 · 초록 픽셀',
     pendFree28 && Math.abs(pendFree28.x - 1200) < 0.05 && Math.abs(pendFree28.y - 1500) < 0.05 &&
       perpUI.snap === 'perp' && perpUI.markerClass.includes('ov-snap-perp') && perpUI.pathD.includes('V6.5') && perpUI.label === '수직' && perpUI.labelSnap === 'perp' &&
       perpUI.loupeSnap === 'perp' && perpUI.loupeLabel === '수직' && perpUI.loupeGreen > 50,
@@ -3773,7 +3804,7 @@ print(json.dumps(res))
   await page.waitForTimeout(240)
   const nearUI = await readSnapUI()
   check(
-    'v2.8 UI 최근접(◇): 첫 점 없이 (1300,1040) 드래그 → 선 위 최근접 (1300,1000) — 도면 마커 ◇ + 라벨 "최근접" · 루페 label=최근접 · 초록 픽셀',
+    'v2.8 UI 최근접(◇): 첫 점 없이 (1300,1015) 드래그 → 선 위 최근접 (1300,1000) — 도면 마커 ◇ + 라벨 "최근접" · 루페 label=최근접 · 초록 픽셀',
     nearUI.snap === 'near' && nearUI.markerClass.includes('ov-snap-near') && nearUI.pathD.includes('L7.5 0') && nearUI.label === '최근접' && nearUI.labelSnap === 'near' &&
       nearUI.loupeSnap === 'near' && nearUI.loupeLabel === '최근접' && nearUI.loupeGreen > 50,
     JSON.stringify({ snap: nearUI.snap, label: nearUI.label, pathD: nearUI.pathD, loupeSnap: nearUI.loupeSnap, loupeLabel: nearUI.loupeLabel, green: nearUI.loupeGreen })
@@ -3818,8 +3849,8 @@ print(json.dumps(res))
     )
     const beforeMeasure = await page.evaluate(() => ({ st: window.__ttakdomyeon.getSnapState().status, line: window.__ttakdomyeon.getSnapStatusLine(), idx: window.__ttakdomyeon.getIndexState() }))
     check(
-      'v2.9 측정 전: 스냅 상태 idle · 상태 1줄 "v2.11 · 스냅 대기" · 지연 인덱스(스냅 아직 없음)',
-      beforeMeasure.st === 'idle' && beforeMeasure.line === 'v2.11 · 스냅 대기' && beforeMeasure.idx.snap === false,
+      'v2.9 측정 전: 스냅 상태 idle · 상태 1줄 "v2.12 · 스냅 대기" · 지연 인덱스(스냅 아직 없음)',
+      beforeMeasure.st === 'idle' && beforeMeasure.line === 'v2.12 · 스냅 대기' && beforeMeasure.idx.snap === false,
       JSON.stringify({ st: beforeMeasure.st, line: beforeMeasure.line })
     )
 
@@ -3856,8 +3887,8 @@ print(json.dumps(res))
       line: window.__ttakdomyeon.getSnapStatusLine(),
     }))
     check(
-      'v2.10 측정 패널 진단 1줄 제거: snap-status-line 미노출 · 패널에 스냅 진단·안내문 없음 · getSnapStatusLine()="v2.11 · 스냅 준비됨 · 점 98 · 선 21 · 원 7" · 상태 ready',
-      panelClean.snapStatusLine === 0 && !panelClean.panelHasStatusText && panelClean.line === 'v2.11 · 스냅 준비됨 · 점 98 · 선 21 · 원 7' && stV29.status === 'ready' && stV29.points === 98,
+      'v2.10 측정 패널 진단 1줄 제거: snap-status-line 미노출 · 패널에 스냅 진단·안내문 없음 · getSnapStatusLine()="v2.12 · 스냅 준비됨 · 점 98 · 선 21 · 원 7" · 상태 ready',
+      panelClean.snapStatusLine === 0 && !panelClean.panelHasStatusText && panelClean.line === 'v2.12 · 스냅 준비됨 · 점 98 · 선 21 · 원 7' && stV29.status === 'ready' && stV29.points === 98,
       JSON.stringify({ ...panelClean, state: stV29.status })
     )
 
@@ -3872,8 +3903,8 @@ print(json.dumps(res))
     await page.locator('[data-testid="settings-modal"] button[aria-label="닫기"]').click()
     await page.waitForSelector('[data-testid="settings-modal"]', { state: 'detached' })
     check(
-      'v2.9 설정 창: 버전 + 스냅 상태 1줄("v2.11 · 스냅 준비됨 …") + 상세(블록 정의 5 · 인스턴스 8 · 블록 기하 18 · 최상위 기하 4)',
-      settingsSnap.line === 'v2.11 · 스냅 준비됨 · 점 98 · 선 21 · 원 7' &&
+      'v2.9 설정 창: 버전 + 스냅 상태 1줄("v2.12 · 스냅 준비됨 …") + 상세(블록 정의 5 · 인스턴스 8 · 블록 기하 18 · 최상위 기하 4)',
+      settingsSnap.line === 'v2.12 · 스냅 준비됨 · 점 98 · 선 21 · 원 7' &&
         settingsSnap.status === 'ready' &&
         /블록 정의 5/.test(settingsSnap.detail ?? '') &&
         /펼친 인스턴스 8/.test(settingsSnap.detail ?? '') &&
@@ -4045,13 +4076,13 @@ print(json.dumps(res))
       error: window.__ttakdomyeon.formatSnapStatus({ status: 'error', error: '메모리 부족' }),
     }))
     check(
-      'v2.9 상태 1줄 서식: "v2.11 · 스냅 대기" / "v2.11 · 스냅 생성 중... 42%" / "v2.11 · 스냅 생성 중..." / "v2.11 · 스냅 준비됨 · 점 142,300 · 선 85,200 · 원 4,120" / "v2.11 · 스냅 상한 초과(일부 생략) · …" / "v2.11 · 스냅 빌드 실패: 메모리 부족"',
-      fmt.idle === 'v2.11 · 스냅 대기' &&
-        fmt.building === 'v2.11 · 스냅 생성 중... 42%' &&
-        fmt.buildingNoP === 'v2.11 · 스냅 생성 중...' &&
-        fmt.ready === 'v2.11 · 스냅 준비됨 · 점 142,300 · 선 85,200 · 원 4,120' &&
-        fmt.truncated === 'v2.11 · 스냅 상한 초과(일부 생략) · 점 142,300 · 선 85,200 · 원 4,120' &&
-        fmt.error === 'v2.11 · 스냅 빌드 실패: 메모리 부족',
+      'v2.9 상태 1줄 서식: "v2.12 · 스냅 대기" / "v2.12 · 스냅 생성 중... 42%" / "v2.12 · 스냅 생성 중..." / "v2.12 · 스냅 준비됨 · 점 142,300 · 선 85,200 · 원 4,120" / "v2.12 · 스냅 상한 초과(일부 생략) · …" / "v2.12 · 스냅 빌드 실패: 메모리 부족"',
+      fmt.idle === 'v2.12 · 스냅 대기' &&
+        fmt.building === 'v2.12 · 스냅 생성 중... 42%' &&
+        fmt.buildingNoP === 'v2.12 · 스냅 생성 중...' &&
+        fmt.ready === 'v2.12 · 스냅 준비됨 · 점 142,300 · 선 85,200 · 원 4,120' &&
+        fmt.truncated === 'v2.12 · 스냅 상한 초과(일부 생략) · 점 142,300 · 선 85,200 · 원 4,120' &&
+        fmt.error === 'v2.12 · 스냅 빌드 실패: 메모리 부족',
       JSON.stringify(fmt)
     )
 
@@ -4064,13 +4095,13 @@ print(json.dumps(res))
       panelLines: document.querySelectorAll('[data-testid="snap-status-line"]').length,
     }))
     check(
-      'v2.9 상한 초과(truncated) 상태: debugSnapBuild(maxBlockEntities=3) → state=truncated · reasons=["block-entities"] · 상태 1줄 "v2.11 · 스냅 상한 초과(일부 생략) · 점 37 · 선 6 · 원 3" · 측정 패널 snap-status-line 0개(v2.10: 설정 창 전용)',
+      'v2.9 상한 초과(truncated) 상태: debugSnapBuild(maxBlockEntities=3) → state=truncated · reasons=["block-entities"] · 상태 1줄 "v2.12 · 스냅 상한 초과(일부 생략) · 점 37 · 선 6 · 원 3" · 측정 패널 snap-status-line 0개(v2.10: 설정 창 전용)',
       trRes.state.status === 'truncated' &&
         trRes.state.stats?.truncated === true &&
         (trRes.state.stats?.truncationReasons ?? []).includes('block-entities') &&
         trDom.status === 'truncated' &&
         trDom.panelLines === 0 &&
-        /^v2\.11 · 스냅 상한 초과\(일부 생략\) · 점 37 · 선 6 · 원 3$/.test(trDom.text ?? ''),
+        /^v2\.12 · 스냅 상한 초과\(일부 생략\) · 점 37 · 선 6 · 원 3$/.test(trDom.text ?? ''),
       JSON.stringify({ state: trRes.state.status, reasons: trRes.state.stats?.truncationReasons, dom: trDom })
     )
     await page.locator('[data-testid="header-settings"]').click()
@@ -4083,8 +4114,8 @@ print(json.dumps(res))
     await page.locator('[data-testid="settings-modal"] button[aria-label="닫기"]').click()
     await page.waitForSelector('[data-testid="settings-modal"]', { state: 'detached' })
     check(
-      'v2.9 설정 창 truncated 상세: "v2.11 · 스냅 상한 초과(일부 생략) …" · 생략 사유 "블록 기하 상한" 노출',
-      setTrunc.status === 'truncated' && /^v2\.11 · 스냅 상한 초과\(일부 생략\) · 점 37 · 선 6 · 원 3$/.test(setTrunc.line ?? '') && /생략 사유: 블록 기하 상한/.test(setTrunc.detail ?? ''),
+      'v2.9 설정 창 truncated 상세: "v2.12 · 스냅 상한 초과(일부 생략) …" · 생략 사유 "블록 기하 상한" 노출',
+      setTrunc.status === 'truncated' && /^v2\.12 · 스냅 상한 초과\(일부 생략\) · 점 37 · 선 6 · 원 3$/.test(setTrunc.line ?? '') && /생략 사유: 블록 기하 상한/.test(setTrunc.detail ?? ''),
       JSON.stringify(setTrunc)
     )
 
@@ -4098,7 +4129,7 @@ print(json.dumps(res))
       idx: window.__ttakdomyeon.getIndexState(),
     }))
     check(
-      'v2.9 예외 방어: buildSnapIndexFromDxf 예외 → state=error · 오류 메시지·스택 요약 기록 · 상태 1줄 "v2.11 · 스냅 빌드 실패: 메모리 부족(테스트)" · 측정 패널 snap-status-line 0개 · snap=false',
+      'v2.9 예외 방어: buildSnapIndexFromDxf 예외 → state=error · 오류 메시지·스택 요약 기록 · 상태 1줄 "v2.12 · 스냅 빌드 실패: 메모리 부족(테스트)" · 측정 패널 snap-status-line 0개 · snap=false',
       errRes.ok === false &&
         errRes.state.status === 'error' &&
         errRes.state.error === '메모리 부족(테스트)' &&
@@ -4106,7 +4137,7 @@ print(json.dumps(res))
         errRes.state.errorDetail.length > 0 &&
         errDom.status === 'error' &&
         errDom.panelLines === 0 &&
-        errDom.text === 'v2.11 · 스냅 빌드 실패: 메모리 부족(테스트)' &&
+        errDom.text === 'v2.12 · 스냅 빌드 실패: 메모리 부족(테스트)' &&
         errDom.idx.snap === false,
       JSON.stringify({ state: errRes.state.status, error: errRes.state.error, detail: (errRes.state.errorDetail ?? '').slice(0, 80), dom: errDom.text })
     )
@@ -4120,7 +4151,7 @@ print(json.dumps(res))
     await page.waitForSelector('[data-testid="settings-modal"]', { state: 'detached' })
     check(
       'v2.9 설정 창 error 상세: 실패 1줄 + 스택 요약 노출',
-      setErr.line === 'v2.11 · 스냅 빌드 실패: 메모리 부족(테스트)' && typeof setErr.detail === 'string' && setErr.detail.length > 0,
+      setErr.line === 'v2.12 · 스냅 빌드 실패: 메모리 부족(테스트)' && typeof setErr.detail === 'string' && setErr.detail.length > 0,
       JSON.stringify(setErr)
     )
 
@@ -4130,7 +4161,7 @@ print(json.dumps(res))
     const restoreDom = await page.evaluate(() => window.__ttakdomyeon.getSnapStatusLine())
     check(
       'v2.9 스냅 빌드 복구: 다시 빌드 → ready · 점 98 · 선 21 · 원 7 · 상태 1줄 복귀',
-      restore.ok === true && restore.state.status === 'ready' && restore.state.points === 98 && restore.state.segs === 21 && restore.state.arcs === 7 && restoreDom === 'v2.11 · 스냅 준비됨 · 점 98 · 선 21 · 원 7',
+      restore.ok === true && restore.state.status === 'ready' && restore.state.points === 98 && restore.state.segs === 21 && restore.state.arcs === 7 && restoreDom === 'v2.12 · 스냅 준비됨 · 점 98 · 선 21 · 원 7',
       JSON.stringify({ status: restore.state.status, p: restore.state.points, dom: restoreDom })
     )
 
@@ -4258,8 +4289,8 @@ print(json.dumps(res))
     })
     await page.screenshot({ path: path.join(DL, 'ttakdomyeon-v29-status-bar.png') })
     check(
-      'v2.9 OCS 미러 블록 UI: 210=(0,0,-1) B_TEE 원 중심 (14500,4250) 스냅 — 초록 ○ 마커 · 라벨 "중심" · 루페 data-snap=center/label=중심 · 상태 1줄 "v2.11 · 스냅 준비됨 · …"',
-      ocsUI.snap === 'center' && ocsUI.hasCircle && ocsUI.label === '중심' && ocsUI.loupeSnap === 'center' && ocsUI.loupeLabel === '중심' && ocsUI.statusState === 'ready' && ocsUI.panelStatusLines === 0 && /^v2\.11 · 스냅 준비됨 · 점 98 · 선 21 · 원 7$/.test(ocsUI.statusLine ?? ''),
+      'v2.9 OCS 미러 블록 UI: 210=(0,0,-1) B_TEE 원 중심 (14500,4250) 스냅 — 초록 ○ 마커 · 라벨 "중심" · 루페 data-snap=center/label=중심 · 상태 1줄 "v2.12 · 스냅 준비됨 · …"',
+      ocsUI.snap === 'center' && ocsUI.hasCircle && ocsUI.label === '중심' && ocsUI.loupeSnap === 'center' && ocsUI.loupeLabel === '중심' && ocsUI.statusState === 'ready' && ocsUI.panelStatusLines === 0 && /^v2\.12 · 스냅 준비됨 · 점 98 · 선 21 · 원 7$/.test(ocsUI.statusLine ?? ''),
       JSON.stringify(ocsUI)
     )
     await page.mouse.up()
@@ -4305,8 +4336,8 @@ print(json.dumps(res))
     await page.waitForTimeout(150)
     const stL = await page.evaluate(() => window.__ttakdomyeon.getSnapState())
     check(
-      'v2.9 큰 원점 스냅 상태 1줄: "v2.11 · 스냅 준비됨 · 점 48 · 선 15 · 원 2" · truncated=false',
-      stL.status === 'ready' && stL.points === 48 && stL.segs === 15 && stL.arcs === 2 && (await page.evaluate(() => window.__ttakdomyeon.getSnapStatusLine())) === 'v2.11 · 스냅 준비됨 · 점 48 · 선 15 · 원 2' && (await page.locator('[data-testid="snap-status-line"]').count()) === 0,
+      'v2.9 큰 원점 스냅 상태 1줄: "v2.12 · 스냅 준비됨 · 점 48 · 선 15 · 원 2" · truncated=false',
+      stL.status === 'ready' && stL.points === 48 && stL.segs === 15 && stL.arcs === 2 && (await page.evaluate(() => window.__ttakdomyeon.getSnapStatusLine())) === 'v2.12 · 스냅 준비됨 · 점 48 · 선 15 · 원 2' && (await page.locator('[data-testid="snap-status-line"]').count()) === 0,
       JSON.stringify({ status: stL.status, points: stL.points, segs: stL.segs, arcs: stL.arcs })
     )
 
@@ -4539,7 +4570,7 @@ print(json.dumps(res))
   }))
   check('v2.10 기록 토글 다시 접힘: aria-expanded=false · measure-list 사라짐', histClosed.expanded === 'false' && histClosed.list === 0, JSON.stringify(histClosed))
 
-  // 설정 창 안 스냅 상태 1줄(v2.11 · 스냅 준비됨 …) + 캡처 — 측정 패널에는 여전히 없음
+  // 설정 창 안 스냅 상태 1줄(v2.12 · 스냅 준비됨 …) + 캡처 — 측정 패널에는 여전히 없음
   await page.locator('[data-testid="header-settings"]').click()
   await page.waitForSelector('[data-testid="settings-modal"]')
   await page.waitForTimeout(200)
@@ -4553,8 +4584,8 @@ print(json.dumps(res))
   await page.locator('[data-testid="settings-modal"] button[aria-label="닫기"]').click()
   await page.waitForSelector('[data-testid="settings-modal"]', { state: 'detached' })
   check(
-    'v2.10 설정 창 안 스냅 상태 1줄: settings-snap-status = "v2.11 · 스냅 준비됨 · 점 98 · 선 21 · 원 7" · data-status=ready · 상세 “블록 정의 5” · 측정 패널 snap-status-line 0개',
-    set210.line === 'v2.11 · 스냅 준비됨 · 점 98 · 선 21 · 원 7' && set210.status === 'ready' && /블록 정의 5/.test(set210.detail ?? '') && set210.panelSnapStatus === 0,
+    'v2.10 설정 창 안 스냅 상태 1줄: settings-snap-status = "v2.12 · 스냅 준비됨 · 점 98 · 선 21 · 원 7" · data-status=ready · 상세 “블록 정의 5” · 측정 패널 snap-status-line 0개',
+    set210.line === 'v2.12 · 스냅 준비됨 · 점 98 · 선 21 · 원 7' && set210.status === 'ready' && /블록 정의 5/.test(set210.detail ?? '') && set210.panelSnapStatus === 0,
     JSON.stringify(set210)
   )
 
@@ -4737,7 +4768,7 @@ print(json.dumps(res))
     await page.waitForTimeout(150)
     const back = await page.evaluate(() => ({ stats: window.__ttakdomyeon.getSnapIndexStats(), line: window.__ttakdomyeon.getSnapStatusLine(), status: window.__ttakdomyeon.getSnapState().status }))
     check(
-      'v2.11 뷰포트 우선 스냅 인덱스: 뒤쪽 구역만 수집 — 점 476 · 선 160 · 원 0 · 최상위 기하 157 · truncated=false · region 이 더미(x 0..19,800) 제외 · 상태 1줄 "v2.11 · 스냅 준비됨 · 점 476 · 선 160 · 원 0"',
+      'v2.11 뷰포트 우선 스냅 인덱스: 뒤쪽 구역만 수집 — 점 476 · 선 160 · 원 0 · 최상위 기하 157 · truncated=false · region 이 더미(x 0..19,800) 제외 · 상태 1줄 "v2.12 · 스냅 준비됨 · 점 476 · 선 160 · 원 0"',
       back.status === 'ready' &&
         back.stats &&
         back.stats.points === 476 &&
@@ -4748,7 +4779,7 @@ print(json.dumps(res))
         back.stats.region &&
         back.stats.region.minX > 100000 &&
         back.stats.region.maxX >= BX + 10000 &&
-        back.line === 'v2.11 · 스냅 준비됨 · 점 476 · 선 160 · 원 0',
+        back.line === 'v2.12 · 스냅 준비됨 · 점 476 · 선 160 · 원 0',
       JSON.stringify({ p: back.stats?.points, s: back.stats?.segs, a: back.stats?.arcs, top: back.stats?.stats?.topLevelEntities, region: back.stats?.region, line: back.line })
     )
 
@@ -4810,13 +4841,13 @@ print(json.dumps(res))
       const s0 = v.CanvasToSceneCoord(0, 0)
       const s1 = v.CanvasToSceneCoord(1, 1)
       const upp = Math.max(Math.abs(s1.x - s0.x), Math.abs(s1.y - s0.y))
-      const tol = upp * 32
+      const tol = upp * 10 // v2.12: 기본 반경 10px (보조 NEAR 는 tol*0.6 = 6px)
       const r = window.__ttakdomyeon.resolvePoint(null, BX + 1000, 6100, tol, false)
       return { upp, tol, r, screenDist: Math.abs(6100 - r.y) / upp }
     }, BX)
     check(
-      'v2.11 최근접(NEAR) 후보 상한 제거: 조밀 수평선 150개(줌 tol≈492)에서 포인터 (501000,6100) → 가장 가까운 선 y=6074.5 정확 포착(예전엔 후보 96개 절단으로 더 먼 선이 잡힘 — 라이브 v2.10 실측 y=6042.5) · 화면 거리 ≤ 32px',
-      nearRes.r && nearRes.r.kind === 'near' && Math.abs(nearRes.r.x - (BX + 1000)) < 1e-3 && Math.abs(nearRes.r.y - 6074.5) < 1e-3 && nearRes.screenDist <= 32,
+      'v2.11 최근접(NEAR) 후보 상한 제거: 조밀 수평선 150개(줌 tol≈492)에서 포인터 (501000,6100) → 가장 가까운 선 y=6074.5 정확 포착(예전엔 후보 96개 절단으로 더 먼 선이 잡힘 — 라이브 v2.10 실측 y=6042.5) · 화면 거리 ≤ 6px(보조 반경 10px×0.6)',
+      nearRes.r && nearRes.r.kind === 'near' && Math.abs(nearRes.r.x - (BX + 1000)) < 1e-3 && Math.abs(nearRes.r.y - 6074.5) < 1e-3 && nearRes.screenDist <= 6,
       JSON.stringify(nearRes)
     )
 
@@ -4851,8 +4882,8 @@ print(json.dumps(res))
     })
     const nearDist = nearUi.screen ? Math.hypot(nearUi.screen.x - (nearPt.x - nearUi.rect.left), nearUi.screen.y - (nearPt.y - nearUi.rect.top)) : 999
     check(
-      'v2.11 루페 십자선 ↔ 최근접 마커 일관성(줌인): live near (501000,6074.5) · 화면 거리 ≤ 32px(약 1.7px) · 마커 transform = 화면 투영 좌표 · 루페 data-snap=near·라벨 "최근접"',
-      !!nearUi.live && nearUi.live.snap === 'near' && Math.abs(nearUi.live.x - (BX + 1000)) < 0.01 && Math.abs(nearUi.live.y - 6074.5) < 0.01 && nearDist <= 32 && nearUi.markerTransform === `translate(${nearUi.screen.x.toFixed(1)}, ${nearUi.screen.y.toFixed(1)})` && nearUi.loupeSnap === 'near' && nearUi.snapLabel === '최근접',
+      'v2.11[v2.12 갱신] 루페 십자선 ↔ 최근접 마커 일관성(줌인): live near (501000,6074.5) · 화면 거리 ≤ 6px(약 1.7px) · 마커 transform = 화면 투영 좌표 · 루페 data-snap=near·라벨 "최근접"',
+      !!nearUi.live && nearUi.live.snap === 'near' && Math.abs(nearUi.live.x - (BX + 1000)) < 0.01 && Math.abs(nearUi.live.y - 6074.5) < 0.01 && nearDist <= 6 && nearUi.markerTransform === `translate(${nearUi.screen.x.toFixed(1)}, ${nearUi.screen.y.toFixed(1)})` && nearUi.loupeSnap === 'near' && nearUi.snapLabel === '최근접',
       JSON.stringify({ nearUi, nearDist })
     )
     await page.mouse.up()
@@ -4860,7 +4891,7 @@ print(json.dumps(res))
     await page.locator('[data-testid="measure-clear"]').click()
     await page.waitForTimeout(120)
 
-    // 줌아웃(폭 100,000) → 자동 재수집 후에도 십자선·마커가 포인터 32px 안 (스냅 결과 화면 거리 일관성)
+    // 줌아웃(폭 100,000) → 자동 재수집 후에도 십자선·마커가 포인터 6px(보조 반경 10px×0.6) 안 (스냅 결과 화면 거리 일관성)
     await setWorldView(page, BX, 3000, 100000)
     await page.waitForFunction(
       (BX) => {
@@ -4890,8 +4921,8 @@ print(json.dumps(res))
     })
     const zoomDist = zoomUi.screen ? Math.hypot(zoomUi.screen.x - (zoomPt.x - zoomUi.rect.left), zoomUi.screen.y - (zoomPt.y - zoomUi.rect.top)) : 999
     check(
-      'v2.11 줌아웃(폭 100,000) 십자선·마커 일관성: 뷰 영역 자동 재수집 뒤에도 live mid (500000,6074.5) · 포인터에서 화면 거리 ≤ 32px(약 12.8px) · 루페 data-snap=mid',
-      zoomUi.loupeSnap === 'mid' && !!zoomUi.live && zoomUi.live.snap === 'mid' && Math.abs(zoomUi.live.x - BX) < 0.01 && Math.abs(zoomUi.live.y - 6074.5) < 0.01 && zoomDist <= 32,
+      'v2.11[v2.12 갱신] 줌아웃(폭 100,000) 십자선·마커 일관성: 뷰 영역 자동 재수집 뒤에도 live near (501000,6074.5) — 포인터 바로 아래 선(화면 거리 ≈0.3px ≤ 6px) · 루페 data-snap=near (v2.11 32px 때는 12.8px 옆 열 중간점 mid 로 끌려감)',
+      zoomUi.loupeSnap === 'near' && !!zoomUi.live && zoomUi.live.snap === 'near' && Math.abs(zoomUi.live.x - (BX + 1000)) < 0.01 && Math.abs(zoomUi.live.y - 6074.5) < 0.01 && zoomDist <= 6,
       JSON.stringify({ zoomUi, zoomDist })
     )
     await page.mouse.up()
@@ -4977,6 +5008,419 @@ print(json.dumps(res))
     await page.mouse.up()
     await ctx.close()
   }
+}
+
+// ===========================================================================
+// 4.16) v2.12 — 스냅 자력 축소(32→14px) · 허공 자유점 · 보조 스냅 좁은 반경(0.6×) · 설정 창 약/보통/강
+//        · 얇은 선(굵은 폴리라인 헤어라인 보정, 기본 ON) — 익명 픽스처 v212-display.dxf
+// ===========================================================================
+{
+  const isHit = (h, x, y, kind) => !!h && Math.abs(h.x - x) < 1e-6 && Math.abs(h.y - y) < 1e-6 && (h.kind ?? h.snap) === kind
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 })
+  const page = await ctx.newPage()
+  wire(page, bucket, 'v212-display')
+  await page.goto(BASE, { waitUntil: 'load' })
+  await page.waitForSelector('[data-testid="empty-state"]', { timeout: 20000 })
+  await page.locator('[data-testid="file-input"]').setInputFiles(path.join(FIX, 'v212-display.dxf'))
+  await waitLoaded(page)
+
+  const meta212 = await page.evaluate(() => window.__ttakdomyeon.getMeta())
+  check(
+    'v2.12 픽스처 로드(v212-display.dxf): 엔티티 18 · 문자 0 · 경고 없음 — 익명 빨간 트러스(LWPOLYLINE 상수폭 80/60/50·가변폭 300→30) + lineweight(370) 큰 LINE 2개 + 스냅 시험 도형',
+    meta212 && meta212.fileName === 'v212-display.dxf' && meta212.entityCount === 18 && meta212.textCount === 0 && (meta212.warnings?.length ?? 0) === 0,
+    JSON.stringify({ ent: meta212?.entityCount, txt: meta212?.textCount, warn: meta212?.warnings })
+  )
+
+  // ---- (A) 기본값: 스냅 자력 보통(14px) · 얇은 선 ON --------------------------------
+  const defaults212 = await page.evaluate(() => ({
+    radius: window.__ttakdomyeon.getSnapRadiusPx(),
+    strength: window.__ttakdomyeon.getSnapStrength(),
+    thin: window.__ttakdomyeon.getThinLines(),
+    lsStrength: localStorage.getItem('ttakdomyeon.snapStrength'),
+    lsThin: localStorage.getItem('ttakdomyeon.thinLines'),
+  }))
+  check(
+    'v2.12 기본값: 스냅 반경 10 CSS px(보통·normal — v2.11 32px · 사용자 확정 "6 10 18 좋다") · 얇은 선 ON · 저장값 없음(기본 사용)',
+    defaults212.radius === 10 && defaults212.strength === 'normal' && defaults212.thin === true && defaults212.lsStrength === null && defaults212.lsThin === null,
+    JSON.stringify(defaults212)
+  )
+
+  const readScene212 = () =>
+    page.evaluate(() => {
+      const v = window.__ttakdomyeon.getViewer()
+      const out = []
+      v.GetScene().traverse((obj) => {
+        const g = obj.geometry
+        if (!g || !g.attributes || !g.attributes.position) return
+        out.push({
+          kind: obj.isMesh ? 'mesh' : obj.isLineSegments ? 'lines' : obj.isPoints ? 'points' : 'other',
+          layer: obj._dxfViewerLayer?.name ?? null,
+          ribbon: obj._dxfViewerRibbon ?? 0,
+          visible: !!obj.visible,
+          count: g.attributes.position.count,
+          color: obj.material?.uniforms?.color?.value?.getHexString?.() ?? null,
+        })
+      })
+      return out
+    })
+  const scene212 = await readScene212()
+  const ribbon212 = scene212.find((o) => o.layer === 'V212-RED' && o.ribbon === 1)
+  const thinObj212 = scene212.find((o) => o.layer === 'V212-RED' && o.ribbon === 2)
+  check(
+    'v2.12 얇은 선 ON(기본): 빨간 트러스 폴리라인 폭 리본(ribbon=1 TRIANGLES mesh)은 숨김 · 헤어라인 중심선(ribbon=2)은 표시 · 색은 그대로 ff0000(과도한 색 변경 0)',
+    !!ribbon212 && ribbon212.kind === 'mesh' && ribbon212.ribbon === 1 && ribbon212.visible === false && ribbon212.color === 'ff0000' &&
+      !!thinObj212 && thinObj212.ribbon === 2 && thinObj212.visible === true && thinObj212.color === 'ff0000',
+    JSON.stringify({ ribbon: ribbon212, thin: thinObj212 })
+  )
+  const lwLines212 = scene212.filter((o) => o.layer === 'V212-RED' && o.ribbon === 0 && o.kind === 'lines')
+  check(
+    'v2.12 선 굵기(lineweight 370=211·50) LINE 2개는 리본이 아니라 헤어라인 선 그대로(ribbon=0 · 항상 표시) — 뷰어는 370 미지원, 굵은 선은 폴리라인 폭 리본뿐',
+    lwLines212.length === 1 && lwLines212[0].visible === true && lwLines212[0].count === 4 && lwLines212[0].color === 'ff0000',
+    JSON.stringify(lwLines212)
+  )
+
+  // ---- (B) 빨간 트러스 얇은 선 ON/OFF 픽셀 비교 (하현 y=0, x=1800 깨끗한 단면) ---------
+  await setWorldView(page, 4000, -1000, 9600)
+  const geom212 = await page.evaluate(() => {
+    const v = window.__ttakdomyeon.getViewer()
+    const o = v.GetOrigin()
+    const rect = v.GetCanvas().getBoundingClientRect()
+    const s0 = v.CanvasToSceneCoord(0, 0)
+    const s1 = v.CanvasToSceneCoord(1, 1)
+    const P = (x, y) => {
+      const c = v.SceneToCanvasCoord(x - o.x, y - o.y)
+      return { x: rect.left + c.x, y: rect.top + c.y, cx: c.x, cy: c.y }
+    }
+    return {
+      upp: Math.max(Math.abs(s1.x - s0.x), Math.abs(s1.y - s0.y)),
+      canvas: { w: rect.width, h: rect.height },
+      pChord: P(1800, 0),
+      pEnd: P(2000, -3600),
+      pNear: P(1500, -2000),
+      pCross: P(3500, -3600),
+      pCenter: P(1000, -3200),
+      pDiag: P(6300, -3300),
+    }
+  })
+  const upp212 = geom212.upp
+  const analyzeTruss = (file) =>
+    runPyJson(
+      `
+import json,sys
+import numpy as np
+from PIL import Image
+p=json.load(sys.stdin)
+im=np.asarray(Image.open(p['file']).convert('RGB')).astype(np.int32)
+r,g,b=im[...,0],im[...,1],im[...,2]
+red=(r>150)&(g<100)&(b<100)
+xc=int(round(p['x'])); yc=int(round(p['y']))
+col=red[max(0,yc-25):yc+25, max(0,xc-1):xc+2].any(axis=1)
+print(json.dumps({'thicknessPx':int(col.sum()),'totalRed':int(red.sum()),'w':int(im.shape[1]),'h':int(im.shape[0])}))
+`,
+      { file, x: geom212.pChord.cx, y: geom212.pChord.cy }
+    )
+
+  const fileOn = await shotViewerCanvas(page, 'v212-thin-on.png')
+  fs.copyFileSync(fileOn, path.join(DL, 'ttakdomyeon-v212-thin-on.png'))
+  const resOn = analyzeTruss(fileOn)
+  check(
+    'v2.12 얇은 선 ON(기본) 픽셀: 빨간 하현(폭 80 도면단위 = 10.7px)이 헤어라인 두께 ≤ 2px 로 얇아짐 (캡처 ttakdomyeon-v212-thin-on.png)',
+    resOn.thicknessPx >= 1 && resOn.thicknessPx <= 2 && resOn.totalRed > 1000,
+    JSON.stringify({ ...resOn, upp: Number(upp212.toFixed(3)) })
+  )
+
+  // ---- (C) 설정 창 UI: 스냅 자력 3단계(약/보통/강) + 얇은 선 토글 (설정 창 안에만) --------
+  await page.locator('[data-testid="header-settings"]').click()
+  await page.waitForSelector('[data-testid="settings-modal"]')
+  const settings212 = await page.evaluate(() => {
+    const modal = document.querySelector('[data-testid="settings-modal"]')
+    const panel = document.querySelector('[data-testid="measure-panel"]')
+    const btn = (id) => modal?.querySelector(`[data-testid="${id}"]`)
+    const radio = (id) => {
+      const el = btn(id)
+      return el ? { text: el.textContent.replace(/\s+/g, ' ').trim(), checked: el.getAttribute('aria-checked') === 'true', cls: el.className } : null
+    }
+    const thin = btn('thin-lines-toggle')
+    return {
+      groupInSettings: modal ? modal.querySelectorAll('[data-testid="snap-strength-group"]').length : 0,
+      groupInPanel: panel ? panel.querySelectorAll('[data-testid="snap-strength-group"]').length : 0,
+      thinInSettings: modal ? modal.querySelectorAll('[data-testid="thin-lines-toggle"]').length : 0,
+      thinInPanel: panel ? panel.querySelectorAll('[data-testid="thin-lines-toggle"]').length : 0,
+      low: radio('snap-strength-low'),
+      normal: radio('snap-strength-normal'),
+      high: radio('snap-strength-high'),
+      thinChecked: thin ? thin.checked : null,
+      note: (modal?.querySelector('[data-testid="settings-snap-note"]')?.textContent ?? '').replace(/\s+/g, ' ').trim(),
+      orthoStill: modal ? modal.querySelectorAll('[data-testid="ortho-toggle"]').length : 0,
+    }
+  })
+  check(
+    'v2.12 설정 창: 스냅 자력 3단계(약 6px / 보통 10px / 강 18px) 라디오 + 얇은 선 토글(기본 ON)이 설정 모달 안에만 있고 메인 측정 패널에는 없음 · ORTHO 토글 유지',
+    settings212.groupInSettings === 1 && settings212.groupInPanel === 0 && settings212.thinInSettings === 1 && settings212.thinInPanel === 0 && settings212.orthoStill === 1 &&
+      settings212.low?.text === '약 6px' && settings212.normal?.text === '보통 10px' && settings212.high?.text === '강 18px' &&
+      settings212.normal?.checked === true && settings212.low?.checked === false && settings212.high?.checked === false && settings212.thinChecked === true,
+    JSON.stringify(settings212)
+  )
+  check(
+    'v2.12 설정 창 스냅 안내: 현재 반경 10px · 보조 스냅 60% 표기 (v2.8 "32px" 표기 대체)',
+    /포인터 10px 안에서 자동 포착/.test(settings212.note) && /보조 스냅\(수직·최근접\)은 그 60%/.test(settings212.note) && !/32px/.test(settings212.note),
+    settings212.note
+  )
+  await page.waitForTimeout(200)
+  await page.screenshot({ path: path.join(DL, 'ttakdomyeon-v212-settings.png') })
+
+  // 얇은 선 OFF 토글 → 리본 표시 · 헤어라인 숨김 · 픽셀 두께 증가
+  await page.locator('[data-testid="thin-lines-switch"]').click()
+  await page.waitForTimeout(200)
+  const thinOffState = await page.evaluate(() => ({ thin: window.__ttakdomyeon.getThinLines(), ls: localStorage.getItem('ttakdomyeon.thinLines'), checked: document.querySelector('[data-testid="thin-lines-toggle"]').checked }))
+  await page.locator('[data-testid="settings-modal"] button[aria-label="닫기"]').click()
+  await page.waitForSelector('[data-testid="settings-modal"]', { state: 'detached' })
+  await page.waitForTimeout(180)
+  const sceneOff212 = await readScene212()
+  const ribbonOff212 = sceneOff212.find((o) => o.layer === 'V212-RED' && o.ribbon === 1)
+  const thinOff212 = sceneOff212.find((o) => o.layer === 'V212-RED' && o.ribbon === 2)
+  const fileOff = await shotViewerCanvas(page, 'v212-thin-off.png')
+  fs.copyFileSync(fileOff, path.join(DL, 'ttakdomyeon-v212-thin-off.png'))
+  const resOff = analyzeTruss(fileOff)
+  check(
+    'v2.12 설정에서 얇은 선 OFF: localStorage ttakdomyeon.thinLines=0 · 체크 해제 · 리본(ribbon=1) 표시·헤어라인(ribbon=2) 숨김 · 하현 두께 ≥ 8px(실측 10px)·빨간 픽셀 ≥ ON의 4배 (캡처 ttakdomyeon-v212-thin-off.png)',
+    thinOffState.thin === false && thinOffState.ls === '0' && thinOffState.checked === false &&
+      ribbonOff212?.visible === true && thinOff212?.visible === false &&
+      resOff.thicknessPx >= 8 && resOff.thicknessPx <= 14 && resOff.totalRed > resOn.totalRed * 4,
+    JSON.stringify({ state: thinOffState, ribbon: ribbonOff212, thin: thinOff212, on: resOn, off: resOff })
+  )
+
+  // 다시 ON → 원상 복귀
+  await page.locator('[data-testid="header-settings"]').click()
+  await page.waitForSelector('[data-testid="settings-modal"]')
+  await page.locator('[data-testid="thin-lines-switch"]').click()
+  await page.waitForTimeout(180)
+  const thinOnState = await page.evaluate(() => ({ thin: window.__ttakdomyeon.getThinLines(), ls: localStorage.getItem('ttakdomyeon.thinLines'), checked: document.querySelector('[data-testid="thin-lines-toggle"]').checked }))
+  await page.locator('[data-testid="settings-modal"] button[aria-label="닫기"]').click()
+  await page.waitForSelector('[data-testid="settings-modal"]', { state: 'detached' })
+  await page.waitForTimeout(150)
+  const sceneOnAgain = await readScene212()
+  check(
+    'v2.12 얇은 선 다시 ON: localStorage=1 · 체크 · 리본 숨김·헤어라인 표시로 복귀 (재로드 없이 즉시)',
+    thinOnState.thin === true && thinOnState.ls === '1' && thinOnState.checked === true &&
+      sceneOnAgain.find((o) => o.layer === 'V212-RED' && o.ribbon === 1)?.visible === false &&
+      sceneOnAgain.find((o) => o.layer === 'V212-RED' && o.ribbon === 2)?.visible === true,
+    JSON.stringify({ state: thinOnState })
+  )
+
+  // ---- (D) 스냅 반경 14px · 허공 자유점 · 보조 스냅 좁은 반경 --------------------------
+  await page.locator('[data-testid="btn-measure"]').click()
+  await page.waitForSelector('[data-testid="measure-panel"]')
+  await page.waitForFunction(() => window.__ttakdomyeon.getIndexState().snap === true, null, { timeout: 60000 })
+  await page.waitForFunction(() => window.__ttakdomyeon.getSnapState().status !== 'building', null, { timeout: 8000 })
+  await page.waitForTimeout(180)
+  const stats212 = await page.evaluate(() => window.__ttakdomyeon.getSnapIndexStats())
+  check(
+    'v2.12 스냅 인덱스(v212-display): 점 56 · 선 17 · 원 1 · truncated=false',
+    stats212 && stats212.points === 56 && stats212.segs === 17 && stats212.arcs === 1 && stats212.truncated === false,
+    JSON.stringify({ p: stats212?.points, s: stats212?.segs, a: stats212?.arcs })
+  )
+
+  const snapRes212 = await page.evaluate(
+    ([upp]) => {
+      const R = window.__ttakdomyeon.resolvePoint
+      const tol = upp * 10
+      return {
+        endExact: R(null, 2000, -3600, tol, false),
+        end9: R(null, 2000, -3600 + 9 * upp, tol, false),
+        end11: R(null, 2000, -3600 + 11 * upp, tol, false),
+        end16: R(null, 2000, -3600 + 16 * upp, tol, false),
+        end20: R(null, 2000, -3600 + 20 * upp, tol, false),
+        /* v2.11(32px) 대조: 같은 16px 허공이 32px 반경이면 끝점으로 끌려갔다 */
+        old32_16: R(null, 2000, -3600 + 16 * upp, upp * 32, false),
+        cross: R(null, 3500, -3600, tol, false),
+        cross9: R(null, 3500, -3600 - 9 * upp, tol, false),
+        center: R(null, 1000, -3200, tol, false),
+        near5: R(null, 1500, -2000 + 5 * upp, tol, false),
+        near7: R(null, 1500, -2000 + 7 * upp, tol, false),
+        near10: R(null, 1500, -2000 + 10 * upp, tol, false),
+        near25: R(null, 1500, -2000 + 25 * upp, tol, false),
+        perp: R({ x: 6000, y: -3000 }, 6320, -3285, tol, false),
+      }
+    },
+    [upp212]
+  )
+  check(
+    'v2.12 10px 기본 스냅: 끝점에서 9px 위는 끝점(□) · 11px·16px·20px 위는 자유점(free) · v2.11 32px 반경이면 16px 도 끝점으로 끌려갔음(대조)',
+    isHit(snapRes212.endExact, 2000, -3600, 'end') &&
+      isHit(snapRes212.end9, 2000, -3600, 'end') &&
+      snapRes212.end11?.kind === 'free' && snapRes212.end16?.kind === 'free' && snapRes212.end20?.kind === 'free' &&
+      isHit(snapRes212.old32_16, 2000, -3600, 'end'),
+    JSON.stringify({ end9: snapRes212.end9, end11: snapRes212.end11, end16: snapRes212.end16, end20: snapRes212.end20, old32_16: snapRes212.old32_16 })
+  )
+  check(
+    'v2.12 교차점(⊗) (3500,-3600) · 중심(○) (1000,-3200) 정확 포착 · 교차점 9px 아래도 교차점(그 아래 CROSS-V 중간점보다 가까움)',
+    isHit(snapRes212.cross, 3500, -3600, 'intersection') && isHit(snapRes212.cross9, 3500, -3600, 'intersection') && isHit(snapRes212.center, 1000, -3200, 'center'),
+    JSON.stringify({ cross: snapRes212.cross, cross9: snapRes212.cross9, center: snapRes212.center })
+  )
+  check(
+    'v2.12 보조 스냅 좁은 반경(tol×0.6 = 6px): H_LINE 위 5px 는 최근접(◇) · 7px·10px·25px 는 자유점(free) · p1(6000,-3000)에서 45° DIAG 수직발 ⊥ (6300,-3300)',
+    isHit(snapRes212.near5, 1500, -2000, 'near') && snapRes212.near7?.kind === 'free' && snapRes212.near10?.kind === 'free' && snapRes212.near25?.kind === 'free' && isHit(snapRes212.perp, 6300, -3300, 'perp'),
+    JSON.stringify({ near5: snapRes212.near5, near7: snapRes212.near7, near10: snapRes212.near10, near25: snapRes212.near25, perp: snapRes212.perp })
+  )
+
+  // ---- (E) UI: 16px+ 허공은 자유점(+) · 13px 는 끝점 스냅 -----------------------------
+  const readUI212 = () =>
+    page.evaluate(() => {
+      const mk = document.querySelector('[data-testid="live-snap-marker"]')
+      const lb = document.querySelector('[data-testid="live-snap-label"]')
+      const lp = document.querySelector('[data-testid="measure-loupe"]')
+      const st = window.__ttakdomyeon.getMeasureState()
+      return {
+        snap: mk?.dataset.snap ?? null,
+        label: lb?.textContent?.trim() ?? null,
+        loupe: lp?.dataset.active ?? null,
+        loupeSnap: lp?.dataset.snap ?? null,
+        live: st.live?.b ?? null,
+        pending: st.pending,
+        n: st.measurements.length,
+      }
+    })
+  const pt212 = (wx, wy) =>
+    page.evaluate(
+      ([wx, wy]) => {
+        const v = window.__ttakdomyeon.getViewer()
+        const o = v.GetOrigin()
+        const rect = v.GetCanvas().getBoundingClientRect()
+        const c = v.SceneToCanvasCoord(wx - o.x, wy - o.y)
+        return { x: rect.left + c.x, y: rect.top + c.y }
+      },
+      [wx, wy]
+    )
+  /* v2.12: UI 포인터 자리는 화면 중앙이면서 아래쪽에 다른 선이 없는 빨간 트러스 끝점 (1200,0) 아래쪽 — 16px/13px 아래 */
+  const pEnd16 = await pt212(1200, -16 * upp212)
+  await page.mouse.move(pEnd16.x, pEnd16.y)
+  await page.mouse.down()
+  await page.waitForTimeout(260)
+  const freeUI = await readUI212()
+  await page.screenshot({ path: path.join(DL, 'ttakdomyeon-v212-free-point.png') })
+  check(
+    'v2.12 UI 16px 허공 자유점: 끝점 (1200,0) 16px 아래 포인터 → 초록 마커 없음(+) data-snap=free · 라벨 "자유점" 없음(자유점 태그 미표시) · 루페 활성 · live 가 포인터 자리 (1200,-120) 자유점 (캡처 ttakdomyeon-v212-free-point.png)',
+    freeUI.snap === 'free' && freeUI.loupe === '1' && freeUI.loupeSnap === 'free' &&
+      freeUI.live && freeUI.live.snap === 'free' && Math.abs(freeUI.live.x - 1200) < 1e-2 && Math.abs(freeUI.live.y - (-16 * upp212)) < 1e-2 && freeUI.label === null,
+    JSON.stringify({ ...freeUI, pointer: pEnd16 })
+  )
+  await page.mouse.up()
+  await page.waitForTimeout(220)
+  const freePending = await page.evaluate(() => window.__ttakdomyeon.getMeasureState().pending)
+  check(
+    'v2.12 UI 16px 허공 자유점 확정: 손을 떼면 pending = 자유점 free (1200,-120) — 32px 자력이면 끝점으로 끌려가던 자리',
+    freePending && freePending.snap === 'free' && Math.abs(freePending.x - 1200) < 1e-2 && Math.abs(freePending.y - (-16 * upp212)) < 1e-2,
+    JSON.stringify(freePending)
+  )
+  await page.locator('[data-testid="measure-clear"]').click()
+  await page.waitForTimeout(150)
+
+  const pEnd9 = await pt212(1200, -9 * upp212)
+  await page.mouse.move(pEnd9.x, pEnd9.y)
+  await page.mouse.down()
+  await page.waitForTimeout(260)
+  const endUI = await readUI212()
+  check(
+    'v2.12 UI 9px 스냅: 끝점 (1200,0) 9px 아래 포인터 → 끝점(□) 스냅 · data-snap=end · 라벨 "끝점" · 루페 data-snap=end · live=(1200,0)',
+    endUI.snap === 'end' && endUI.label === '끝점' && endUI.loupeSnap === 'end' && endUI.live && endUI.live.snap === 'end' && isHit(endUI.live, 1200, 0, 'end'),
+    JSON.stringify(endUI)
+  )
+  await page.mouse.up()
+  await page.waitForTimeout(200)
+  const endPending = await page.evaluate(() => window.__ttakdomyeon.getMeasureState().pending)
+  check('v2.12 UI 9px 스냅 확정: pending = 끝점 (1200,0) end', isHit(endPending, 1200, 0, 'end'), JSON.stringify(endPending))
+  await page.locator('[data-testid="measure-clear"]').click()
+  await page.waitForTimeout(150)
+
+  // ---- (F) 설정 창 스냅 자력 약(10px) / 강(24px) + localStorage 유지 ------------------
+  await page.locator('[data-testid="header-settings"]').click()
+  await page.waitForSelector('[data-testid="settings-modal"]')
+  await page.locator('[data-testid="snap-strength-low"]').click()
+  await page.waitForTimeout(150)
+  const lowState = await page.evaluate(() => ({
+    radius: window.__ttakdomyeon.getSnapRadiusPx(),
+    strength: window.__ttakdomyeon.getSnapStrength(),
+    ls: localStorage.getItem('ttakdomyeon.snapStrength'),
+    checked: document.querySelector('[data-testid="snap-strength-low"]').getAttribute('aria-checked'),
+    note: (document.querySelector('[data-testid="settings-snap-note"]')?.textContent ?? '').replace(/\s+/g, ' ').trim(),
+  }))
+  await page.locator('[data-testid="settings-modal"] button[aria-label="닫기"]').click()
+  await page.waitForSelector('[data-testid="settings-modal"]', { state: 'detached' })
+  const lowRes = await page.evaluate(
+    ([upp]) => {
+      const R = window.__ttakdomyeon.resolvePoint
+      const tol = upp * 6
+      return { end5: R(null, 2000, -3600 + 5 * upp, tol, false), end7: R(null, 2000, -3600 + 7 * upp, tol, false), end9: R(null, 2000, -3600 + 9 * upp, tol, false) }
+    },
+    [upp212]
+  )
+  check(
+    'v2.12 설정 약(6px): aria-checked · localStorage ttakdomyeon.snapStrength=low · 반경 6px · 안내 "포인터 6px" · 끝점 5px 스냅 / 7px·9px 자유점',
+    lowState.radius === 6 && lowState.strength === 'low' && lowState.ls === 'low' && lowState.checked === 'true' && /포인터 6px 안에서 자동 포착/.test(lowState.note) &&
+      isHit(lowRes.end5, 2000, -3600, 'end') && lowRes.end7?.kind === 'free' && lowRes.end9?.kind === 'free',
+    JSON.stringify({ lowState, lowRes })
+  )
+
+  await page.locator('[data-testid="header-settings"]').click()
+  await page.waitForSelector('[data-testid="settings-modal"]')
+  await page.locator('[data-testid="snap-strength-high"]').click()
+  await page.waitForTimeout(150)
+  const highState = await page.evaluate(() => ({
+    radius: window.__ttakdomyeon.getSnapRadiusPx(),
+    strength: window.__ttakdomyeon.getSnapStrength(),
+    ls: localStorage.getItem('ttakdomyeon.snapStrength'),
+    checked: document.querySelector('[data-testid="snap-strength-high"]').getAttribute('aria-checked'),
+    normalChecked: document.querySelector('[data-testid="snap-strength-normal"]').getAttribute('aria-checked'),
+    note: (document.querySelector('[data-testid="settings-snap-note"]')?.textContent ?? '').replace(/\s+/g, ' ').trim(),
+  }))
+  await page.locator('[data-testid="settings-modal"] button[aria-label="닫기"]').click()
+  await page.waitForSelector('[data-testid="settings-modal"]', { state: 'detached' })
+  const highRes = await page.evaluate(
+    ([upp]) => {
+      const R = window.__ttakdomyeon.resolvePoint
+      const tol = upp * 18
+      return { end15: R(null, 2000, -3600 + 15 * upp, tol, false), end19: R(null, 2000, -3600 + 19 * upp, tol, false) }
+    },
+    [upp212]
+  )
+  check(
+    'v2.12 설정 강(18px): localStorage=high · 반경 18px · 보통 해제 · 안내 "포인터 18px" · 끝점 15px 스냅 / 19px 자유점 (10px 기본이면 15px 는 자유점)',
+    highState.radius === 18 && highState.strength === 'high' && highState.ls === 'high' && highState.checked === 'true' && highState.normalChecked === 'false' && /포인터 18px 안에서 자동 포착/.test(highState.note) &&
+      isHit(highRes.end15, 2000, -3600, 'end') && highRes.end19?.kind === 'free',
+    JSON.stringify({ highState, highRes })
+  )
+
+  // 새로고침(재방문) 후에도 localStorage 선택 유지: 강 24px → 보통 14px
+  await page.reload({ waitUntil: 'load' })
+  await page.waitForSelector('[data-testid="empty-state"]', { timeout: 20000 })
+  const afterReloadHigh = await page.evaluate(() => ({ radius: window.__ttakdomyeon.getSnapRadiusPx(), strength: window.__ttakdomyeon.getSnapStrength(), ls: localStorage.getItem('ttakdomyeon.snapStrength') }))
+  await page.locator('[data-testid="header-settings"]').click()
+  await page.waitForSelector('[data-testid="settings-modal"]')
+  const highUiAfterReload = await page.evaluate(() => ({
+    high: document.querySelector('[data-testid="snap-strength-high"]')?.getAttribute('aria-checked'),
+    normal: document.querySelector('[data-testid="snap-strength-normal"]')?.getAttribute('aria-checked'),
+    note: (document.querySelector('[data-testid="settings-snap-note"]')?.textContent ?? '').replace(/\s+/g, ' ').trim(),
+    window: window.__ttakdomyeon,
+  }))
+  await page.locator('[data-testid="snap-strength-normal"]').click()
+  await page.waitForTimeout(150)
+  const backNormal = await page.evaluate(() => ({ radius: window.__ttakdomyeon.getSnapRadiusPx(), strength: window.__ttakdomyeon.getSnapStrength(), ls: localStorage.getItem('ttakdomyeon.snapStrength'), normal: document.querySelector('[data-testid="snap-strength-normal"]').getAttribute('aria-checked'), high: document.querySelector('[data-testid="snap-strength-high"]').getAttribute('aria-checked') }))
+  await page.locator('[data-testid="settings-modal"] button[aria-label="닫기"]').click()
+  await page.waitForSelector('[data-testid="settings-modal"]', { state: 'detached' })
+  await page.reload({ waitUntil: 'load' })
+  await page.waitForSelector('[data-testid="empty-state"]', { timeout: 20000 })
+  const afterReloadNormal = await page.evaluate(() => ({ radius: window.__ttakdomyeon.getSnapRadiusPx(), strength: window.__ttakdomyeon.getSnapStrength(), thin: window.__ttakdomyeon.getThinLines(), ls: localStorage.getItem('ttakdomyeon.snapStrength'), lsThin: localStorage.getItem('ttakdomyeon.thinLines') }))
+  check(
+    'v2.12 localStorage 유지(새로고침): 강(high·18px) 선택 → 재방문 후에도 high·18px·설정 창 "강 18px" 체크·안내 18px → 보통(normal) 선택·재방문 → normal·10px·안내 10px · 얇은 선 ON 유지',
+    afterReloadHigh.strength === 'high' && afterReloadHigh.radius === 18 && afterReloadHigh.ls === 'high' &&
+      highUiAfterReload.high === 'true' && highUiAfterReload.normal === 'false' && /포인터 18px 안에서 자동 포착/.test(highUiAfterReload.note) &&
+      backNormal.strength === 'normal' && backNormal.radius === 10 && backNormal.ls === 'normal' && backNormal.normal === 'true' && backNormal.high === 'false' &&
+      afterReloadNormal.strength === 'normal' && afterReloadNormal.radius === 10 && afterReloadNormal.ls === 'normal' && afterReloadNormal.thin === true && afterReloadNormal.lsThin === '1',
+    JSON.stringify({ afterReloadHigh, highUiAfterReload: { ...highUiAfterReload, window: undefined }, backNormal, afterReloadNormal })
+  )
+
+  await ctx.close()
 }
 
 // ===========================================================================

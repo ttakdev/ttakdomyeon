@@ -17,8 +17,26 @@ export const K_INTER = 3
 export const K_PERP = 4
 export const K_NEAR = 5
 
-/** 화면 기준 OSNAP 자동 스냅 반경(CSS px) — v2.8 모바일 자석감 강화로 20 → 32 */
-export const SNAP_RADIUS_PX = 32
+/** v2.12 스냅 자력(민감도) 3단계 — 설정 창의 약 / 보통 / 강 (CSS px) */
+export type SnapStrength = 'low' | 'normal' | 'high'
+export const SNAP_STRENGTH_PX: Record<SnapStrength, number> = { low: 6, normal: 10, high: 18 }
+/** 기본 스냅 자력 = 보통(10 CSS px) — v2.12: 32 → 10 (사용자 확정 "6 10 18 좋다": 밀도 높은 도면에서 32px 자력이 허공까지 끌어당김) */
+export const SNAP_RADIUS_PX = SNAP_STRENGTH_PX.normal
+/** v2.12: 보조 스냅(PERP·NEAR) 허용 반경 배율 — 주 스냅보다 좁게(보통 10px → 6px) */
+export const AUX_SNAP_RADIUS_SCALE = 0.6
+/** 스냅 자력 선택 저장 키 (localStorage: 'low' | 'normal' | 'high') */
+export const SNAP_STRENGTH_STORAGE_KEY = 'ttakdomyeon.snapStrength'
+
+/** 저장값을 스냅 자력 선택으로 (알 수 없으면 기본 'normal') */
+export function parseSnapStrength(v: unknown): SnapStrength {
+  return v === 'low' || v === 'normal' || v === 'high' ? v : 'normal'
+}
+
+/** 스냅 자력 선택 → 반경(CSS px) */
+export function snapStrengthRadiusPx(s: SnapStrength): number {
+  return SNAP_STRENGTH_PX[s] ?? SNAP_RADIUS_PX
+}
+
 /** 직교(ORTHO) 자동 고정 허용 각도(±도) */
 export const ORTHO_TOLERANCE_DEG = 5
 /** 직교 고정 시 축 바로 위에 있는 것으로 볼 수직 여유(CSS px) */
@@ -637,7 +655,8 @@ export function findAxisSnap(
   axis: 'h' | 'v',
   projX: number,
   projY: number,
-  tol: number
+  tol: number,
+  radiusPx: number = SNAP_RADIUS_PX
 ): SnapHit | null {
   if (!snap) return null
   let bestD = tol + 1e-9
@@ -653,7 +672,7 @@ export function findAxisSnap(
     }
   }
   const axisVal = axis === 'h' ? p1.y : p1.x
-  const perpTol = Math.max(tol * (ORTHO_PERP_PX / SNAP_RADIUS_PX), 1e-9)
+  const perpTol = Math.max(tol * (ORTHO_PERP_PX / Math.max(1e-9, radiusPx)), 1e-9)
   const lo = (axis === 'h' ? projX : projY) - tol
   const hi = (axis === 'h' ? projX : projY) + tol
   const box = axis === 'h' ? [lo, axisVal - perpTol, hi, axisVal + perpTol] : [axisVal - perpTol, lo, axisVal + perpTol, hi]
@@ -812,11 +831,14 @@ export function resolveMeasurePoint(
   x: number,
   y: number,
   tol: number,
-  orthoOn: boolean
+  orthoOn: boolean,
+  radiusPx: number = SNAP_RADIUS_PX
 ): OrthoSnapResult {
   const hit = snap ? findNearestSnap(snap, hidden, x, y, tol) : null
   // v2.8: 끝점/교차점/중점/중심이 없으면 수직발(PERP) → 최근접점(NEAR) 보조 스냅
-  const aux = !hit && snap ? findAuxSnap(snap, hidden, x, y, tol, p1) : null
+  // v2.12: 보조 스냅(PERP/NEAR)은 주 스냅보다 좁은 반경(tol * 0.6) — 빈 공간 근처 선에 억지로 끌리지 않고
+  //        주 스냅 반경 밖(16px+ 허공 등)은 자연스럽게 자유점(free)으로 찍힌다
+  const aux = !hit && snap ? findAuxSnap(snap, hidden, x, y, tol * AUX_SNAP_RADIUS_SCALE, p1) : null
   const eff = hit ?? aux
   const base: OrthoSnapResult = eff ? { x: eff.x, y: eff.y, kind: eff.kind, orthoLocked: false, axis: null } : { x, y, kind: 'free', orthoLocked: false, axis: null }
   if (!p1 || !orthoOn) return base
@@ -838,7 +860,7 @@ export function resolveMeasurePoint(
   if (bestDiff > ORTHO_TOLERANCE_DEG + 1e-9) return base
   const projX = bestAxis === 'h' ? x : p1.x
   const projY = bestAxis === 'h' ? p1.y : y
-  const axisHit = snap ? findAxisSnap(snap, hidden, p1, bestAxis, projX, projY, tol) : null
+  const axisHit = snap ? findAxisSnap(snap, hidden, p1, bestAxis, projX, projY, tol, radiusPx) : null
   if (axisHit) return { x: axisHit.x, y: axisHit.y, kind: axisHit.kind, orthoLocked: true, axis: bestAxis }
   return { x: projX, y: projY, kind: 'free', orthoLocked: true, axis: bestAxis }
 }

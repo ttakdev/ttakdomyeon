@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import type { DxfViewer } from 'dxf-viewer'
 import type { LiveState, MeasurePoint, Measurement, Point2, SnapIndex, SnapKind, Unit } from '../types'
-import { drawingUnitToMm, formatDistance, measureMetrics, resolveMeasurePoint, snapKindLabel, SNAP_RADIUS_PX } from '../lib/dwg'
+import { drawingUnitToMm, formatDistance, measureMetrics, resolveMeasurePoint, snapKindLabel } from '../lib/dwg'
 
 interface ViewerStageProps {
   containerRef: RefObject<HTMLDivElement | null>
@@ -9,6 +9,8 @@ interface ViewerStageProps {
   viewerReady: boolean
   measureMode: boolean
   ortho: boolean
+  /** v2.12: 현재 스냅 자력 반경(CSS px) — 설정 창 약 6 / 보통 10(기본) / 강 18 */
+  snapRadiusPx: number
   unit: Unit
   insunits: number | null
   measurements: Measurement[]
@@ -186,8 +188,9 @@ export function ViewerStage(props: ViewerStageProps) {
     const s0 = v.CanvasToSceneCoord(0, 0)
     const s1 = v.CanvasToSceneCoord(1, 1)
     const unitsPerPx = Math.max(Math.abs(s1.x - s0.x), Math.abs(s1.y - s0.y)) || 1
-    const tol = unitsPerPx * SNAP_RADIUS_PX
-    const res = resolveMeasurePoint(p.snapRef.current, p.hiddenLayers, p.pending, wx, wy, tol, p.ortho)
+    const radiusPx = p.snapRadiusPx
+    const tol = unitsPerPx * radiusPx
+    const res = resolveMeasurePoint(p.snapRef.current, p.hiddenLayers, p.pending, wx, wy, tol, p.ortho, radiusPx)
     const next: LiveState = { b: { x: res.x, y: res.y, snap: res.kind }, orthoLocked: res.orthoLocked, axis: res.axis, active }
     return { live: next, cx, cy, corner: loupeCornerFor(cx, cy) }
   }

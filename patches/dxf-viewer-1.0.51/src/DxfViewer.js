@@ -56,6 +56,10 @@ export class DxfViewer {
         options = this.options
 
         this.clearColor = this.options.clearColor.getHex()
+        /* v2.12 thin-line mode ("얇은 선") — ON keeps wide-polylines as hairlines; OFF shows the
+         * authored ribbon width. Default ON: thick structure lines blob together on a phone.
+         */
+        this.thinLines = options.thinLines !== false
 
         this.scene = new three.Scene()
 
@@ -362,9 +366,48 @@ export class DxfViewer {
         }
         layer.visible = show
         for (const obj of layer.objects) {
-            obj.visible = show
+            obj.visible = show && this._RibbonVisible(obj)
         }
         this.Render()
+    }
+
+    /** Whether an object is shown under the current thin-line mode (v2.12). Ordinary objects are
+     * always shown; a thick wide-polyline ribbon (ribbon = 1) is shown with thin lines OFF and its
+     * hairline centre line (ribbon = 2) with thin lines ON.
+     */
+    _RibbonVisible(obj) {
+        const mode = obj._dxfViewerRibbon | 0
+        if (mode === 0) {
+            return true
+        }
+        return this.thinLines ? mode === 2 : mode === 1
+    }
+
+    /**
+     * Switch thin-line mode on the already loaded scene (v2.12). Instant: both the ribbon and its
+     * hairline centre line are in the scene, only their visibility changes.
+     * @param {boolean} on
+     */
+    SetThinLines(on) {
+        this.thinLines = !!on
+        const layers = Array.from(this.layers.values())
+        if (this.defaultLayer && !layers.includes(this.defaultLayer)) {
+            layers.push(this.defaultLayer)
+        }
+        for (const layer of layers) {
+            for (const obj of layer.objects) {
+                if ((obj._dxfViewerRibbon | 0) === 0) {
+                    continue
+                }
+                obj.visible = layer.visible && this._RibbonVisible(obj)
+            }
+        }
+        this.Render()
+    }
+
+    /** @returns {boolean} Current thin-line mode (v2.12). */
+    GetThinLines() {
+        return this.thinLines
     }
 
     /** Change the frame buffer clear color. Unlike the `clearColor` option of the same name, this
@@ -667,9 +710,7 @@ export class DxfViewer {
             this.scene.add(obj)
             const layer = obj._dxfViewerLayer ?? this.defaultLayer
             layer.PushObject(obj)
-            if (!layer.visible) {
-                obj.visible = false
-            }
+            obj.visible = layer.visible && this._RibbonVisible(obj)
         }
     }
 
@@ -971,6 +1012,11 @@ DxfViewer.DefaultOptions = {
      * @default
      */
     pointerMoveEvent: false,
+    /** v2.12: draw wide polylines as hairlines (true, default) instead of their authored ribbon
+     *  width (false). Switch at any time with SetThinLines().
+     * @default
+     */
+    thinLines: true,
     /**
      * @type {three.WebGLRenderer | undefined | null}
      * The Webgl renderer to use. If not specified, a new renderer will be created.
@@ -1203,6 +1249,8 @@ class Batch {
          * bar (v2.6). _ApplyDrawOrder() sorts by (tier, pass, index).
          */
         const pass = tier === DrawTier.LINEWORK && !IsAchromaticColor(color) ? 1 : 0
+        /* v2.12: 0 = ordinary, 1 = wide-polyline ribbon, 2 = its hairline centre line. */
+        const ribbonMode = this.key.ribbon | 0
 
         function CreateObject(vertices, indices) {
             const geometry = instanceBatch ?
@@ -1221,6 +1269,7 @@ class Batch {
             obj._dxfViewerText = isText
             obj._dxfViewerMask = isMask
             obj._dxfViewerPass = pass
+            obj._dxfViewerRibbon = ribbonMode
             return obj
         }
 

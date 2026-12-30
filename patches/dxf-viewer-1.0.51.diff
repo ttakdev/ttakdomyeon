@@ -1,7 +1,7 @@
 diff -ruN a/src/BatchingKey.js b/src/BatchingKey.js
---- a/src/BatchingKey.js	2026-12-30 06:28:54.979572393 +0900
-+++ b/src/BatchingKey.js	2026-12-30 06:28:55.167572399 +0900
-@@ -10,13 +10,22 @@
+--- a/src/BatchingKey.js	2026-12-30 13:47:18.301762082 +0900
++++ b/src/BatchingKey.js	2026-12-30 13:47:18.313762083 +0900
+@@ -10,13 +10,27 @@
       * @param {number} color Color ARGB value.
       * @param {?number} lineType Line type ID, null for non-lines. Zero is default type (solid
       *  line).
@@ -12,9 +12,13 @@ diff -ruN a/src/BatchingKey.js b/src/BatchingKey.js
 +     *  a polygon filled with the drawing background (or the mask color) that is drawn above line
 +     *  work and below text, hiding what lies behind the label (v2.6). Its color is not corrected
 +     *  against the background.
++     * @param {number} [ribbon] Thin-line stand-in for wide polylines (v2.12): 0 = ordinary
++     *  geometry, 1 = thick ribbon mesh of a wide LWPOLYLINE/POLYLINE (constant or variable
++     *  width), 2 = hairline centre line emitted next to the ribbon so the viewer can switch
++     *  between them instantly ("얇은 선" ON shows 2 and hides 1, OFF the other way round).
       */
 -    constructor(layerName, blockName, geometryType, color, lineType) {
-+    constructor(layerName, blockName, geometryType, color, lineType, isText = false, isMask = false) {
++    constructor(layerName, blockName, geometryType, color, lineType, isText = false, isMask = false, ribbon = 0) {
          this.layerName = layerName ?? null
          this.blockName = blockName ?? null
          this.geometryType = geometryType ?? null
@@ -22,10 +26,11 @@ diff -ruN a/src/BatchingKey.js b/src/BatchingKey.js
          this.lineType = lineType ?? null
 +        this.isText = !!isText
 +        this.isMask = !!isMask
++        this.ribbon = ribbon | 0
      }
  
      /** Comparator function. Fields lexical order corresponds to the constructor arguments order.
-@@ -39,7 +48,17 @@
+@@ -39,7 +53,22 @@
          if (c !== 0) {
              return c
          }
@@ -40,13 +45,18 @@ diff -ruN a/src/BatchingKey.js b/src/BatchingKey.js
 +            return c
 +        }
 +        /* Plain fills before background masks of the same color/type. */
-+        return CompareValues(this.isMask ? 1 : 0, other.isMask ? 1 : 0)
++        c = CompareValues(this.isMask ? 1 : 0, other.isMask ? 1 : 0)
++        if (c !== 0) {
++            return c
++        }
++        /* v2.12: ordinary geometry, thick ribbon (1) and its thin centre line (2) apart. */
++        return CompareValues(this.ribbon | 0, other.ribbon | 0)
      }
  
      IsIndexed() {
 diff -ruN a/src/DxfScene.js b/src/DxfScene.js
---- a/src/DxfScene.js	2026-12-30 06:28:54.979572393 +0900
-+++ b/src/DxfScene.js	2026-12-30 06:28:55.171572399 +0900
+--- a/src/DxfScene.js	2026-12-30 13:47:18.301762082 +0900
++++ b/src/DxfScene.js	2026-12-30 13:47:18.313762083 +0900
 @@ -88,6 +88,236 @@
      return vertices.map(v => new Vector2(v.x, v.y).applyMatrix3(transform))
  }
@@ -1268,7 +1278,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
                  }
              }
              return
-@@ -1814,53 +2751,473 @@
+@@ -1814,53 +2751,475 @@
              return
          }
  
@@ -1395,7 +1405,8 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
 +        /* Text keeps its own batch key and render order when a block is flattened. */
 +        const key = new BatchingKey(layer ? layer.name : targetLayerName, null,
 +                                    blockBatch.key.geometryType, color, lineType,
-+                                    blockBatch.key.isText, blockBatch.key.isMask)
++                                    blockBatch.key.isText, blockBatch.key.isMask,
++                                    blockBatch.key.ribbon ?? 0)
          const batch = this._GetBatch(key)
          batch.Merge(blockBatch, transform)
      }
@@ -1686,9 +1697,10 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
 +            }
 +            const isMask = !!blockBatch.key.isMask
 +            const gtype = blockBatch.key.geometryType
++            const ribbonMode = blockBatch.key.ribbon ?? 0
 +            if (gtype === BatchingKey.GeometryType.POINTS) {
 +                const out = this._GetBatch(new BatchingKey(layerName, null,
-+                    BatchingKey.GeometryType.POINTS, color, 0, blockBatch.key.isText, isMask))
++                    BatchingKey.GeometryType.POINTS, color, 0, blockBatch.key.isText, isMask, ribbonMode))
 +                const buf = blockBatch.vertices
 +                for (let i = 0; i + 1 < buf.size; i += 2) {
 +                    const x = buf.Get(i), y = buf.Get(i + 1)
@@ -1700,7 +1712,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
 +            } else if (gtype === BatchingKey.GeometryType.LINES) {
 +                const out = this._GetBatch(new BatchingKey(layerName, null,
 +                    BatchingKey.GeometryType.LINES, color, blockBatch.key.lineType ?? 0,
-+                    blockBatch.key.isText, isMask))
++                    blockBatch.key.isText, isMask, ribbonMode))
 +                const buf = blockBatch.vertices
 +                for (let i = 0; i + 3 < buf.size; i += 4) {
 +                    this._EmitClippedSegment(storedClip, buf.Get(i), buf.Get(i + 1),
@@ -1709,7 +1721,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
 +            } else if (gtype === BatchingKey.GeometryType.INDEXED_LINES) {
 +                const out = this._GetBatch(new BatchingKey(layerName, null,
 +                    BatchingKey.GeometryType.LINES, color, blockBatch.key.lineType ?? 0,
-+                    blockBatch.key.isText, isMask))
++                    blockBatch.key.isText, isMask, ribbonMode))
 +                for (const chunk of blockBatch.chunks) {
 +                    const vbuf = chunk.vertices, ibuf = chunk.indices
 +                    for (let i = 0; i + 1 < ibuf.size; i += 2) {
@@ -1720,7 +1732,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
 +                }
 +            } else if (gtype === BatchingKey.GeometryType.TRIANGLES) {
 +                const out = this._GetBatch(new BatchingKey(layerName, null,
-+                    BatchingKey.GeometryType.TRIANGLES, color, 0, blockBatch.key.isText, isMask))
++                    BatchingKey.GeometryType.TRIANGLES, color, 0, blockBatch.key.isText, isMask, ribbonMode))
 +                const buf = blockBatch.vertices
 +                for (let i = 0; i + 5 < buf.size; i += 6) {
 +                    this._EmitClippedTriangle(storedClip, buf.Get(i), buf.Get(i + 1),
@@ -1728,7 +1740,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
 +                }
 +            } else if (gtype === BatchingKey.GeometryType.INDEXED_TRIANGLES) {
 +                const out = this._GetBatch(new BatchingKey(layerName, null,
-+                    BatchingKey.GeometryType.TRIANGLES, color, 0, blockBatch.key.isText, isMask))
++                    BatchingKey.GeometryType.TRIANGLES, color, 0, blockBatch.key.isText, isMask, ribbonMode))
 +                for (const chunk of blockBatch.chunks) {
 +                    const vbuf = chunk.vertices, ibuf = chunk.indices
 +                    for (let i = 0; i + 2 < ibuf.size; i += 3) {
@@ -1764,7 +1776,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
      /**
       * Generate entities for shaped polyline (e.g. line resulting in mesh). All segments are shaped
       * (have start/end width). Segments may be bulge.
-@@ -1883,6 +3240,203 @@
+@@ -1883,6 +3242,203 @@
          })
      }
  
@@ -1968,7 +1980,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
      *_DecomposePolyline(entity, blockCtx = null) {
  
          if (entity.isPolyfaceMesh) {
-@@ -1915,102 +3469,105 @@
+@@ -1915,102 +3471,120 @@
          }
          const color = this._GetEntityColor(entity, blockCtx)
          const layer = this._GetEntityLayer(entity, blockCtx)
@@ -2036,13 +2048,13 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
 -                })
 -            } else {
 -                yield* _this._GenerateShapedPolyline(vertices, layer, color, curLineType, isClosed)
-             }
+-            }
 -
 -            startIdx = endIdx
 -            if (endIdx !== verticesCount) {
 -                curPlainLine = _this._IsPlainLine(entityVertices[endIdx])
 -                curLineType = _this._GetLineType(entity, entityVertices[endIdx], blockCtx)
--            }
+             }
 -            curVertices = null
 +            yield new Entity({
 +                type: Entity.Type.POLYLINE,
@@ -2065,11 +2077,6 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
 -                vtx = entityVertices[0]
 -            } else {
 -                vtx = entityVertices[vIdx]
--            }
--
--            if (Boolean(prevVtx.bulge) && curPlainLine) {
--                if (curVertices === null) {
--                    curVertices = entityVertices.slice(startIdx, vIdx)
 +        /* Wide polyline: draw the ribbon (filled triangles) instead of the centre line. */
 +        /* AutoCAD filled dot arrowhead (_DOT / _DOTSMALL / template copies): a closed wide
 +         * polyline of two vertices whose two segments are semicircles (bulge ±1). Its outer edge is
@@ -2083,12 +2090,31 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
 +                              indices: [0, 1, 2, 0, 2, 3], layer, color})
 +            return
 +        }
++        /* v2.12 thin-line mode ("얇은 선", default ON): a wide polyline is also emitted as a
++         * hairline centre line (ribbon = 2) next to its thick ribbon mesh (ribbon = 1). The viewer
++         * shows one and hides the other, so switching thin lines needs no scene rebuild. The
++         * ribbon stays authored-width for the OFF state (v2.2 behaviour).
++         */
++        if (pattern) {
++            const pairs = this._DashThinPolyline(path.pts, closed, pattern)
++            if (pairs && pairs.length > 0) {
++                yield new Entity({type: Entity.Type.LINE_SEGMENTS, vertices: pairs,
++                                  layer, color, ribbon: 2})
+             }
+-
+-            if (Boolean(prevVtx.bulge) && curPlainLine) {
+-                if (curVertices === null) {
+-                    curVertices = entityVertices.slice(startIdx, vIdx)
++        } else {
++            yield new Entity({type: Entity.Type.POLYLINE, vertices: path.pts,
++                              layer, color, lineType: 0, shape: closed, ribbon: 2})
++        }
 +        if (pattern) {
 +            const dashed = this._BuildDashedRibbonGeometry(path, pattern)
 +            if (dashed) {
 +                if (dashed.indices.length > 0) {
 +                    yield new Entity({type: Entity.Type.TRIANGLES, vertices: dashed.vertices,
-+                                      indices: dashed.indices, layer, color})
++                                      indices: dashed.indices, layer, color, ribbon: 1})
                  }
 -                this._GenerateBulgeVertices(curVertices, prevVtx, vtx, prevVtx.bulge)
 -            } else if (curVertices !== null) {
@@ -2104,7 +2130,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
 +        const ribbon = this._BuildRibbonGeometry(path)
 +        if (ribbon) {
 +            yield new Entity({type: Entity.Type.TRIANGLES, vertices: ribbon.vertices,
-+                              indices: ribbon.indices, layer, color})
++                              indices: ribbon.indices, layer, color, ribbon: 1})
 +        }
 +    }
  
@@ -2160,16 +2186,45 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
      }
  
      *_DecomposePolyfaceMesh(entity, blockCtx = null) {
-@@ -2395,7 +3952,7 @@
+@@ -2324,7 +3898,8 @@
+             throw Error("Even number of vertices expected")
+         }
+         const key = new BatchingKey(entity.layer, blockCtx?.name,
+-                                    BatchingKey.GeometryType.LINES, entity.color, entity.lineType)
++                                    BatchingKey.GeometryType.LINES, entity.color, entity.lineType,
++                                    entity.text, entity.mask, entity.ribbon)
+         const batch = this._GetBatch(key)
+         for (const v of entity.vertices) {
+             batch.PushVertex(this._TransformVertex(v, blockCtx))
+@@ -2346,7 +3921,7 @@
+         if (verticesCount <= 3) {
+             const key = new BatchingKey(entity.layer, blockCtx?.name,
+                                         BatchingKey.GeometryType.LINES, entity.color,
+-                                        entity.lineType)
++                                        entity.lineType, entity.text, entity.mask, entity.ribbon)
+             const batch = this._GetBatch(key)
+             let prev = null
+             for (const v of entity.vertices) {
+@@ -2366,7 +3941,8 @@
+ 
+         const key = new BatchingKey(entity.layer, blockCtx?.name,
+                                     BatchingKey.GeometryType.INDEXED_LINES,
+-                                    entity.color, entity.lineType)
++                                    entity.color, entity.lineType, entity.text, entity.mask,
++                                    entity.ribbon)
+         const batch = this._GetBatch(key)
+         /* Line may be split if exceeds chunk limit. */
+         for (const lineChunk of entity._IterateLineChunks()) {
+@@ -2395,7 +3971,7 @@
          }
          const key = new BatchingKey(entity.layer, blockCtx?.name,
                                      BatchingKey.GeometryType.INDEXED_TRIANGLES,
 -                                    entity.color, 0)
-+                                    entity.color, 0, entity.text, entity.mask)
++                                    entity.color, 0, entity.text, entity.mask, entity.ribbon)
          const batch = this._GetBatch(key)
          /* A large solid hatch may exceed the chunk limit. */
          for (const triChunk of entity._IterateTriangleChunks()) {
-@@ -2418,18 +3975,28 @@
+@@ -2418,18 +3994,28 @@
       *  which are resolved on block instantiation.
       */
      _GetEntityColor(entity, blockCtx = null) {
@@ -2204,7 +2259,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
              }
              color = ColorCode.BY_LAYER
          } else if (entity.hasOwnProperty("color") && entity.color != null) {
-@@ -2438,6 +4005,14 @@
+@@ -2438,6 +4024,14 @@
          }
  
          if (blockCtx) {
@@ -2219,7 +2274,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
              return color
          }
          if (color === ColorCode.BY_BLOCK) {
-@@ -2448,7 +4023,7 @@
+@@ -2448,7 +4042,7 @@
          }
          if (color === ColorCode.BY_LAYER) {
              if (entity.hasOwnProperty("layer")) {
@@ -2228,7 +2283,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
                  if (layer && layer.color != null) {
                      return layer.color
                  }
-@@ -2463,7 +4038,14 @@
+@@ -2463,7 +4057,14 @@
      /** @returns {?string} Layer name, null for block entity. */
      _GetEntityLayer(entity, blockCtx = null) {
          if (entity.hasOwnProperty("layer") && entity.layer != null) {
@@ -2244,7 +2299,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
          }
          /* For block definition missing layer means taking layer from corresponding `INSERT` entity,
           * for instant entities use layer "0" as fallback to match reference software behavior.
-@@ -2620,7 +4202,9 @@
+@@ -2620,7 +4221,9 @@
              origin: this.origin,
              bounds: this.bounds,
              hasMissingChars: this.hasMissingChars,
@@ -2255,7 +2310,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
          }
  
          const buffers = {
-@@ -2933,6 +4517,12 @@
+@@ -2933,6 +4536,12 @@
           * outermost block.
           */
          this.blockPath = [this.name]
@@ -2268,20 +2323,22 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
      }
  
      /** @returns {string} Block name */
-@@ -3120,9 +4710,11 @@
+@@ -3120,9 +4729,13 @@
       * @param {number} params.color
       * @param {?number} params.lineType
       * @param {Boolean} params.shape true if closed shape.
 +     * @param {Boolean} [params.mask] true for a background mask fill (MTEXT background fill /
 +     *  WIPEOUT) - drawn above line work and below text, not color corrected (v2.6).
++     * @param {number} [params.ribbon] v2.12 thin-line mode: 1 = thick ribbon mesh of a wide
++     *  polyline, 2 = its hairline centre line stand-in.
       */
      constructor({type, vertices, indices = null, layer = null, color, lineType = 0,
 -                 shape = false}) {
-+                 shape = false, text = false, mask = false}) {
++                 shape = false, text = false, mask = false, ribbon = 0}) {
          this.type = type
          this.vertices = vertices
          this.indices = indices
-@@ -3130,6 +4722,10 @@
+@@ -3130,6 +4743,12 @@
          this.color = color
          this.lineType = lineType
          this.shape = shape
@@ -2289,10 +2346,12 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
 +        this.text = !!text
 +        /* True for background mask fills (v2.6). */
 +        this.mask = !!mask
++        /* v2.12: 1 = thick ribbon of a wide polyline, 2 = its thin hairline centre line. */
++        this.ribbon = ribbon | 0
      }
  
      /** Check the entity can be written to a batch. A non-finite vertex would otherwise poison the
-@@ -3351,7 +4947,12 @@
+@@ -3351,7 +4970,12 @@
  /** Special color values, used for block entities. Regular entity color is resolved instantly. */
  export const ColorCode = Object.freeze({
      BY_LAYER: -1,
@@ -2307,9 +2366,20 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
  
  /** Default values for `sceneOptions`, the scene generation options a viewer is constructed
 diff -ruN a/src/DxfViewer.js b/src/DxfViewer.js
---- a/src/DxfViewer.js	2026-12-30 06:28:54.979572393 +0900
-+++ b/src/DxfViewer.js	2026-12-30 06:28:55.171572399 +0900
-@@ -211,6 +211,7 @@
+--- a/src/DxfViewer.js	2026-12-30 13:47:18.301762082 +0900
++++ b/src/DxfViewer.js	2026-12-30 13:47:18.313762083 +0900
+@@ -56,6 +56,10 @@
+         options = this.options
+ 
+         this.clearColor = this.options.clearColor.getHex()
++        /* v2.12 thin-line mode ("얇은 선") — ON keeps wide-polylines as hairlines; OFF shows the
++         * authored ribbon width. Default ON: thick structure lines blob together on a phone.
++         */
++        this.thinLines = options.thinLines !== false
+ 
+         this.scene = new three.Scene()
+ 
+@@ -211,6 +215,7 @@
          this.canvasWidth = width
          this.canvasHeight = height
          this.renderer.setSize(width, height)
@@ -2317,7 +2387,7 @@ diff -ruN a/src/DxfViewer.js b/src/DxfViewer.js
          if (this.controls) {
              this.controls.update()
          }
-@@ -254,6 +255,13 @@
+@@ -254,6 +259,13 @@
          this.origin = scene.origin
          this.bounds = scene.bounds
          this.hasMissingChars = scene.hasMissingChars
@@ -2331,7 +2401,7 @@ diff -ruN a/src/DxfViewer.js b/src/DxfViewer.js
  
          for (const layer of scene.layers) {
              this.layers.set(layer.name,
-@@ -289,6 +297,8 @@
+@@ -289,6 +301,8 @@
              this._LoadBatch(scene, batch)
          }
  
@@ -2340,7 +2410,59 @@ diff -ruN a/src/DxfViewer.js b/src/DxfViewer.js
          this._Emit("loaded")
  
          if (scene.bounds) {
-@@ -381,7 +391,9 @@
+@@ -352,11 +366,50 @@
+         }
+         layer.visible = show
+         for (const obj of layer.objects) {
+-            obj.visible = show
++            obj.visible = show && this._RibbonVisible(obj)
++        }
++        this.Render()
++    }
++
++    /** Whether an object is shown under the current thin-line mode (v2.12). Ordinary objects are
++     * always shown; a thick wide-polyline ribbon (ribbon = 1) is shown with thin lines OFF and its
++     * hairline centre line (ribbon = 2) with thin lines ON.
++     */
++    _RibbonVisible(obj) {
++        const mode = obj._dxfViewerRibbon | 0
++        if (mode === 0) {
++            return true
++        }
++        return this.thinLines ? mode === 2 : mode === 1
++    }
++
++    /**
++     * Switch thin-line mode on the already loaded scene (v2.12). Instant: both the ribbon and its
++     * hairline centre line are in the scene, only their visibility changes.
++     * @param {boolean} on
++     */
++    SetThinLines(on) {
++        this.thinLines = !!on
++        const layers = Array.from(this.layers.values())
++        if (this.defaultLayer && !layers.includes(this.defaultLayer)) {
++            layers.push(this.defaultLayer)
++        }
++        for (const layer of layers) {
++            for (const obj of layer.objects) {
++                if ((obj._dxfViewerRibbon | 0) === 0) {
++                    continue
++                }
++                obj.visible = layer.visible && this._RibbonVisible(obj)
++            }
+         }
+         this.Render()
+     }
+ 
++    /** @returns {boolean} Current thin-line mode (v2.12). */
++    GetThinLines() {
++        return this.thinLines
++    }
++
+     /** Change the frame buffer clear color. Unlike the `clearColor` option of the same name, this
+      *  takes effect immediately: the already loaded scene is re-rendered with the new background
+      *  and the entity colors are corrected against it again. Safe to call before anything is
+@@ -381,7 +434,9 @@
           * recompiled and no object is rebuilt.
           */
          this.materials.each(entry =>
@@ -2351,7 +2473,7 @@ diff -ruN a/src/DxfViewer.js b/src/DxfViewer.js
  
          this.Render()
      }
-@@ -502,6 +514,13 @@
+@@ -502,6 +557,13 @@
          return this.bounds
      }
  
@@ -2365,7 +2487,7 @@ diff -ruN a/src/DxfViewer.js b/src/DxfViewer.js
      /** Subscribe to the specified event. The following events are defined:
       *  * "loaded" - new scene loaded.
       *  * "cleared" - current scene cleared.
-@@ -617,6 +636,24 @@
+@@ -617,6 +679,24 @@
          this.SetSize(Math.floor(entry.contentRect.width), Math.floor(entry.contentRect.height))
      }
  
@@ -2390,7 +2512,18 @@ diff -ruN a/src/DxfViewer.js b/src/DxfViewer.js
      _LoadBatch(scene, batch) {
          if (batch.key.blockName !== null &&
              batch.key.geometryType !== BatchingKey.GeometryType.BLOCK_INSTANCE &&
-@@ -640,22 +677,36 @@
+@@ -630,9 +710,7 @@
+             this.scene.add(obj)
+             const layer = obj._dxfViewerLayer ?? this.defaultLayer
+             layer.PushObject(obj)
+-            if (!layer.visible) {
+-                obj.visible = false
+-            }
++            obj.visible = layer.visible && this._RibbonVisible(obj)
+         }
+     }
+ 
+@@ -640,22 +718,36 @@
       *      contrast correction. The material cache is keyed by this color so that the correction
       *      can be re-applied to the existing materials when the background changes.
       * @param {number} instanceType
@@ -2431,7 +2564,7 @@ diff -ruN a/src/DxfViewer.js b/src/DxfViewer.js
      _CreateSimpleColorMaterial(instanceType = InstanceType.NONE) {
          const shaders = this._GenerateShaders(instanceType, false)
          return new three.RawShaderMaterial({
-@@ -681,9 +732,27 @@
+@@ -681,9 +773,27 @@
          /* Should reuse compiled shaders. */
          const m = src.clone()
          m.uniforms.color = {value: new three.Color(color)}
@@ -2459,7 +2592,19 @@ diff -ruN a/src/DxfViewer.js b/src/DxfViewer.js
      /** @param {number} color Color RGB numeric value, as the drawing specifies it - before the
       *      contrast correction. The material cache is keyed by this color so that the correction
       *      can be re-applied to the existing materials when the background changes.
-@@ -928,6 +997,66 @@
+@@ -902,6 +1012,11 @@
+      * @default
+      */
+     pointerMoveEvent: false,
++    /** v2.12: draw wide polylines as hairlines (true, default) instead of their authored ribbon
++     *  width (false). Switch at any time with SetThinLines().
++     * @default
++     */
++    thinLines: true,
+     /**
+      * @type {three.WebGLRenderer | undefined | null}
+      * The Webgl renderer to use. If not specified, a new renderer will be created.
+@@ -928,6 +1043,66 @@
      MAX: 3
  })
  
@@ -2526,7 +2671,7 @@ diff -ruN a/src/DxfViewer.js b/src/DxfViewer.js
  class Batch {
      /**
       * @param {DxfViewer} viewer
-@@ -1018,8 +1147,13 @@
+@@ -1018,8 +1193,13 @@
          const color = instanceBatch ?
              instanceBatch._GetInstanceColor(this) : this.key.color
  
@@ -2542,7 +2687,7 @@ diff -ruN a/src/DxfViewer.js b/src/DxfViewer.js
  
          //XXX line type
          const materialFactory =
-@@ -1029,9 +1163,13 @@
+@@ -1029,9 +1209,13 @@
  
          /* The color is passed as the drawing specifies it; the contrast correction is applied by
           * the material factory and re-applied by SetClearColor() when the background changes.
@@ -2557,7 +2702,7 @@ diff -ruN a/src/DxfViewer.js b/src/DxfViewer.js
  
          let objConstructor
          switch (this.key.geometryType) {
-@@ -1052,6 +1190,20 @@
+@@ -1052,6 +1236,22 @@
              throw new Error("Unexpected geometry type:" + this.key.geometryType)
          }
  
@@ -2574,11 +2719,13 @@ diff -ruN a/src/DxfViewer.js b/src/DxfViewer.js
 +         * bar (v2.6). _ApplyDrawOrder() sorts by (tier, pass, index).
 +         */
 +        const pass = tier === DrawTier.LINEWORK && !IsAchromaticColor(color) ? 1 : 0
++        /* v2.12: 0 = ordinary, 1 = wide-polyline ribbon, 2 = its hairline centre line. */
++        const ribbonMode = this.key.ribbon | 0
 +
          function CreateObject(vertices, indices) {
              const geometry = instanceBatch ?
                  new three.InstancedBufferGeometry() : new three.BufferGeometry()
-@@ -1063,7 +1215,12 @@
+@@ -1063,7 +1263,13 @@
              const obj = new objConstructor(geometry, material)
              obj.frustumCulled = false
              obj.matrixAutoUpdate = false
@@ -2588,10 +2735,11 @@ diff -ruN a/src/DxfViewer.js b/src/DxfViewer.js
 +            obj._dxfViewerText = isText
 +            obj._dxfViewerMask = isMask
 +            obj._dxfViewerPass = pass
++            obj._dxfViewerRibbon = ribbonMode
              return obj
          }
  
-@@ -1114,10 +1271,16 @@
+@@ -1114,10 +1320,16 @@
          if (defColor === ColorCode.BY_BLOCK) {
              return this.key.color
          } else if (defColor === ColorCode.BY_LAYER) {
@@ -2611,8 +2759,8 @@ diff -ruN a/src/DxfViewer.js b/src/DxfViewer.js
          return defColor
      }
 diff -ruN a/src/LinearDimension.js b/src/LinearDimension.js
---- a/src/LinearDimension.js	2026-12-30 06:28:54.983572393 +0900
-+++ b/src/LinearDimension.js	2026-12-30 06:28:55.175572399 +0900
+--- a/src/LinearDimension.js	2026-12-30 13:47:18.301762082 +0900
++++ b/src/LinearDimension.js	2026-12-30 13:47:18.333762084 +0900
 @@ -48,7 +48,26 @@
      /** A stroke across the dimension point. */
      TICK: 1,
@@ -2702,8 +2850,8 @@ diff -ruN a/src/LinearDimension.js b/src/LinearDimension.js
          layout.AddLine(new Vector2(0.5, 0.5).applyMatrix3(transform),
                         new Vector2(-0.5, -0.5).applyMatrix3(transform),
 diff -ruN a/src/MaterialKey.js b/src/MaterialKey.js
---- a/src/MaterialKey.js	2026-12-30 06:28:54.983572393 +0900
-+++ b/src/MaterialKey.js	2026-12-30 06:28:55.175572399 +0900
+--- a/src/MaterialKey.js	2026-12-30 13:47:18.301762082 +0900
++++ b/src/MaterialKey.js	2026-12-30 13:47:18.337762084 +0900
 @@ -9,12 +9,16 @@
       *  correction against the background color is applied.
       * @param {?number} lineType Line type ID, null for non-lines. Zero is default type (solid
@@ -2735,8 +2883,8 @@ diff -ruN a/src/MaterialKey.js b/src/MaterialKey.js
      }
  }
 diff -ruN a/src/TextRenderer.js b/src/TextRenderer.js
---- a/src/TextRenderer.js	2026-12-30 06:28:54.991572394 +0900
-+++ b/src/TextRenderer.js	2026-12-30 06:28:55.183572400 +0900
+--- a/src/TextRenderer.js	2026-12-30 13:47:18.305762082 +0900
++++ b/src/TextRenderer.js	2026-12-30 13:47:18.313762083 +0900
 @@ -231,11 +231,16 @@
       * @param {number} params.color
       * @param {?string} params.layer
@@ -2899,9 +3047,28 @@ diff -ruN a/src/TextRenderer.js b/src/TextRenderer.js
              }
          }
 diff -ruN a/src/index.d.ts b/src/index.d.ts
---- a/src/index.d.ts	2026-12-30 06:28:54.995572394 +0900
-+++ b/src/index.d.ts	2026-12-30 06:28:55.183572400 +0900
-@@ -94,6 +94,8 @@
+--- a/src/index.d.ts	2026-12-30 13:47:18.305762082 +0900
++++ b/src/index.d.ts	2026-12-30 13:47:18.313762083 +0900
+@@ -42,6 +42,10 @@
+      *  one unprojects the cursor into scene coordinates.
+      */
+     pointerMoveEvent?: boolean,
++    /** v2.12: draw wide polylines (LWPOLYLINE/POLYLINE width) as hairlines when true (default),
++     *  as their authored ribbon width when false. Switch later with SetThinLines().
++     */
++    thinLines?: boolean,
+ }
+ 
+ export type DxfViewerLoadParams = {
+@@ -91,9 +95,16 @@
+     SetClearColor(color: THREE.Color | number | string): void
+     SetSize(width: number, height: number): void
+     SetView(center: THREE.Vector3, width: number): void
++    /** v2.12 thin-line mode ("얇은 선"): true shows wide polylines as hairlines, false as their
++     *  authored width. Instant; no reload needed.
++     */
++    SetThinLines(on: boolean): void
++    GetThinLines(): boolean
      ShowLayer(name: string, show: boolean): void
      Subscribe(eventName: EventName, eventHandler: (event: any) => void): void
      Unsubscribe(eventName: EventName, eventHandler: (event: any) => void): void
@@ -2911,8 +3078,8 @@ diff -ruN a/src/index.d.ts b/src/index.d.ts
      CanvasToSceneCoord(x: number, y: number): {x: number, y: number}
      /** Canvas coordinates of a point in the scene; may lie outside the canvas. */
 diff -ruN a/src/parser/DxfParser.js b/src/parser/DxfParser.js
---- a/src/parser/DxfParser.js	2026-12-30 06:28:54.823572389 +0900
-+++ b/src/parser/DxfParser.js	2026-12-30 06:28:55.011572394 +0900
+--- a/src/parser/DxfParser.js	2026-12-30 13:47:18.297762082 +0900
++++ b/src/parser/DxfParser.js	2026-12-30 13:47:18.317762083 +0900
 @@ -18,6 +18,8 @@
  import Spline from "./entities/spline.js"
  import Text from "./entities/text.js"
@@ -3061,8 +3228,8 @@ diff -ruN a/src/parser/DxfParser.js b/src/parser/DxfParser.js
       * @returns {Object} Object representing tables
       */
 diff -ruN a/src/parser/ParseHelpers.js b/src/parser/ParseHelpers.js
---- a/src/parser/ParseHelpers.js	2026-12-30 06:28:54.823572389 +0900
-+++ b/src/parser/ParseHelpers.js	2026-12-30 06:28:55.011572394 +0900
+--- a/src/parser/ParseHelpers.js	2026-12-30 13:47:18.297762082 +0900
++++ b/src/parser/ParseHelpers.js	2026-12-30 13:47:18.317762083 +0900
 @@ -104,9 +104,30 @@
      case 48:
          entity.lineTypeScale = curr.value
@@ -3109,8 +3276,8 @@ diff -ruN a/src/parser/ParseHelpers.js b/src/parser/ParseHelpers.js
      default:
          return false
 diff -ruN a/src/parser/entities/attdef.js b/src/parser/entities/attdef.js
---- a/src/parser/entities/attdef.js	2026-12-30 06:28:54.811572388 +0900
-+++ b/src/parser/entities/attdef.js	2026-12-30 06:28:54.999572394 +0900
+--- a/src/parser/entities/attdef.js	2026-12-30 13:47:18.297762082 +0900
++++ b/src/parser/entities/attdef.js	2026-12-30 13:47:18.333762084 +0900
 @@ -7,7 +7,7 @@
  EntityParser.prototype.parseEntity = function(scanner, curr) {
      var entity = {
@@ -3152,8 +3319,8 @@ diff -ruN a/src/parser/entities/attdef.js b/src/parser/entities/attdef.js
              entity.mirrored = !!(curr.value & 0x04)
              break
 diff -ruN a/src/parser/entities/attribute.js b/src/parser/entities/attribute.js
---- a/src/parser/entities/attribute.js	2026-12-30 06:28:54.811572388 +0900
-+++ b/src/parser/entities/attribute.js	2026-12-30 06:28:54.999572394 +0900
+--- a/src/parser/entities/attribute.js	2026-12-30 13:47:18.297762082 +0900
++++ b/src/parser/entities/attribute.js	2026-12-30 13:47:18.321762083 +0900
 @@ -7,7 +7,7 @@
  EntityParser.prototype.parseEntity = function(scanner, curr) {
      var entity = {
@@ -3207,8 +3374,8 @@ diff -ruN a/src/parser/entities/attribute.js b/src/parser/entities/attribute.js
          case 74:
              entity.verticalJustification = curr.value
 diff -ruN a/src/parser/entities/mtext.js b/src/parser/entities/mtext.js
---- a/src/parser/entities/mtext.js	2026-12-30 06:28:54.815572388 +0900
-+++ b/src/parser/entities/mtext.js	2026-12-30 06:28:55.003572394 +0900
+--- a/src/parser/entities/mtext.js	2026-12-30 13:47:18.297762082 +0900
++++ b/src/parser/entities/mtext.js	2026-12-30 13:47:18.321762083 +0900
 @@ -34,6 +34,25 @@
          case 44:
              entity.lineSpacing = curr.value
@@ -3236,8 +3403,8 @@ diff -ruN a/src/parser/entities/mtext.js b/src/parser/entities/mtext.js
              entity.rotation = curr.value
              break
 diff -ruN a/src/parser/entities/polyline.js b/src/parser/entities/polyline.js
---- a/src/parser/entities/polyline.js	2026-12-30 06:28:54.815572388 +0900
-+++ b/src/parser/entities/polyline.js	2026-12-30 06:28:55.003572394 +0900
+--- a/src/parser/entities/polyline.js	2026-12-30 13:47:18.297762082 +0900
++++ b/src/parser/entities/polyline.js	2026-12-30 13:47:18.325762083 +0900
 @@ -25,9 +25,11 @@
          case 39: // thickness
              entity.thickness = curr.value
@@ -3254,7 +3421,7 @@ diff -ruN a/src/parser/entities/polyline.js b/src/parser/entities/polyline.js
              entity.shape = (curr.value & 1) !== 0
 diff -ruN a/src/parser/entities/table.js b/src/parser/entities/table.js
 --- a/src/parser/entities/table.js	1970-01-01 09:00:00.000000000 +0900
-+++ b/src/parser/entities/table.js	2026-12-30 06:28:55.007572394 +0900
++++ b/src/parser/entities/table.js	2026-12-30 13:47:18.325762083 +0900
 @@ -0,0 +1,140 @@
 +
 +import * as helpers from "../ParseHelpers.js"
@@ -3397,8 +3564,8 @@ diff -ruN a/src/parser/entities/table.js b/src/parser/entities/table.js
 +    return entity
 +}
 diff -ruN a/src/parser/entities/text.js b/src/parser/entities/text.js
---- a/src/parser/entities/text.js	2026-12-30 06:28:54.819572388 +0900
-+++ b/src/parser/entities/text.js	2026-12-30 06:28:55.007572394 +0900
+--- a/src/parser/entities/text.js	2026-12-30 13:47:18.297762082 +0900
++++ b/src/parser/entities/text.js	2026-12-30 13:47:18.329762083 +0900
 @@ -29,12 +29,18 @@
          case 50: // Rotation in degrees
              entity.rotation = curr.value
@@ -3419,8 +3586,8 @@ diff -ruN a/src/parser/entities/text.js b/src/parser/entities/text.js
          case 72: // Horizontal alignment
              entity.halign = curr.value
 diff -ruN a/src/parser/entities/vertex.js b/src/parser/entities/vertex.js
---- a/src/parser/entities/vertex.js	2026-12-30 06:28:54.819572388 +0900
-+++ b/src/parser/entities/vertex.js	2026-12-30 06:28:55.007572394 +0900
+--- a/src/parser/entities/vertex.js	2026-12-30 13:47:18.297762082 +0900
++++ b/src/parser/entities/vertex.js	2026-12-30 13:47:18.329762083 +0900
 @@ -24,8 +24,10 @@
              entity.z = curr.value
              break
@@ -3434,7 +3601,7 @@ diff -ruN a/src/parser/entities/vertex.js b/src/parser/entities/vertex.js
              if (curr.value != 0) {
 diff -ruN a/src/parser/entities/wipeout.js b/src/parser/entities/wipeout.js
 --- a/src/parser/entities/wipeout.js	1970-01-01 09:00:00.000000000 +0900
-+++ b/src/parser/entities/wipeout.js	2026-12-30 06:28:55.007572394 +0900
++++ b/src/parser/entities/wipeout.js	2026-12-30 13:47:18.333762084 +0900
 @@ -0,0 +1,62 @@
 +import * as helpers from "../ParseHelpers.js"
 +

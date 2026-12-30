@@ -42,6 +42,10 @@ export type DxfViewerOptions = {
      *  one unprojects the cursor into scene coordinates.
      */
     pointerMoveEvent?: boolean,
+    /** v2.12: draw wide polylines (LWPOLYLINE/POLYLINE width) as hairlines when true (default),
+     *  as their authored ribbon width when false. Switch later with SetThinLines().
+     */
+    thinLines?: boolean,
 }
 
 export type DxfViewerLoadParams = {
@@ -91,6 +95,11 @@ export declare class DxfViewer {
     SetClearColor(color: THREE.Color | number | string): void
     SetSize(width: number, height: number): void
     SetView(center: THREE.Vector3, width: number): void
+    /** v2.12 thin-line mode ("얇은 선"): true shows wide polylines as hairlines, false as their
+     *  authored width. Instant; no reload needed.
+     */
+    SetThinLines(on: boolean): void
+    GetThinLines(): boolean
     ShowLayer(name: string, show: boolean): void
     Subscribe(eventName: EventName, eventHandler: (event: any) => void): void
     Unsubscribe(eventName: EventName, eventHandler: (event: any) => void): void

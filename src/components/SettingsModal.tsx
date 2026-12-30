@@ -1,19 +1,45 @@
 import { Modal } from './Modal'
 import type { SnapStatusInfo } from '../types'
 import { describeTruncationReasons } from '../lib/snapStatus'
+import type { SnapStrength } from '../lib/snap'
 
 interface SettingsModalProps {
   open: boolean
   onClose: () => void
   ortho: boolean
   onToggleOrtho: (on: boolean) => void
+  /** v2.12: 스냅 자력(민감도) 3단계 — 약 6 / 보통 10(기본) / 강 18 CSS px (사용자 확정 "6 10 18 좋다") */
+  snapStrength: SnapStrength
+  snapRadiusPx: number
+  onChangeSnapStrength: (s: SnapStrength) => void
+  /** v2.12: 얇은 선 — 굵은 폴리라인을 헤어라인 중심선으로 (기본 ON) */
+  thinLines: boolean
+  onToggleThinLines: (on: boolean) => void
   /** v2.9: 스냅 인덱스 빌드 상태 (버전 + 상태 1줄 표시) */
   snapStatus?: SnapStatusInfo
   snapStatusLine?: string
 }
 
-/** 딱도면 v2.10 설정 창 — 직교(ORTHO) 스냅 등 측정 설정 + 스냅 인덱스 진단 상태(상태 1줄은 여기서만) */
-export function SettingsModal({ open, onClose, ortho, onToggleOrtho, snapStatus, snapStatusLine }: SettingsModalProps) {
+const STRENGTH_OPTIONS: { value: SnapStrength; label: string; px: number }[] = [
+  { value: 'low', label: '약', px: 6 },
+  { value: 'normal', label: '보통', px: 10 },
+  { value: 'high', label: '강', px: 18 },
+]
+
+/** 딱도면 v2.12 설정 창 — 직교(ORTHO)·스냅 자력(약/보통/강)·얇은 선 + 스냅 인덱스 진단 상태 */
+export function SettingsModal({
+  open,
+  onClose,
+  ortho,
+  onToggleOrtho,
+  snapStrength,
+  snapRadiusPx,
+  onChangeSnapStrength,
+  thinLines,
+  onToggleThinLines,
+  snapStatus,
+  snapStatusLine,
+}: SettingsModalProps) {
   if (!open) return null
   const st = snapStatus
   return (
@@ -26,7 +52,7 @@ export function SettingsModal({ open, onClose, ortho, onToggleOrtho, snapStatus,
               <b>직교(ORTHO) 스냅</b>
               <span>두 번째 점을 수평·수직(0° / 90° / 180° / 270° ±5°)으로 자동 고정 · 축 위의 객체 스냅(교차 좌표 포함)을 우선 포착</span>
             </div>
-            <label className="vault-switch">
+            <label className="vault-switch" data-testid="ortho-switch">
               <input
                 type="checkbox"
                 checked={ortho}
@@ -39,8 +65,47 @@ export function SettingsModal({ open, onClose, ortho, onToggleOrtho, snapStatus,
               </span>
             </label>
           </div>
+          <div className="vault-setting-row vault-setting-col" data-testid="snap-strength-row">
+            <div>
+              <b>스냅 자력 (민감도)</b>
+              <span>포인터 주변 객체 스냅(OSNAP) 반경 — 약 6px · 보통 10px(기본) · 강 18px. 보조 스냅(수직 ⊥ · 최근접 ◇)은 이 반경의 60%만 사용해 허공은 자유점으로 찍힙니다.</span>
+            </div>
+            <div className="segmented settings-snap-seg" role="radiogroup" aria-label="스냅 자력(민감도)" data-testid="snap-strength-group">
+              {STRENGTH_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={snapStrength === opt.value}
+                  className={snapStrength === opt.value ? 'is-active' : ''}
+                  data-testid={`snap-strength-${opt.value}`}
+                  onClick={() => onChangeSnapStrength(opt.value)}
+                >
+                  {opt.label} {opt.px}px
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="vault-setting-row">
+            <div>
+              <b>얇은 선</b>
+              <span>굵은 폴리라인(LWPOLYLINE·POLYLINE 폭)을 헤어라인 중심선으로 표시 — 빨간 구조물 등 굵은 선이 서로 뭉치지 않습니다. 끄면 도면에 지정된 폭(리본)대로 보입니다.</span>
+            </div>
+            <label className="vault-switch" data-testid="thin-lines-switch">
+              <input
+                type="checkbox"
+                checked={thinLines}
+                onChange={(e) => onToggleThinLines(e.target.checked)}
+                aria-label="얇은 선"
+                data-testid="thin-lines-toggle"
+              />
+              <span className="switch" aria-hidden>
+                <span className="switch-knob" />
+              </span>
+            </label>
+          </div>
           <p className="vault-warn" data-testid="settings-snap-note">
-            객체 스냅(OSNAP): 끝점 □ · 교차점 ⊗ · 중간점/중심 ○ · 수직 ⊥ · 최근접 ◇ — 포인터 32px 안에서 자동 포착, 블록(INSERT) 내부 기하(중첩·MINSERT·OCS 미러 포함) 포함 · OFF 레이어·숨김(60=1) 객체는 제외.
+            객체 스냅(OSNAP): 끝점 □ · 교차점 ⊗ · 중간점/중심 ○ · 수직 ⊥ · 최근접 ◇ — 포인터 {snapRadiusPx}px 안에서 자동 포착, 보조 스냅(수직·최근접)은 그 60%. 블록(INSERT) 내부 기하(중첩·MINSERT·OCS 미러 포함) 포함 · OFF 레이어·숨김(60=1) 객체는 제외.
           </p>
         </div>
         <div className="info-section-title">스냅 인덱스 진단</div>

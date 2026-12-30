@@ -2852,7 +2852,8 @@ export class DxfScene {
         /* Text keeps its own batch key and render order when a block is flattened. */
         const key = new BatchingKey(layer ? layer.name : targetLayerName, null,
                                     blockBatch.key.geometryType, color, lineType,
-                                    blockBatch.key.isText, blockBatch.key.isMask)
+                                    blockBatch.key.isText, blockBatch.key.isMask,
+                                    blockBatch.key.ribbon ?? 0)
         const batch = this._GetBatch(key)
         batch.Merge(blockBatch, transform)
     }
@@ -3143,9 +3144,10 @@ export class DxfScene {
             }
             const isMask = !!blockBatch.key.isMask
             const gtype = blockBatch.key.geometryType
+            const ribbonMode = blockBatch.key.ribbon ?? 0
             if (gtype === BatchingKey.GeometryType.POINTS) {
                 const out = this._GetBatch(new BatchingKey(layerName, null,
-                    BatchingKey.GeometryType.POINTS, color, 0, blockBatch.key.isText, isMask))
+                    BatchingKey.GeometryType.POINTS, color, 0, blockBatch.key.isText, isMask, ribbonMode))
                 const buf = blockBatch.vertices
                 for (let i = 0; i + 1 < buf.size; i += 2) {
                     const x = buf.Get(i), y = buf.Get(i + 1)
@@ -3157,7 +3159,7 @@ export class DxfScene {
             } else if (gtype === BatchingKey.GeometryType.LINES) {
                 const out = this._GetBatch(new BatchingKey(layerName, null,
                     BatchingKey.GeometryType.LINES, color, blockBatch.key.lineType ?? 0,
-                    blockBatch.key.isText, isMask))
+                    blockBatch.key.isText, isMask, ribbonMode))
                 const buf = blockBatch.vertices
                 for (let i = 0; i + 3 < buf.size; i += 4) {
                     this._EmitClippedSegment(storedClip, buf.Get(i), buf.Get(i + 1),
@@ -3166,7 +3168,7 @@ export class DxfScene {
             } else if (gtype === BatchingKey.GeometryType.INDEXED_LINES) {
                 const out = this._GetBatch(new BatchingKey(layerName, null,
                     BatchingKey.GeometryType.LINES, color, blockBatch.key.lineType ?? 0,
-                    blockBatch.key.isText, isMask))
+                    blockBatch.key.isText, isMask, ribbonMode))
                 for (const chunk of blockBatch.chunks) {
                     const vbuf = chunk.vertices, ibuf = chunk.indices
                     for (let i = 0; i + 1 < ibuf.size; i += 2) {
@@ -3177,7 +3179,7 @@ export class DxfScene {
                 }
             } else if (gtype === BatchingKey.GeometryType.TRIANGLES) {
                 const out = this._GetBatch(new BatchingKey(layerName, null,
-                    BatchingKey.GeometryType.TRIANGLES, color, 0, blockBatch.key.isText, isMask))
+                    BatchingKey.GeometryType.TRIANGLES, color, 0, blockBatch.key.isText, isMask, ribbonMode))
                 const buf = blockBatch.vertices
                 for (let i = 0; i + 5 < buf.size; i += 6) {
                     this._EmitClippedTriangle(storedClip, buf.Get(i), buf.Get(i + 1),
@@ -3185,7 +3187,7 @@ export class DxfScene {
                 }
             } else if (gtype === BatchingKey.GeometryType.INDEXED_TRIANGLES) {
                 const out = this._GetBatch(new BatchingKey(layerName, null,
-                    BatchingKey.GeometryType.TRIANGLES, color, 0, blockBatch.key.isText, isMask))
+                    BatchingKey.GeometryType.TRIANGLES, color, 0, blockBatch.key.isText, isMask, ribbonMode))
                 for (const chunk of blockBatch.chunks) {
                     const vbuf = chunk.vertices, ibuf = chunk.indices
                     for (let i = 0; i + 2 < ibuf.size; i += 3) {
@@ -3510,12 +3512,27 @@ export class DxfScene {
                               indices: [0, 1, 2, 0, 2, 3], layer, color})
             return
         }
+        /* v2.12 thin-line mode ("얇은 선", default ON): a wide polyline is also emitted as a
+         * hairline centre line (ribbon = 2) next to its thick ribbon mesh (ribbon = 1). The viewer
+         * shows one and hides the other, so switching thin lines needs no scene rebuild. The
+         * ribbon stays authored-width for the OFF state (v2.2 behaviour).
+         */
+        if (pattern) {
+            const pairs = this._DashThinPolyline(path.pts, closed, pattern)
+            if (pairs && pairs.length > 0) {
+                yield new Entity({type: Entity.Type.LINE_SEGMENTS, vertices: pairs,
+                                  layer, color, ribbon: 2})
+            }
+        } else {
+            yield new Entity({type: Entity.Type.POLYLINE, vertices: path.pts,
+                              layer, color, lineType: 0, shape: closed, ribbon: 2})
+        }
         if (pattern) {
             const dashed = this._BuildDashedRibbonGeometry(path, pattern)
             if (dashed) {
                 if (dashed.indices.length > 0) {
                     yield new Entity({type: Entity.Type.TRIANGLES, vertices: dashed.vertices,
-                                      indices: dashed.indices, layer, color})
+                                      indices: dashed.indices, layer, color, ribbon: 1})
                 }
                 return
             }
@@ -3523,7 +3540,7 @@ export class DxfScene {
         const ribbon = this._BuildRibbonGeometry(path)
         if (ribbon) {
             yield new Entity({type: Entity.Type.TRIANGLES, vertices: ribbon.vertices,
-                              indices: ribbon.indices, layer, color})
+                              indices: ribbon.indices, layer, color, ribbon: 1})
         }
     }
 
@@ -3881,7 +3898,8 @@ export class DxfScene {
             throw Error("Even number of vertices expected")
         }
         const key = new BatchingKey(entity.layer, blockCtx?.name,
-                                    BatchingKey.GeometryType.LINES, entity.color, entity.lineType)
+                                    BatchingKey.GeometryType.LINES, entity.color, entity.lineType,
+                                    entity.text, entity.mask, entity.ribbon)
         const batch = this._GetBatch(key)
         for (const v of entity.vertices) {
             batch.PushVertex(this._TransformVertex(v, blockCtx))
@@ -3903,7 +3921,7 @@ export class DxfScene {
         if (verticesCount <= 3) {
             const key = new BatchingKey(entity.layer, blockCtx?.name,
                                         BatchingKey.GeometryType.LINES, entity.color,
-                                        entity.lineType)
+                                        entity.lineType, entity.text, entity.mask, entity.ribbon)
             const batch = this._GetBatch(key)
             let prev = null
             for (const v of entity.vertices) {
@@ -3923,7 +3941,8 @@ export class DxfScene {
 
         const key = new BatchingKey(entity.layer, blockCtx?.name,
                                     BatchingKey.GeometryType.INDEXED_LINES,
-                                    entity.color, entity.lineType)
+                                    entity.color, entity.lineType, entity.text, entity.mask,
+                                    entity.ribbon)
         const batch = this._GetBatch(key)
         /* Line may be split if exceeds chunk limit. */
         for (const lineChunk of entity._IterateLineChunks()) {
@@ -3952,7 +3971,7 @@ export class DxfScene {
         }
         const key = new BatchingKey(entity.layer, blockCtx?.name,
                                     BatchingKey.GeometryType.INDEXED_TRIANGLES,
-                                    entity.color, 0, entity.text, entity.mask)
+                                    entity.color, 0, entity.text, entity.mask, entity.ribbon)
         const batch = this._GetBatch(key)
         /* A large solid hatch may exceed the chunk limit. */
         for (const triChunk of entity._IterateTriangleChunks()) {
@@ -4712,9 +4731,11 @@ export class Entity {
      * @param {Boolean} params.shape true if closed shape.
      * @param {Boolean} [params.mask] true for a background mask fill (MTEXT background fill /
      *  WIPEOUT) - drawn above line work and below text, not color corrected (v2.6).
+     * @param {number} [params.ribbon] v2.12 thin-line mode: 1 = thick ribbon mesh of a wide
+     *  polyline, 2 = its hairline centre line stand-in.
      */
     constructor({type, vertices, indices = null, layer = null, color, lineType = 0,
-                 shape = false, text = false, mask = false}) {
+                 shape = false, text = false, mask = false, ribbon = 0}) {
         this.type = type
         this.vertices = vertices
         this.indices = indices
@@ -4726,6 +4747,8 @@ export class Entity {
         this.text = !!text
         /* True for background mask fills (v2.6). */
         this.mask = !!mask
+        /* v2.12: 1 = thick ribbon of a wide polyline, 2 = its thin hairline centre line. */
+        this.ribbon = ribbon | 0
     }
 
     /** Check the entity can be written to a batch. A non-finite vertex would otherwise poison the

@@ -59,18 +59,20 @@ function fmt(n) {
 // ---------------------------------------------------------------------------
 // 엔티티 작성기
 // ---------------------------------------------------------------------------
-function writeCommon(w, { handle, layer, color, trueColor, hidden, linetype }) {
+function writeCommon(w, { handle, layer, color, trueColor, hidden, linetype, lineweight }) {
   w.g(5, handle)
   w.g(100, 'AcDbEntity')
   w.g(8, layer)
   if (linetype) w.g(6, linetype)
   if (color !== undefined) w.g(62, color)
   if (trueColor !== undefined) w.g(420, trueColor)
+  /* 370 선 굵기(lineweight, 1/100 mm) — v2.12 픽스처용 (뷰어는 370 을 그리지 않고 헤어라인 유지) */
+  if (lineweight !== undefined) w.g(370, lineweight)
   if (hidden) w.g(60, 1)
 }
 function line(w, layer, x1, y1, x2, y2, opts = {}) {
   w.g(0, 'LINE')
-  writeCommon(w, { handle: opts.handle ?? w.nextHandle(), layer, color: opts.color, trueColor: opts.trueColor, hidden: opts.hidden, linetype: opts.linetype })
+  writeCommon(w, { handle: opts.handle ?? w.nextHandle(), layer, color: opts.color, trueColor: opts.trueColor, hidden: opts.hidden, linetype: opts.linetype, lineweight: opts.lineweight })
   w.g(100, 'AcDbLine')
   w.g(10, fmt(x1)); w.g(20, fmt(y1)); w.g(30, '0.0')
   w.g(11, fmt(x2)); w.g(21, fmt(y2)); w.g(31, '0.0')
@@ -1739,6 +1741,62 @@ export function buildV211HugeSnap() {
   return w.text()
 }
 
+// 14) v212-display.dxf — 딱도면 v2.12: 스냅 자력 축소(32→14px)·허공 자유점·보조 스냅 좁은 반경(0.6×)
+//     · 얇은 선(굵은 폴리라인 헤어라인 보정) ON/OFF 검증용 익명 픽스처.
+//   - V212-RED (레이어 색 1 빨강): 익명 '빨간 트러스/구조물'
+//       · 상·하현 LWPOLYLINE 상수폭 43=80, 수직재 60, 대각재 50 → 리본(굵은 선)
+//       · 가변폭 LWPOLYLINE 40/41 300→30 / 30→300 (y=-600)
+//       · LINE 선 굵기 370=211(2.11mm)·50(0.50mm) 대조 — 뷰어는 370 미지원(헤어라인 유지)
+//   - V212-SNAP (흰색): 스냅 반경 측정용
+//       · H_LINE (0,-2000)-(6000,-2000)       : 최근접(NEAR)/수직(PERP) 시험용 긴 수평선 (x≈1500, 끝·중점에서 먼 곳)
+//       · CIRCLE 중심 (1000,-3200) r=150
+//       · CROSS-H (2000,-3600)-(5000,-3600) · CROSS-V (3500,-4000)-(3500,-2900) → 교차 (3500,-3600)
+//       · DIAG (6000,-3600)-(8000,-1600)       : p1 (6000,-3000) 에서 수직발 (6300,-3300) — ORTHO 축과 무관한 45° 선
+//     전체 bbox x 0..8000 · y -4000..2000 (뷰 폭 9600 · 중앙 (4000,-1000) 이면 화면에 꽉 참)
+// ===========================================================================
+export function buildV212Display() {
+  const w = new DxfWriter()
+  writeHeader(w, { ltscale: 1 })
+  writeLayerTable(w, [
+    { name: '0', color: 7 },
+    { name: 'V212-RED', color: 1 },
+    { name: 'V212-SNAP', color: 7 },
+  ])
+  w.section('BLOCKS')
+  beginBlock(w, '*Model_Space', [0, 0])
+  endBlock(w)
+  w.endsec()
+  w.section('ENTITIES')
+  /* ---- 빨간 트러스/구조물 (상수폭·가변폭 LWPOLYLINE + 큰 lineweight LINE) ... */
+  lwpoly(w, 'V212-RED', [[0, 2000], [5000, 2000]], false, { handle: 'C201', width: 80 }) // 상현
+  lwpoly(w, 'V212-RED', [[0, 0], [5000, 0]], false, { handle: 'C202', width: 80 }) // 하현
+  for (const [i, x] of [1200, 2500, 3800].entries()) {
+    lwpoly(w, 'V212-RED', [[x, 0], [x, 2000]], false, { handle: `C21${i}`, width: 60 }) // 수직재
+  }
+  const diagonals = [
+    [[0, 0], [1200, 2000]],
+    [[1200, 0], [2500, 2000]],
+    [[2500, 0], [3800, 2000]],
+    [[3800, 0], [5000, 2000]],
+  ]
+  diagonals.forEach((pts, i) => lwpoly(w, 'V212-RED', pts, false, { handle: `C22${i}`, width: 50 }))
+  /* 가변폭 40/41 — 300 → 30 → 300 */
+  lwpoly(w, 'V212-RED', [[0, -600, 300, 30], [3000, -600]], false, { handle: 'C231' })
+  lwpoly(w, 'V212-RED', [[3000, -600, 30, 300], [5000, -600]], false, { handle: 'C232' })
+  /* 선 굵기(lineweight 370) 대조 — 큰 값 211(2.11mm)·50(0.50mm). 뷰어는 370 을 그리지 않는다 */
+  line(w, 'V212-RED', 200, 1200, 4800, 1200, { handle: 'C241', lineweight: 211 })
+  line(w, 'V212-RED', 200, -300, 4800, -300, { handle: 'C242', lineweight: 50 })
+  /* ---- 스냅 반경·보조 스냅 반경 시험용 (V212-SNAP) ---- */
+  line(w, 'V212-SNAP', 0, -2000, 6000, -2000, { handle: 'C301' }) // H_LINE
+  circle(w, 'V212-SNAP', 1000, -3200, 150, { handle: 'C302' }) // CIRCLE 중심
+  line(w, 'V212-SNAP', 2000, -3600, 5000, -3600, { handle: 'C311' }) // CROSS-H
+  line(w, 'V212-SNAP', 3500, -4000, 3500, -2900, { handle: 'C312' }) // CROSS-V → 교차 (3500,-3600)
+  line(w, 'V212-SNAP', 6000, -3600, 8000, -1600, { handle: 'C321' }) // DIAG 45°
+  w.endsec()
+  w.g(0, 'EOF')
+  return w.text()
+}
+
 // CLI
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const a = buildXclipBasic()
@@ -1765,6 +1823,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   fs.writeFileSync(path.join(FIX, 'v29-large-origin.dxf'), l29)
   const m211 = buildV211HugeSnap()
   fs.writeFileSync(path.join(FIX, 'v211-huge-snap.dxf'), m211)
+  const n212 = buildV212Display()
+  fs.writeFileSync(path.join(FIX, 'v212-display.dxf'), n212)
   console.log(`[gen-stress-dxf] xclip-basic.dxf ${(a.length / 1024).toFixed(1)} KB`)
   console.log(`[gen-stress-dxf] stress-135layers.dxf ${(b.length / 1024 / 1024).toFixed(2)} MB`)
   console.log(`[gen-stress-dxf] v22-display.dxf ${(d.length / 1024).toFixed(1)} KB`)
@@ -1777,6 +1837,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   console.log(`[gen-stress-dxf] v29-display.dxf ${(k29.length / 1024).toFixed(1)} KB`)
   console.log(`[gen-stress-dxf] v29-large-origin.dxf ${(l29.length / 1024).toFixed(1)} KB`)
   console.log(`[gen-stress-dxf] v211-huge-snap.dxf ${(m211.length / 1024).toFixed(1)} KB`)
+  console.log(`[gen-stress-dxf] v212-display.dxf ${(n212.length / 1024).toFixed(1)} KB`)
   // --big: 성능 실측용 대형 변형(약 27만 엔티티, 21MB급 현장 DWG 의 DXF 규모에 가깝게)
   if (process.argv.includes('--big')) {
     const c = buildStress135(10)

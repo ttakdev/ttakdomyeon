@@ -5,7 +5,16 @@ import { assetUrl, FONT_PATHS, SAMPLE_DXF_PATH, TTAKGONGSU_STORE_URL } from './c
 import type { DrawingMeta, LayerInfo, LiveState, Measurement, MeasurePoint, Point2, SnapIndex, SnapStatusInfo, TextHit, TextIndex, Theme, Unit } from './types'
 import { setViewerPixelRatio, useDxfViewer } from './lib/useDxfViewer'
 import { convertDwgToDxf, createDxfWorker, drawingUnitToMm } from './lib/dwg'
-import { findAuxSnap, findNearestSnap, measureMetrics, resolveMeasurePoint, SNAP_RADIUS_PX } from './lib/snap'
+import {
+  findAuxSnap,
+  findNearestSnap,
+  measureMetrics,
+  parseSnapStrength,
+  resolveMeasurePoint,
+  SNAP_STRENGTH_STORAGE_KEY,
+  snapStrengthRadiusPx,
+  type SnapStrength,
+} from './lib/snap'
 import { buildSnapIndexFromDxf, buildTextIndexFromDxf, readDxfHeaderQuick, type SnapLimits, type SnapRegion } from './lib/dxfScan'
 import { formatSnapStatusLine, IDLE_SNAP_STATUS } from './lib/snapStatus'
 import { detectDxfEncoding, looksLikeAsciiDxf, looksLikeDwg } from './lib/encoding'
@@ -155,6 +164,29 @@ export function App() {
   })
   const orthoRef = useRef(ortho)
   orthoRef.current = ortho
+  /** v2.12 스냅 자력(민감도) — 약 6 / 보통 10(기본) / 강 18 CSS px, 설정 창에서 고른다 (사용자 확정 "6 10 18 좋다") */
+  const [snapStrength, setSnapStrength] = useState<SnapStrength>(() => {
+    try {
+      return parseSnapStrength(localStorage.getItem(SNAP_STRENGTH_STORAGE_KEY))
+    } catch {
+      return 'normal'
+    }
+  })
+  const snapStrengthRef = useRef(snapStrength)
+  snapStrengthRef.current = snapStrength
+  const snapRadiusPx = snapStrengthRadiusPx(snapStrength)
+  const snapRadiusPxRef = useRef(snapRadiusPx)
+  snapRadiusPxRef.current = snapRadiusPx
+  /** v2.12 얇은 선 — 굵은 폴리라인(LWPOLYLINE/POLYLINE 폭)을 헤어라인 중심선으로 (기본 ON) */
+  const [thinLines, setThinLines] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('ttakdomyeon.thinLines') !== '0'
+    } catch {
+      return true
+    }
+  })
+  const thinLinesRef = useRef(thinLines)
+  thinLinesRef.current = thinLines
   const measureModeRef = useRef(measureMode)
   measureModeRef.current = measureMode
   const measurementsRef = useRef(measurements)
@@ -473,7 +505,12 @@ export function App() {
       snapAtWorld: (x: number, y: number, tol: number) => findNearestSnap(snapRef.current, hiddenLayersRef.current, x, y, tol),
       /* v2.8 보조 스냅(수직·최근접) 검증용 */
       snapAuxAtWorld: (x: number, y: number, tol: number, p1: Point2 | null = null) => findAuxSnap(snapRef.current, hiddenLayersRef.current, x, y, tol, p1),
-      getSnapRadiusPx: () => SNAP_RADIUS_PX,
+      getSnapRadiusPx: () => snapRadiusPxRef.current,
+      /* v2.12: 스냅 자력(약/보통/강) · 얇은 선 모드 */
+      getSnapStrength: () => snapStrengthRef.current,
+      setSnapStrength: (s: SnapStrength) => handleChangeSnapStrength(s),
+      getThinLines: () => thinLinesRef.current,
+      setThinLines: (on: boolean) => handleToggleThinLines(on),
       /* v2.11: 1손가락 제스처 설정값 (롱프레스 ms · 이동 허용 px) */
       getGestureConfig: () => ({ longPressMs: LONG_PRESS_MS, moveTolPx: LONG_PRESS_MOVE_TOL }),
       /* v2.11: 현재 뷰포트 영역(여유 마진 포함) */
@@ -493,8 +530,8 @@ export function App() {
           stats: s.stats,
         }
       },
-      resolvePoint: (p1: Point2 | null, x: number, y: number, tol: number, orthoOn: boolean) =>
-        resolveMeasurePoint(snapRef.current, hiddenLayersRef.current, p1, x, y, tol, orthoOn),
+      resolvePoint: (p1: Point2 | null, x: number, y: number, tol: number, orthoOn: boolean, radiusPx?: number) =>
+        resolveMeasurePoint(snapRef.current, hiddenLayersRef.current, p1, x, y, tol, orthoOn, radiusPx ?? snapRadiusPxRef.current),
       measureMetrics: (a: Point2, b: Point2) => measureMetrics(a, b),
       vault: {
         list: listDrawings,
@@ -1227,6 +1264,45 @@ export function App() {
     }
   }, [])
 
+  /** v2.12: 설정 창 스냅 자력 3단계 (약 6 / 보통 10 / 강 18px) — localStorage 저장 */
+  const handleChangeSnapStrength = useCallback((s: SnapStrength) => {
+    setSnapStrength(s)
+    try {
+      localStorage.setItem(SNAP_STRENGTH_STORAGE_KEY, s)
+    } catch {
+      /* 무시 */
+    }
+  }, [])
+
+  /** v2.12: 얇은 선 ON/OFF — 즉시 씬 가시성만 바꾸므로 재로드 없음 */
+  const handleToggleThinLines = useCallback(
+    (on: boolean) => {
+      setThinLines(on)
+      try {
+        localStorage.setItem('ttakdomyeon.thinLines', on ? '1' : '0')
+      } catch {
+        /* 무시 */
+      }
+      try {
+        viewerRef.current?.SetThinLines(on)
+      } catch {
+        /* 무시 */
+      }
+    },
+    [viewerRef]
+  )
+
+  /** 뷰어가 준비되면 저장된 얇은 선 모드를 적용한다 (기본 ON) */
+  useEffect(() => {
+    const v = viewerRef.current
+    if (!v || !viewerReady) return
+    try {
+      v.SetThinLines(thinLinesRef.current)
+    } catch {
+      /* 무시 */
+    }
+  }, [viewerReady, viewerRef])
+
   const handleSearchJump = (hit: TextHit) => {
     const v = viewerRef.current
     if (!v) return
@@ -1284,6 +1360,7 @@ export function App() {
             viewerReady={viewerReady}
             measureMode={measureMode}
             ortho={ortho}
+            snapRadiusPx={snapRadiusPx}
             unit={unit}
             insunits={drawing?.insunits ?? null}
             measurements={measurements}
@@ -1465,6 +1542,11 @@ export function App() {
         onClose={() => setShowSettings(false)}
         ortho={ortho}
         onToggleOrtho={handleToggleOrtho}
+        snapStrength={snapStrength}
+        snapRadiusPx={snapRadiusPx}
+        onChangeSnapStrength={handleChangeSnapStrength}
+        thinLines={thinLines}
+        onToggleThinLines={handleToggleThinLines}
         snapStatus={snapState}
         snapStatusLine={snapStatusLine}
       />
