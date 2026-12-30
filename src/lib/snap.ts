@@ -1,8 +1,11 @@
-// 딱도면 v2.7 — 정밀 측정 OSNAP(끝점 □ · 교차점 ⊗ · 중심/중간점 ○) + 직교(ORTHO) 보정
+// 딱도면 v2.8 — 정밀 측정 OSNAP(끝점 □ · 교차점 ⊗ · 중심/중간점 ○) + 보조 스냅(수직 ⊥ · 최근접 ◇) + 직교(ORTHO) 보정
 //
-// - 포인트 스냅: 셀 그리드(CSR)로 화면 반경(20 CSS px) 안의 후보만 훑는다 (대형 도면 성능).
+// - 포인트 스냅: 셀 그리드(CSR)로 화면 반경(32 CSS px) 안의 후보만 훑는다 (대형 도면 성능).
 // - 교차점 스냅: 선분(LINE·POLYLINE 변)·원/호를 바운딩 박스 그리드에 넣고
 //   포인터 주변 후보끼리만 교차 계산한다 (선분×선분, 선분×원/호, 원/호×원/호).
+// - 보조 스냅(v2.8): 끝점/교차점/중점/중심이 반경 안에 없을 때
+//   첫 점이 있으면 가까운 선분·원/호로의 수직발(PERP ⊥), 없으면 최근접점(NEAR ◇)에 붙는다.
+//   우선순위: 끝점 > 교차점 > 중간점/중심 > 수직 > 최근접.
 // - 직교 스냅: 첫 점 기준 0°/90°/180°/270° ±5° 안이면 수평·수직 축에 고정하고,
 //   그 축 위의 OSNAP(교차 좌표 포함)을 우선 포착한다.
 import type { Point2, SnapGrid, SnapIndex } from '../types'
@@ -11,15 +14,17 @@ export const K_END = 0
 export const K_MID = 1
 export const K_CENTER = 2
 export const K_INTER = 3
+export const K_PERP = 4
+export const K_NEAR = 5
 
-/** 화면 기준 OSNAP 자동 스냅 반경(CSS px) — 요구 범위 16~24px 의 중앙값 */
-export const SNAP_RADIUS_PX = 20
+/** 화면 기준 OSNAP 자동 스냅 반경(CSS px) — v2.8 모바일 자석감 강화로 20 → 32 */
+export const SNAP_RADIUS_PX = 32
 /** 직교(ORTHO) 자동 고정 허용 각도(±도) */
 export const ORTHO_TOLERANCE_DEG = 5
 /** 직교 고정 시 축 바로 위에 있는 것으로 볼 수직 여유(CSS px) */
 export const ORTHO_PERP_PX = 2
 
-export type SnapHitKind = 'end' | 'mid' | 'center' | 'intersection'
+export type SnapHitKind = 'end' | 'mid' | 'center' | 'intersection' | 'perp' | 'near'
 
 export interface SnapHit {
   x: number
@@ -30,7 +35,7 @@ export interface SnapHit {
 export interface OrthoSnapResult {
   x: number
   y: number
-  kind: 'end' | 'mid' | 'center' | 'intersection' | 'free'
+  kind: 'end' | 'mid' | 'center' | 'intersection' | 'perp' | 'near' | 'free'
   orthoLocked: boolean
   axis: 'h' | 'v' | null
 }
@@ -157,12 +162,12 @@ function layerExcluded(index: SnapIndex, layerId: number, hidden: Set<string>): 
 }
 
 function rankOf(kind: number): number {
-  // 끝점 > 교차점 > 중간점 > 중심 (거리가 같을 때만)
-  return kind === K_END ? 0 : kind === K_INTER ? 1 : kind === K_MID ? 2 : 3
+  // 끝점 > 교차점 > 중간점 > 중심 > 수직 > 최근접 (거리가 같을 때만)
+  return kind === K_END ? 0 : kind === K_INTER ? 1 : kind === K_MID ? 2 : kind === K_CENTER ? 3 : kind === K_PERP ? 4 : 5
 }
 
 function kindOf(k: number): SnapHitKind {
-  return k === K_END ? 'end' : k === K_MID ? 'mid' : k === K_INTER ? 'intersection' : 'center'
+  return k === K_END ? 'end' : k === K_MID ? 'mid' : k === K_INTER ? 'intersection' : k === K_CENTER ? 'center' : k === K_PERP ? 'perp' : 'near'
 }
 
 // ---------------------------------------------------------------------------
@@ -461,8 +466,129 @@ export function findNearestSnap(snap: SnapIndex | null, hiddenLayers: Set<string
 }
 
 // ---------------------------------------------------------------------------
-// 직교(ORTHO): 축 위 OSNAP 우선 포착
+// v2.8 보조 스냅: 수직발(PERP ⊥) · 최근접점(NEAR ◇)
 // ---------------------------------------------------------------------------
+
+/**
+ * 끝점/교차점/중점/중심이 반경 안에 없을 때의 보조 스냅. 숨긴 레이어 제외.
+ * 1) p1 이 있으면: 가까운 선분·원/호 위로 p1 에서 내린 수직발(PERP)이 포인터 반경 안일 때 그 발
+ * 2) 없으면(또는 p1 이 null 이면): 포인터에서 가장 가까운 선분/원/호 위 점(NEAR)
+ */
+export function findAuxSnap(
+  snap: SnapIndex | null,
+  hiddenLayers: Set<string>,
+  x: number,
+  y: number,
+  tol: number,
+  p1: Point2 | null = null
+): SnapHit | null {
+  if (!snap || tol <= 0) return null
+  if (snap.segLayer.length === 0 && snap.arcLayer.length === 0) return null
+  const { segs, arcs } = gatherNear(snap, hiddenLayers, x, y, tol)
+  if (segs.length === 0 && arcs.length === 0) return null
+  if (segs.length > MAX_INTER_CANDIDATES) segs.length = MAX_INTER_CANDIDATES
+  if (arcs.length > MAX_INTER_CANDIDATES) arcs.length = MAX_INTER_CANDIDATES
+  const maxD2 = tol * tol
+  const S = snap
+
+  if (p1) {
+    let bestD2 = maxD2 + 1e-9
+    let bx = 0
+    let by = 0
+    let found = false
+    const consider = (px: number, py: number) => {
+      const dx = px - x
+      const dy = py - y
+      const d2 = dx * dx + dy * dy
+      if (d2 < bestD2 - 1e-12) {
+        bestD2 = d2
+        bx = px
+        by = py
+        found = true
+      }
+    }
+    // 선분 위 수직발: p1 에서 선분의 직선으로 내린 발이 선분 구간 안이고 포인터 반경 안
+    for (let i = 0; i < segs.length; i++) {
+      const a = segs[i]
+      const ax = S.segX1[a]
+      const ay = S.segY1[a]
+      const vx = S.segX2[a] - ax
+      const vy = S.segY2[a] - ay
+      const L2 = vx * vx + vy * vy
+      if (L2 < 1e-18) continue
+      const t = ((p1.x - ax) * vx + (p1.y - ay) * vy) / L2
+      if (t < -1e-9 || t > 1 + 1e-9) continue
+      const tt = Math.max(0, Math.min(1, t))
+      consider(ax + tt * vx, ay + tt * vy)
+    }
+    // 원/호 위 수직발: 중심↔p1 직선이 원과 만나는 두 점 중 호 구간 안이고 포인터 반경 안인 것
+    for (let i = 0; i < arcs.length; i++) {
+      const a = arcs[i]
+      const cx = S.arcCx[a]
+      const cy = S.arcCy[a]
+      const r = S.arcR[a]
+      const dx = p1.x - cx
+      const dy = p1.y - cy
+      const d = Math.hypot(dx, dy)
+      if (d < 1e-12) continue
+      const ux = dx / d
+      const uy = dy / d
+      for (const sgn of [1, -1]) {
+        const px = cx + sgn * r * ux
+        const py = cy + sgn * r * uy
+        if (angleOnArc(Math.atan2(py - cy, px - cx), S.arcA0[a], S.arcA1[a])) consider(px, py)
+      }
+    }
+    if (found) return { x: bx, y: by, kind: 'perp' }
+  }
+
+  // 최근접점(NEAR): 포인터에서 선분/호 위로 가장 가까운 점
+  let bestD2 = maxD2 + 1e-9
+  let bx = 0
+  let by = 0
+  let found = false
+  const considerNear = (px: number, py: number) => {
+    const dx = px - x
+    const dy = py - y
+    const d2 = dx * dx + dy * dy
+    if (d2 < bestD2 - 1e-12) {
+      bestD2 = d2
+      bx = px
+      by = py
+      found = true
+    }
+  }
+  for (let i = 0; i < segs.length; i++) {
+    const a = segs[i]
+    const ax = S.segX1[a]
+    const ay = S.segY1[a]
+    const vx = S.segX2[a] - ax
+    const vy = S.segY2[a] - ay
+    const L2 = vx * vx + vy * vy
+    if (L2 < 1e-18) continue
+    let t = ((x - ax) * vx + (y - ay) * vy) / L2
+    if (t < 0) t = 0
+    else if (t > 1) t = 1
+    considerNear(ax + t * vx, ay + t * vy)
+  }
+  for (let i = 0; i < arcs.length; i++) {
+    const a = arcs[i]
+    const cx = S.arcCx[a]
+    const cy = S.arcCy[a]
+    const r = S.arcR[a]
+    const ang = Math.atan2(y - cy, x - cx)
+    if (angleOnArc(ang, S.arcA0[a], S.arcA1[a])) {
+      considerNear(cx + r * Math.cos(ang), cy + r * Math.sin(ang))
+    } else {
+      // 호 밖이면 호의 두 끝점 중 가까운 쪽이 호 위 최근접점
+      const e0 = S.arcA0[a]
+      const e1 = S.arcA1[a]
+      considerNear(cx + r * Math.cos(e0), cy + r * Math.sin(e0))
+      considerNear(cx + r * Math.cos(e1), cy + r * Math.sin(e1))
+    }
+  }
+  return found ? { x: bx, y: by, kind: 'near' } : null
+}
 
 /** 직교 고정 축(p1 을 지나는 수평/수직 무한선) 위에서 (projX, projY) 에 가장 가까운 OSNAP (교차 좌표 포함) */
 export function findAxisSnap(
@@ -650,7 +776,10 @@ export function resolveMeasurePoint(
   orthoOn: boolean
 ): OrthoSnapResult {
   const hit = snap ? findNearestSnap(snap, hidden, x, y, tol) : null
-  const base: OrthoSnapResult = hit ? { x: hit.x, y: hit.y, kind: hit.kind, orthoLocked: false, axis: null } : { x, y, kind: 'free', orthoLocked: false, axis: null }
+  // v2.8: 끝점/교차점/중점/중심이 없으면 수직발(PERP) → 최근접점(NEAR) 보조 스냅
+  const aux = !hit && snap ? findAuxSnap(snap, hidden, x, y, tol, p1) : null
+  const eff = hit ?? aux
+  const base: OrthoSnapResult = eff ? { x: eff.x, y: eff.y, kind: eff.kind, orthoLocked: false, axis: null } : { x, y, kind: 'free', orthoLocked: false, axis: null }
   if (!p1 || !orthoOn) return base
   const dx = x - p1.x
   const dy = y - p1.y

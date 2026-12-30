@@ -128,7 +128,7 @@ export function MeasurePanel({ unit, onUnit, insunits, measurements, pending, li
         </ul>
       )}
 
-      <div className="measure-hint">{pending ? '첫 점을 찍었어요 · 다음 점을 길게 눌러 미세 조정한 뒤 손을 떼세요' : '거리를 잴 두 점을 길게 눌러 정밀 포착하세요 · 점 가까이에서 끝점(□)·교차점(⊗)·중심/중간점(○)에 스냅돼요'}</div>
+      <div className="measure-hint">{pending ? '첫 점을 찍었어요 · 다음 점을 길게 눌러 미세 조정한 뒤 손을 떼세요' : '거리를 잴 두 점을 길게 눌러 정밀 포착하세요 · 점 가까이에서 끝점(□)·교차점(⊗)·중간점/중심(○)·수직(⊥)·최근접(◇)에 스냅돼요'}</div>
       {snapProgress !== null && (
         <div className="measure-hint measure-hint-snap" role="status" data-testid="snap-progress">
           스냅 포인트를 준비하는 중… {Math.round(Math.max(0, Math.min(1, snapProgress)) * 100)}%

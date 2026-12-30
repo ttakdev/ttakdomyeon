@@ -34,7 +34,7 @@ export function SettingsModal({ open, onClose, ortho, onToggleOrtho }: SettingsM
             </label>
           </div>
           <p className="vault-warn" data-testid="settings-snap-note">
-            객체 스냅(OSNAP): 끝점 □ · 교차점 ⊗ · 중심/중간점 ○ — 포인터 20px 안에서 자동 포착, OFF 레이어·숨김(60=1) 객체는 제외.
+            객체 스냅(OSNAP): 끝점 □ · 교차점 ⊗ · 중간점/중심 ○ · 수직 ⊥ · 최근접 ◇ — 포인터 32px 안에서 자동 포착, 블록(INSERT) 내부 기하 포함 · OFF 레이어·숨김(60=1) 객체는 제외.
           </p>
         </div>
       </div>

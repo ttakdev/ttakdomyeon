@@ -1,6 +1,6 @@
 import type { TextHit, TextIndex } from '../types'
 
-export { findNearestSnap, findAxisSnap, resolveMeasurePoint, measureMetrics, formatAngle, SNAP_RADIUS_PX, ORTHO_TOLERANCE_DEG, ORTHO_PERP_PX } from './snap'
+export { findNearestSnap, findAuxSnap, findAxisSnap, resolveMeasurePoint, measureMetrics, formatAngle, SNAP_RADIUS_PX, ORTHO_TOLERANCE_DEG, ORTHO_PERP_PX } from './snap'
 export type { SnapHit, SnapHitKind, OrthoSnapResult, MeasureMetrics } from './snap'
 
 let reqSeq = 0
@@ -72,11 +72,15 @@ export function snapKindLabel(kind: string): string {
     case 'end':
       return '끝점'
     case 'mid':
-      return '중점'
+      return '중간점'
     case 'center':
       return '중심'
     case 'intersection':
       return '교차점'
+    case 'perp':
+      return '수직'
+    case 'near':
+      return '최근접'
     default:
       return '자유점'
   }

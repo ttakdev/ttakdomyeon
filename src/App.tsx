@@ -5,7 +5,7 @@ import { assetUrl, FONT_PATHS, SAMPLE_DXF_PATH, TTAKGONGSU_STORE_URL } from './c
 import type { DrawingMeta, LayerInfo, LiveState, Measurement, MeasurePoint, Point2, SnapIndex, TextHit, TextIndex, Theme, Unit } from './types'
 import { setViewerPixelRatio, useDxfViewer } from './lib/useDxfViewer'
 import { convertDwgToDxf, createDxfWorker, drawingUnitToMm } from './lib/dwg'
-import { findNearestSnap, measureMetrics, resolveMeasurePoint } from './lib/snap'
+import { findAuxSnap, findNearestSnap, measureMetrics, resolveMeasurePoint, SNAP_RADIUS_PX } from './lib/snap'
 import { buildSnapIndexFromDxf, buildTextIndexFromDxf, readDxfHeaderQuick } from './lib/dxfScan'
 import { detectDxfEncoding, looksLikeAsciiDxf, looksLikeDwg } from './lib/encoding'
 import {
@@ -287,6 +287,9 @@ export function App() {
         ortho: orthoRef.current,
       }),
       snapAtWorld: (x: number, y: number, tol: number) => findNearestSnap(snapRef.current, hiddenLayersRef.current, x, y, tol),
+      /* v2.8 보조 스냅(수직·최근접) 검증용 */
+      snapAuxAtWorld: (x: number, y: number, tol: number, p1: Point2 | null = null) => findAuxSnap(snapRef.current, hiddenLayersRef.current, x, y, tol, p1),
+      getSnapRadiusPx: () => SNAP_RADIUS_PX,
       getSnapIndexStats: () => {
         const s = snapRef.current
         if (!s) return null
@@ -296,6 +299,7 @@ export function App() {
           arcs: s.arcLayer.length,
           gridCells: s.grid.cols * s.grid.rows,
           offLayers: s.layerNames.filter((_, i) => s.layerOff[i] === 1),
+          layers: s.layerNames,
         }
       },
       resolvePoint: (p1: Point2 | null, x: number, y: number, tol: number, orthoOn: boolean) =>

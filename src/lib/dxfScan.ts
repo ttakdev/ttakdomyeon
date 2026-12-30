@@ -251,6 +251,13 @@ interface RawEntity {
   hasEnd: boolean
   // 상태
   curX: number | null
+  // v2.8 INSERT/MINSERT (그룹 2 블록 이름 · 41/42 스케일 · 70/71 배열 · 44/45 간격)
+  blockName: string
+  sx: number
+  sy: number
+  rows: number
+  colSpacing: number
+  rowSpacing: number
 }
 
 function newRaw(type: string): RawEntity {
@@ -275,6 +282,268 @@ function newRaw(type: string): RawEntity {
     hasStart: false,
     hasEnd: false,
     curX: null,
+    blockName: '',
+    sx: 1,
+    sy: 1,
+    rows: 1,
+    colSpacing: 0,
+    rowSpacing: 0,
+  }
+}
+
+// ---------------------------------------------------------------------------
+// v2.8: BLOCKS 정의와 INSERT/중첩 INSERT → 월드 좌표 2D 아핀 변환
+//   world = T(삽입점) · R(50 회전) · S(41/42 스케일) · T(-블록 기준점)
+//   (dxf-viewer 의 BlockContext.GetInsertionTransform 과 같은 순서. 음수 스케일/미러 포함)
+// ---------------------------------------------------------------------------
+interface Mat2D {
+  a: number
+  b: number
+  c: number
+  d: number
+  tx: number
+  ty: number
+}
+
+interface BlockDef {
+  /** 대문자·trim 정규화 이름 */
+  key: string
+  baseX: number
+  baseY: number
+  entities: RawEntity[]
+}
+
+const IDENTITY: Mat2D = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 }
+/** 최대 중첩 깊이 (순환 참조·폭주 방어) */
+const MAX_BLOCK_DEPTH = 8
+/** 블록에서 펼쳐 내보낼 최대 기하 엔티티 수 (대형 21MB 도면 메모리·시간 상한) */
+const MAX_BLOCK_ENTITIES = 600_000
+/** MINSERT 배열 포함 전체 인스턴스 생성 상한 */
+const MAX_BLOCK_INSTANCES = 200_000
+
+function insertMatrix(bx: number, by: number, sx: number, sy: number, cos: number, sin: number, px: number, py: number): Mat2D {
+  const a = cos * sx
+  const b = -sin * sy
+  const c = sin * sx
+  const d = cos * sy
+  return { a, b, c, d, tx: px - (a * bx + b * by), ty: py - (c * bx + d * by) }
+}
+
+function compose(M: Mat2D, N: Mat2D): Mat2D {
+  return {
+    a: M.a * N.a + M.b * N.c,
+    b: M.a * N.b + M.b * N.d,
+    c: M.c * N.a + M.d * N.c,
+    d: M.c * N.b + M.d * N.d,
+    tx: M.a * N.tx + M.b * N.ty + M.tx,
+    ty: M.c * N.tx + M.d * N.ty + M.ty,
+  }
+}
+
+/** 블록 내부 엔티티 하나를 변환 행렬 M 으로 월드에 펼쳐 스냅 인덱스(Accum)에 넣는다 */
+function emitTransformed(e: RawEntity, M: Mat2D, layer: string, acc: Accum) {
+  const det = M.a * M.d - M.b * M.c
+  const k = Math.sqrt(Math.abs(det)) || 1
+  const tp = (x: number, y: number) => ({ x: M.a * x + M.b * y + M.tx, y: M.c * x + M.d * y + M.ty })
+  switch (e.type) {
+    case 'LINE': {
+      if (!Number.isFinite(e.x) || !Number.isFinite(e.y) || !Number.isFinite(e.x2) || !Number.isFinite(e.y2)) break
+      const p1 = tp(e.x, e.y)
+      const p2 = tp(e.x2, e.y2)
+      pushSnap(acc, p1.x, p1.y, K_END, layer)
+      pushSnap(acc, p2.x, p2.y, K_END, layer)
+      pushSnap(acc, (p1.x + p2.x) / 2, (p1.y + p2.y) / 2, K_MID, layer)
+      pushSeg(acc, p1.x, p1.y, p2.x, p2.y, layer)
+      break
+    }
+    case 'LWPOLYLINE':
+    case 'POLYLINE': {
+      const v: { x: number; y: number }[] = []
+      for (const p of e.pts) {
+        if (Number.isFinite(p.x) && Number.isFinite(p.y)) v.push(tp(p.x, p.y))
+      }
+      if (v.length === 0) break
+      for (const p of v) pushSnap(acc, p.x, p.y, K_END, layer)
+      const closed = (e.flags & 1) === 1
+      const n = v.length
+      const segs = closed ? n : n - 1
+      for (let i = 0; i < segs; i++) {
+        const a = v[i]
+        const b = v[(i + 1) % n]
+        pushSnap(acc, (a.x + b.x) / 2, (a.y + b.y) / 2, K_MID, layer)
+        pushSeg(acc, a.x, a.y, b.x, b.y, layer)
+      }
+      break
+    }
+    case 'CIRCLE': {
+      if (!Number.isFinite(e.x) || !Number.isFinite(e.y) || !Number.isFinite(e.radius) || !(e.radius > 0)) break
+      const c = tp(e.x, e.y)
+      const r = e.radius
+      pushSnap(acc, c.x, c.y, K_CENTER, layer)
+      for (const a of [0, Math.PI / 2, Math.PI, (Math.PI * 3) / 2]) {
+        const q = tp(e.x + r * Math.cos(a), e.y + r * Math.sin(a))
+        pushSnap(acc, q.x, q.y, K_END, layer)
+      }
+      // 비균일 스케일이면 원이 타원이 되지만 교차 계산용으로는 기하평균 반지름 원으로 근사한다
+      pushArc(acc, c.x, c.y, r * k, 0, Math.PI * 2, layer)
+      break
+    }
+    case 'ARC': {
+      if (!Number.isFinite(e.x) || !Number.isFinite(e.y) || !Number.isFinite(e.radius) || !(e.radius > 0)) break
+      const r = e.radius
+      const c = tp(e.x, e.y)
+      const a0 = e.hasStart ? (e.startAngle * Math.PI) / 180 : 0
+      const a1 = e.hasEnd ? (e.endAngle * Math.PI) / 180 : 0
+      let mid = (a0 + a1) / 2
+      if (a1 < a0) mid = (a0 + a1 + Math.PI * 2) / 2
+      const p0 = tp(e.x + r * Math.cos(a0), e.y + r * Math.sin(a0))
+      const p1 = tp(e.x + r * Math.cos(a1), e.y + r * Math.sin(a1))
+      const pm = tp(e.x + r * Math.cos(mid), e.y + r * Math.sin(mid))
+      pushSnap(acc, c.x, c.y, K_CENTER, layer)
+      pushSnap(acc, p0.x, p0.y, K_END, layer)
+      pushSnap(acc, p1.x, p1.y, K_END, layer)
+      pushSnap(acc, pm.x, pm.y, K_MID, layer)
+      const TWO = Math.PI * 2
+      let s0 = Math.atan2(p0.y - c.y, p0.x - c.x)
+      let s1 = Math.atan2(p1.y - c.y, p1.x - c.x)
+      const sm = Math.atan2(pm.y - c.y, pm.x - c.x)
+      const span01 = ((((s1 - s0) % TWO) + TWO) % TWO) || TWO
+      const rel = (((sm - s0) % TWO) + TWO) % TWO
+      // 미러(음수 스케일)로 호 방향이 뒤집히면 시작·끝을 맞바꿔 반시계(CCW) 호로 정규화한다
+      if (rel > span01 + 1e-9) {
+        const tmp = s0
+        s0 = s1
+        s1 = tmp
+      }
+      pushArc(acc, c.x, c.y, r * k, s0, s1, layer)
+      break
+    }
+    case 'ELLIPSE': {
+      if (Number.isFinite(e.x) && Number.isFinite(e.y)) {
+        const c = tp(e.x, e.y)
+        pushSnap(acc, c.x, c.y, K_CENTER, layer)
+      }
+      break
+    }
+    case 'SPLINE': {
+      for (const p of e.pts) {
+        if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) continue
+        const q = tp(p.x, p.y)
+        pushSnap(acc, q.x, q.y, K_END, layer)
+      }
+      break
+    }
+    case 'POINT': {
+      if (Number.isFinite(e.x) && Number.isFinite(e.y)) {
+        const q = tp(e.x, e.y)
+        pushSnap(acc, q.x, q.y, K_END, layer)
+      }
+      break
+    }
+    case 'SOLID':
+    case '3DFACE': {
+      for (const p of e.pts) {
+        if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) continue
+        const q = tp(p.x, p.y)
+        pushSnap(acc, q.x, q.y, K_END, layer)
+      }
+      break
+    }
+    default:
+      break
+  }
+}
+
+interface ExpandTask {
+  blockKey: string
+  M: Mat2D
+  layer: string
+  stack: string[]
+}
+
+interface ExpandSeed {
+  e: RawEntity
+  layer: string
+}
+
+/**
+ * ENTITIES 의 INSERT 목록을 BLOCKS 정의로 펼쳐 스냅 인덱스에 넣는다 (v2.8).
+ * - Layer 0 상속: 블록 내부 엔티티가 레이어 0(또는 빈 값)이면 부모 INSERT 의 유효 레이어를 따른다
+ * - OFF(62<0)·동결(70&1) 레이어, 60=1 숨김 엔티티/숨김 INSERT 는 제외
+ * - 순환 참조는 스택 검사로, 깊이는 MAX_BLOCK_DEPTH(8)로 막고, 엔티티 수는 MAX_BLOCK_ENTITIES 로 상한
+ */
+async function expandBlocks(expansions: ExpandSeed[], blockDefs: Map<string, BlockDef>, acc: Accum, opts: ScanOptions): Promise<void> {
+  const tasks: ExpandTask[] = []
+  let instanceCount = 0
+  const enqueueInsert = (e: RawEntity, parentM: Mat2D, parentLayer: string, stack: string[]) => {
+    const key = e.blockName.trim().toUpperCase()
+    if (!key || !blockDefs.has(key)) return
+    if (stack.includes(key) || stack.length >= MAX_BLOCK_DEPTH) return
+    const def = blockDefs.get(key) as BlockDef
+    const normIns = (e.layer || '').trim().toUpperCase()
+    const insLayer = normIns === '' || normIns === '0' ? parentLayer : e.layer
+    if (acc.layerOff.get(insLayer.trim().toUpperCase())) return
+    const sx = Number.isFinite(e.sx) && e.sx !== 0 ? e.sx : 1
+    const sy = Number.isFinite(e.sy) && e.sy !== 0 ? e.sy : 1
+    const rot = Number.isFinite(e.rot) ? e.rot : 0
+    const cols = Math.max(1, Math.min(1000, Math.floor(e.flags) || 1))
+    const rows = Math.max(1, Math.min(1000, Math.floor(e.rows) || 1))
+    const cs = Number.isFinite(e.colSpacing) ? e.colSpacing : 0
+    const rs = Number.isFinite(e.rowSpacing) ? e.rowSpacing : 0
+    const th = (rot * Math.PI) / 180
+    const cos = Math.cos(th)
+    const sin = Math.sin(th)
+    const nextStack = stack.concat(key)
+    outer: for (let c = 0; c < cols; c++) {
+      for (let r = 0; r < rows; r++) {
+        if (instanceCount >= MAX_BLOCK_INSTANCES) break outer
+        // MINSERT 배열 간격은 INSERT 의 회전 축을 따라(스케일은 곱하지 않는다 — dxf-viewer 와 동일)
+        const ox = c * cs
+        const oy = r * rs
+        const shiftX = ox * cos - oy * sin
+        const shiftY = ox * sin + oy * cos
+        const px = e.x + shiftX
+        const py = e.y + shiftY
+        if (!Number.isFinite(px) || !Number.isFinite(py)) continue
+        const N = insertMatrix(def.baseX, def.baseY, sx, sy, cos, sin, px, py)
+        tasks.push({ blockKey: key, M: compose(parentM, N), layer: insLayer, stack: nextStack })
+        instanceCount++
+      }
+    }
+  }
+
+  for (const seed of expansions) enqueueInsert(seed.e, IDENTITY, seed.layer, [])
+  let emitted = 0
+  let work = 0
+  let capped = false
+  while (tasks.length > 0) {
+    const task = tasks.pop() as ExpandTask
+    if (task.stack.length > MAX_BLOCK_DEPTH) continue
+    const def = blockDefs.get(task.blockKey)
+    if (!def) continue
+    for (const e of def.entities) {
+      if (e.hidden) continue
+      const norm = (e.layer || '').trim().toUpperCase()
+      const layer = norm === '' || norm === '0' ? task.layer : e.layer
+      if (acc.layerOff.get(layer.trim().toUpperCase())) continue
+      if (e.type === 'INSERT') {
+        enqueueInsert(e, task.M, layer, task.stack)
+        continue
+      }
+      if (emitted >= MAX_BLOCK_ENTITIES) {
+        capped = true
+        break
+      }
+      emitTransformed(e, task.M, layer, acc)
+      emitted++
+      work++
+      if ((work & 8191) === 0) {
+        opts.onProgress?.(Math.min(0.995, 0.5 + 0.495 * (emitted / MAX_BLOCK_ENTITIES)))
+        await new Promise((r) => setTimeout(r, 0))
+        if (opts.isCancelled?.()) return
+      }
+    }
+    if (capped) break
   }
 }
 
@@ -495,11 +764,37 @@ async function scanEntities(
     if (layerRecName) acc.layerOff.set(normLayerKey(layerRecName), layerRecColor < 0 || (layerRecFlags & 1) !== 0)
   }
 
+  // v2.8: BLOCKS 섹션 정의와 ENTITIES 의 INSERT 확장 작업 목록
+  const blockDefs = new Map<string, BlockDef>()
+  // TS 는 클로저 안의 대입을 보지 못하므로 get/set 으로 좁힘을 피한다
+  const blockState: { cur: BlockDef | null } = { cur: null }
+  const getCurBlock = (): BlockDef | null => blockState.cur
+  const setCurBlock = (b: BlockDef | null) => {
+    blockState.cur = b
+  }
+  const expansions: ExpandSeed[] = []
+
   let lastPolyline: RawEntity | null = null
+  const pushEntity = (e: RawEntity) => {
+    if (section === 'BLOCKS') {
+      const cb0 = getCurBlock()
+      if (wantSnap && cb0) cb0.entities.push(e)
+      return
+    }
+    emitEntity(e, acc, wantSnap, wantText)
+    // v2.8: 숨긴 INSERT(60=1)는 제외 — 보이는 INSERT 만 블록 내부 기하를 펼친다
+    if (wantSnap && e.type === 'INSERT' && !e.hidden) expansions.push({ e, layer: e.layer || '0' })
+  }
   const finalize = () => {
     if (!cur) return
     const e = cur
     cur = null
+    if (e.type === 'BLOCK') {
+      if (section === 'BLOCKS') {
+        setCurBlock({ key: e.blockName.trim().toUpperCase(), baseX: Number.isFinite(e.x) ? e.x : 0, baseY: Number.isFinite(e.y) ? e.y : 0, entities: [] })
+      }
+      return
+    }
     if (e.type === 'VERTEX') {
       // POLYLINE 의 정점은 부모(POLYLINE)의 pts 로 합친다
       if (lastPolyline && Number.isFinite(e.x) && Number.isFinite(e.y)) {
@@ -511,20 +806,20 @@ async function scanEntities(
       if (lastPolyline) {
         const poly = lastPolyline
         lastPolyline = null
-        emitEntity(poly, acc, wantSnap, wantText)
+        pushEntity(poly)
       }
       return
     }
     if (lastPolyline) {
       const poly = lastPolyline
       lastPolyline = null
-      emitEntity(poly, acc, wantSnap, wantText)
+      pushEntity(poly)
     }
     if (e.type === 'POLYLINE') {
       lastPolyline = e
       return
     }
-    emitEntity(e, acc, wantSnap, wantText)
+    pushEntity(e)
   }
 
 
@@ -544,7 +839,12 @@ async function scanEntities(
         if (lastPolyline) {
           const poly = lastPolyline
           lastPolyline = null
-          emitEntity(poly, acc, wantSnap, wantText)
+          pushEntity(poly)
+        }
+        const cbSec = getCurBlock()
+        if (section === 'BLOCKS' && cbSec) {
+          if (cbSec.key) blockDefs.set(cbSec.key, cbSec)
+          setCurBlock(null)
         }
         section = ''
         continue
@@ -559,6 +859,25 @@ async function scanEntities(
         } else {
           flushLayerRec()
         }
+      }
+      if (section === 'BLOCKS') {
+        if (sc.eqAscii('ENDBLK')) {
+          const cbEnd = getCurBlock()
+          if (cbEnd) {
+            if (cbEnd.key) blockDefs.set(cbEnd.key, cbEnd)
+            setCurBlock(null)
+          }
+          continue
+        }
+        const type = sc.str().toUpperCase()
+        cur = newRaw(type)
+        count++
+        if (count % yieldEvery === 0) {
+          opts.onProgress?.(sc.pos / total)
+          await new Promise((r) => setTimeout(r, 0))
+          if (opts.isCancelled?.()) return acc
+        }
+        continue
       }
       if (section === 'ENTITIES') {
         const type = sc.str().toUpperCase()
@@ -583,7 +902,7 @@ async function scanEntities(
       else if (code === 70) layerRecFlags = sc.num()
       continue
     }
-    if (section !== 'ENTITIES' || !cur) continue
+    if ((section !== 'ENTITIES' && section !== 'BLOCKS') || !cur) continue
 
     switch (code) {
       case 8:
@@ -591,6 +910,25 @@ async function scanEntities(
         break
       case 60:
         cur.hidden = sc.num() !== 0
+        break
+      case 2:
+        // v2.8: INSERT 참조 블록 이름 · BLOCK 정의 이름
+        if (cur.type === 'INSERT' || cur.type === 'BLOCK') cur.blockName = sc.str()
+        break
+      case 41:
+        if (cur.type === 'INSERT') cur.sx = sc.num()
+        break
+      case 42:
+        if (cur.type === 'INSERT') cur.sy = sc.num()
+        break
+      case 44:
+        if (cur.type === 'INSERT') cur.colSpacing = sc.num()
+        break
+      case 45:
+        if (cur.type === 'INSERT') cur.rowSpacing = sc.num()
+        break
+      case 71:
+        if (cur.type === 'INSERT') cur.rows = sc.num()
         break
       case 10: {
         const x = sc.num()
@@ -669,7 +1007,10 @@ async function scanEntities(
   if (lastPolyline) {
     const poly = lastPolyline
     lastPolyline = null
-    emitEntity(poly, acc, wantSnap, wantText)
+    pushEntity(poly)
+  }
+  if (wantSnap && expansions.length > 0 && blockDefs.size > 0) {
+    await expandBlocks(expansions, blockDefs, acc, opts)
   }
   opts.onProgress?.(1)
   return acc

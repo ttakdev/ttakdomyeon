@@ -967,6 +967,19 @@ p {
   stroke-width: 2.6;
 }
 
+.ov-snap-tag rect {
+  fill: rgba(8, 15, 24, 0.92);
+  stroke: #22c55e;
+  stroke-width: 1.2;
+}
+
+.ov-snap-tag text {
+  fill: #22c55e;
+  font-size: 11px;
+  font-weight: 800;
+  font-family: inherit;
+}
+
 .measure-readout {
   display: flex;
   align-items: stretch;

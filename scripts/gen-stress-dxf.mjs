@@ -1444,6 +1444,100 @@ export function buildV27Display() {
   return w.text()
 }
 
+// 9) v28-display.dxf — 딱도면 v2.8 INSERT/중첩 블록 내부 기하 OSNAP · Layer 0 상속 · 숨김/OFF 제외 · PERP/NEAR 보조 스냅
+//    모든 좌표·이름은 익명(V28-…)이며, 회전/스케일/음수 스케일/중첩/MINSERT 좌표가 정확히 떨어지게 골랐다.
+//      - B1 (기준 0,0): LINE (0,0)-(1000,0) · LINE (500,-400)-(500,400) 교차 (500,0) · CIRCLE (1500,0) r300 ·
+//              LWPOLYLINE (2000,0)-(3000,0)-(3000,1000) · V28-INNER LINE (0,2000)-(1000,2000)
+//        INSERT #1 @(1000,1000) rot0 scale1    → 끝점 (1000,1000) · 교차 (1500,1000) · 중심 (2500,1000) · 폴리 끝점 (4000,2000)
+//        INSERT #2 @(10000,1000) rot90 scale0.5→ 끝점 (10000,1500) · 교차 (10000,1250) · 중심 (10000,1750) r150
+//        INSERT #3 @(20000,1000) sx=-1(미러)   → 끝점 (19000,1000) · 교차 (19500,1000) · 중심 (18500,1000)
+//      - B_NEST_OUT (기준 100,100): LINE (100,100)-(1100,100) + B_NEST_IN 을 (600,100) scale2 rot0 과 (600,700) scale1.5 rot90 에 중첩
+//        B_NEST_IN (기준 0,0): LINE (0,0)-(600,0) · CIRCLE (600,300) r200
+//        INSERT @(30000,1000) → 바깥선 (30000,1000)-(31000,1000) · 중첩1 끝점 (31700,1000) 중심 (31700,1600) r400 ·
+//                               중첩2 끝점 (30500,2500) 중심 (30050,2500) r300
+//      - B_HIDE: 보이는 LINE (0,0)-(500,0) · 숨김 LINE (0,500)-(500,500, 60=1) · V28-OFF LINE (0,-500)-(500,-500)
+//        INSERT @(50000,1000) → 보임 (50000,1000) 만 스냅
+//      - 숨긴 INSERT(@40000,1000) · V28-OFF INSERT(@60000,1000) · V28-FROZ INSERT(@70000,1000) → 전부 제외
+//      - B_DOT CIRCLE r100 MINSERT 2x2 간격 2000/1000 @(80000,1000) → 중심 (82000,2000)
+//      - B_CYCLE: LINE (0,0)-(500,0) + 자기 자신 INSERT(순환 참조) @(90000,1000) → 끝점 (90000,1000)
+//      - 보조 스냅: H1 LINE (0,-5000)-(4000,-5000) · C2 CIRCLE (2000,-8000) r1000
+// ===========================================================================
+export function buildV28Display() {
+  const w = new DxfWriter()
+  writeHeader(w, { ltscale: 1 })
+  writeLayerTable(w, [
+    { name: '0', color: 7 },
+    { name: 'V28-MAIN', color: 7 },
+    { name: 'V28-BLK', color: 3 },
+    { name: 'V28-INNER', color: 4 },
+    { name: 'V28-OFF', color: -2 },
+    { name: 'V28-FROZ', color: 6, frozen: true },
+    { name: 'V28-TXT', color: 2 },
+  ])
+
+  w.section('BLOCKS')
+  beginBlock(w, '*Model_Space', [0, 0])
+  endBlock(w)
+
+  beginBlock(w, 'B1', [0, 0])
+  line(w, '0', 0, 0, 1000, 0)
+  line(w, '0', 500, -400, 500, 400)
+  circle(w, '0', 1500, 0, 300)
+  lwpoly(w, '0', [[2000, 0], [3000, 0], [3000, 1000]], false)
+  line(w, 'V28-INNER', 0, 2000, 1000, 2000)
+  endBlock(w)
+
+  beginBlock(w, 'B_HIDE', [0, 0])
+  line(w, '0', 0, 0, 500, 0)
+  line(w, '0', 0, 500, 500, 500, { hidden: true })
+  line(w, 'V28-OFF', 0, -500, 500, -500)
+  endBlock(w)
+
+  beginBlock(w, 'B_DOT', [0, 0])
+  circle(w, '0', 0, 0, 100)
+  endBlock(w)
+
+  beginBlock(w, 'B_NEST_IN', [0, 0])
+  line(w, '0', 0, 0, 600, 0)
+  circle(w, '0', 600, 300, 200)
+  endBlock(w)
+
+  beginBlock(w, 'B_NEST_OUT', [100, 100])
+  line(w, '0', 100, 100, 1100, 100)
+  insert(w, '0', 'B_NEST_IN', 600, 100, { sx: 2, sy: 2 })
+  insert(w, '0', 'B_NEST_IN', 600, 700, { sx: 1.5, sy: 1.5, rot: 90 })
+  endBlock(w)
+
+  beginBlock(w, 'B_CYCLE', [0, 0])
+  line(w, '0', 0, 0, 500, 0)
+  insert(w, '0', 'B_CYCLE', 0, 0)
+  endBlock(w)
+  w.endsec()
+
+  w.section('ENTITIES')
+  // (A) B1 3종: 기본 · 회전+스케일 · 음수 스케일(미러)
+  insert(w, 'V28-BLK', 'B1', 1000, 1000, { handle: 'D001' })
+  insert(w, 'V28-BLK', 'B1', 10000, 1000, { handle: 'D002', sx: 0.5, sy: 0.5, rot: 90 })
+  insert(w, 'V28-BLK', 'B1', 20000, 1000, { handle: 'D003', sx: -1, sy: 1 })
+  // (B) 중첩 INSERT (기준점 100,100 보정 + 안쪽 INSERT 회전/스케일)
+  insert(w, 'V28-BLK', 'B_NEST_OUT', 30000, 1000, { handle: 'D004' })
+  // (C) 숨긴 INSERT · 숨긴 블록 내부 · OFF/동결 레이어 INSERT
+  insert(w, 'V28-BLK', 'B1', 40000, 1000, { handle: 'D005', hidden: true })
+  insert(w, 'V28-BLK', 'B_HIDE', 50000, 1000, { handle: 'D006' })
+  insert(w, 'V28-OFF', 'B1', 60000, 1000, { handle: 'D007' })
+  insert(w, 'V28-FROZ', 'B1', 70000, 1000, { handle: 'D008' })
+  // (D) MINSERT 배열 2x2 · 순환 참조 블록
+  insert(w, 'V28-BLK', 'B_DOT', 80000, 1000, { handle: 'D009', columns: 2, rows: 2, colSpacing: 2000, rowSpacing: 1000 })
+  insert(w, 'V28-BLK', 'B_CYCLE', 90000, 1000, { handle: 'D00A' })
+  // (E) 보조 스냅(PERP/NEAR) 검증용 — 블록 밖
+  line(w, 'V28-MAIN', 0, -5000, 4000, -5000, { handle: 'D101' })
+  circle(w, 'V28-MAIN', 2000, -8000, 1000, { handle: 'D102' })
+  textEnt(w, 'V28-TXT', 'V28-SNAP', 100, -1200, 200, { handle: 'D103' })
+  w.endsec()
+  w.g(0, 'EOF')
+  return w.text()
+}
+
 // CLI
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const a = buildXclipBasic()
@@ -1462,6 +1556,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   fs.writeFileSync(path.join(FIX, 'v26-display.dxf'), h)
   const i = buildV27Display()
   fs.writeFileSync(path.join(FIX, 'v27-display.dxf'), i)
+  const j = buildV28Display()
+  fs.writeFileSync(path.join(FIX, 'v28-display.dxf'), j)
   console.log(`[gen-stress-dxf] xclip-basic.dxf ${(a.length / 1024).toFixed(1)} KB`)
   console.log(`[gen-stress-dxf] stress-135layers.dxf ${(b.length / 1024 / 1024).toFixed(2)} MB`)
   console.log(`[gen-stress-dxf] v22-display.dxf ${(d.length / 1024).toFixed(1)} KB`)
@@ -1470,6 +1566,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   console.log(`[gen-stress-dxf] v25-display.dxf ${(g.length / 1024).toFixed(1)} KB`)
   console.log(`[gen-stress-dxf] v26-display.dxf ${(h.length / 1024).toFixed(1)} KB`)
   console.log(`[gen-stress-dxf] v27-display.dxf ${(i.length / 1024).toFixed(1)} KB`)
+  console.log(`[gen-stress-dxf] v28-display.dxf ${(j.length / 1024).toFixed(1)} KB`)
   // --big: 성능 실측용 대형 변형(약 27만 엔티티, 21MB급 현장 DWG 의 DXF 규모에 가깝게)
   if (process.argv.includes('--big')) {
     const c = buildStress135(10)

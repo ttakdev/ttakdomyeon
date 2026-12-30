@@ -13,7 +13,7 @@ export interface Point2 {
   y: number
 }
 
-export type SnapKind = 'end' | 'mid' | 'center' | 'intersection' | 'free'
+export type SnapKind = 'end' | 'mid' | 'center' | 'intersection' | 'perp' | 'near' | 'free'
 
 export interface MeasurePoint extends Point2 {
   snap: SnapKind

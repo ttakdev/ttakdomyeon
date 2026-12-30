@@ -1443,7 +1443,8 @@ const bucket = { consoleErrors: [], consoleWarnings: [], pageErrors: [], failedR
   await page.waitForFunction(() => window.__ttakdomyeon.getIndexState().snap === true, null, { timeout: 120000 })
   const snapMs = Date.now() - tSnap
   const snapCountS = await page.evaluate(() => window.__ttakdomyeon.getIndexState() && window.__ttakdomyeon.getSnapCount())
-  check('측정 켜면 지연 스냅 인덱스 생성(84,038 포인트)', snapCountS === 84038, `points=${snapCountS} (${snapMs}ms)`)
+  // v2.8: 블록(INSERT) 내부 기하도 펼쳐지므로 84,038 → 86,000 포인트 (블록에서 +1,962: GRID_MASTER 축선·원, SHEET 15장, BUBBLE_A MINSERT 24개, BP_MODULE 4개, NEST_OUT·TAG_TITLE 등)
+  check('측정 켜면 지연 스냅 인덱스 생성(86,000 포인트 — v2.8 블록 내부 기하 포함)', snapCountS === 86000, `points=${snapCountS} (${snapMs}ms)`)
   await page.locator('[data-testid="btn-measure"]').click()
 
   // 검색 → 문자 지연 생성 (5001건)
@@ -2969,6 +2970,7 @@ print(json.dumps(res))
       p2000_0: P(2000, 0),
       p4000_0: P(4000, 0),
       p4600_100: P(4600, 100),
+      p4600_300: P(4600, 300),
       p3100_200: P(3100, 200),
       p2600_100: P(2600, 100),
       p2600_400: P(2600, 400),
@@ -3092,10 +3094,11 @@ print(json.dumps(res))
   await page.locator('[data-testid="settings-modal"] button[aria-label="닫기"]').click()
   await page.waitForSelector('[data-testid="settings-modal"]', { state: 'detached' })
 
-  // ORTHO OFF 상태에서 실제 드래그: (0,0)→(2600,100) 이 고정되지 않고 y=100 유지
+  // ORTHO OFF 상태에서 실제 드래그: (0,0)→(4600,300)=3.7°(±5° 안) 이 고정되지 않고 y=300 유지
+  // (v2.8: 스냅 반경 32px + NEAR 보조 스냅으로 (2600,100) 은 y=0 선에 자석 스냅되므로 선에서 300 단위 떨어진 점으로 변경)
   await page.mouse.click(geom27.p00.x, geom27.p00.y)
   await page.waitForTimeout(150)
-  await page.mouse.move(geom27.p2600_100.x, geom27.p2600_100.y)
+  await page.mouse.move(geom27.p4600_300.x, geom27.p4600_300.y)
   await page.mouse.down()
   await page.waitForTimeout(220)
   const offLive = await page.evaluate(() => ({
@@ -3106,8 +3109,8 @@ print(json.dumps(res))
   await page.mouse.up()
   await page.waitForTimeout(150)
   check(
-    'v2.7 ORTHO OFF 실제 드래그: (0,0) 첫 점 → (2600,100) 두 번째 점이 직교 고정 없이 y≈100 유지 (ΔY +100.0 mm · 각도 2.2°)',
-    offLive.live && offLive.live.orthoLocked === false && Math.abs(offLive.live.b.y - 100) < 2 && offLive.dy === '+100.0 mm' && offLive.ang === '2.2°',
+    'v2.7 ORTHO OFF 실제 드래그: (0,0) 첫 점 → (4600,300) 두 번째 점이 직교 고정 없이 y≈300 유지 (ΔY +300.0 mm · 각도 3.7°)',
+    offLive.live && offLive.live.orthoLocked === false && Math.abs(offLive.live.b.y - 300) < 2 && offLive.dy === '+300.0 mm' && offLive.ang === '3.7°',
     JSON.stringify(offLive)
   )
 
@@ -3417,6 +3420,353 @@ print(json.dumps(res))
   await mpage.locator('[data-testid="measure-clear"]').tap()
 
   await mctx.close()
+  await ctx.close()
+}
+
+// ===========================================================================
+// 4.12) v2.8 픽스처: INSERT/중첩 블록 내부 기하 OSNAP · 스냅 반경 32px · 수직(PERP)/최근접(NEAR)
+// ===========================================================================
+{
+  const isHit = (h, x, y, kind) => !!h && Math.abs(h.x - x) < 1e-6 && Math.abs(h.y - y) < 1e-6 && (h.kind ?? h.snap) === kind
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 })
+  const page = await ctx.newPage()
+  wire(page, bucket, 'v28-display')
+  await page.goto(BASE, { waitUntil: 'load' })
+  await page.waitForSelector('[data-testid="empty-state"]', { timeout: 20000 })
+  await page.locator('[data-testid="file-input"]').setInputFiles(path.join(FIX, 'v28-display.dxf'))
+  await waitLoaded(page)
+
+  const metaV28 = await page.evaluate(() => window.__ttakdomyeon.getMeta())
+  check(
+    'v2.8 픽스처 로드: 엔티티 13 · 문자 1 · 경고 없음',
+    metaV28 && metaV28.fileName === 'v28-display.dxf' && metaV28.entityCount === 13 && metaV28.textCount === 1 && (metaV28.warnings?.length ?? 0) === 0,
+    JSON.stringify({ ent: metaV28?.entityCount, txt: metaV28?.textCount, warn: metaV28?.warnings })
+  )
+
+  await page.locator('[data-testid="btn-measure"]').click()
+  await page.waitForSelector('[data-testid="measure-panel"]')
+  await page.waitForFunction(() => window.__ttakdomyeon.getIndexState().snap === true, null, { timeout: 60000 })
+
+  const statsV28 = await page.evaluate(() => window.__ttakdomyeon.getSnapIndexStats())
+  check(
+    'v2.8 블록 내부 기하 스냅 인덱스: 포인트 119 · 선분 21 · 원/호 10 · OFF/동결 표시 · Layer 0 상속(레이어 0 없음 · V28-BLK/V28-INNER)',
+    statsV28 &&
+      statsV28.points === 119 &&
+      statsV28.segs === 21 &&
+      statsV28.arcs === 10 &&
+      statsV28.gridCells > 0 &&
+      statsV28.offLayers.includes('V28-OFF') &&
+      statsV28.offLayers.includes('V28-FROZ') &&
+      statsV28.layers.includes('V28-BLK') &&
+      statsV28.layers.includes('V28-INNER') &&
+      !statsV28.layers.includes('0'),
+    JSON.stringify(statsV28)
+  )
+  const radiusPx28 = await page.evaluate(() => window.__ttakdomyeon.getSnapRadiusPx())
+  check('v2.8 스냅 반경 SNAP_RADIUS_PX = 32 CSS px (기존 20 → 32)', radiusPx28 === 32, `radius=${radiusPx28}`)
+
+  // ---- (A) INSERT/중첩 INSERT 블록 내부 기하 스냅 정확도 (익명 픽스처) --------------------
+  const snapCases28 = [
+    ['aEnd1', 1005, 1005, 30],
+    ['aEnd2', 2002, 998, 30],
+    ['aPolyEnd', 4002, 1998, 30],
+    ['aPolyMid', 3502, 1001, 30],
+    ['aCross', 1502, 1002, 30],
+    ['aCenter', 2504, 1003, 30],
+    ['aInner', 1003, 3002, 30],
+    ['bEnd', 10002, 1498, 30],
+    ['bCross', 10003, 1250, 30],
+    ['bCenter', 10002, 1748, 30],
+    ['bInner', 9002, 1501, 30],
+    ['cEnd', 19002, 998, 30],
+    ['cCross', 19498, 1002, 30],
+    ['cCenter', 18502, 999, 30],
+    ['cInner', 20002, 3001, 30],
+    ['dOuter', 30002, 998, 30],
+    ['dN1End', 31702, 1001, 30],
+    ['dN1Center', 31700, 1604, 30],
+    ['dN2End', 30502, 2498, 30],
+    ['dN2Center', 30052, 2502, 30],
+    ['hiddenIns', 40002, 999, 60],
+    ['hideVis', 50002, 999, 60],
+    ['hideHidden', 50002, 1501, 60],
+    ['hideOff', 50004, 499, 60],
+    ['offIns', 60002, 1001, 60],
+    ['frozIns', 70002, 1001, 60],
+    ['minsertCenter', 82002, 2001, 60],
+    ['cycleEnd', 90003, 1001, 60],
+  ]
+  const snapV28 = Object.fromEntries(
+    await page.evaluate(
+      (cases) => cases.map(([name, x, y, tol]) => [name, window.__ttakdomyeon.snapAtWorld(x, y, tol)]),
+      snapCases28
+    )
+  )
+  check(
+    'v2.8 INSERT 기본: 블록 내부 LINE 끝점 (1000,1000)·(2000,1000) · LWPOLYLINE 끝점 (4000,2000) · 중간점 (3500,1000)',
+    isHit(snapV28.aEnd1, 1000, 1000, 'end') && isHit(snapV28.aEnd2, 2000, 1000, 'end') && isHit(snapV28.aPolyEnd, 4000, 2000, 'end') && isHit(snapV28.aPolyMid, 3500, 1000, 'mid'),
+    JSON.stringify({ e1: snapV28.aEnd1, e2: snapV28.aEnd2, pe: snapV28.aPolyEnd, pm: snapV28.aPolyMid })
+  )
+  check('v2.8 INSERT 기본: 블록 내부 선분×선분 교차점(⊗) (1500,1000)', isHit(snapV28.aCross, 1500, 1000, 'intersection'), JSON.stringify(snapV28.aCross))
+  check('v2.8 INSERT 기본: 블록 내부 CIRCLE 중심(○) (2500,1000)', isHit(snapV28.aCenter, 2500, 1000, 'center'), JSON.stringify(snapV28.aCenter))
+  check(
+    'v2.8 INSERT 회전 90°+스케일 0.5: 끝점 (10000,1500) · 교차 (10000,1250) · 중심 (10000,1750)',
+    isHit(snapV28.bEnd, 10000, 1500, 'end') && isHit(snapV28.bCross, 10000, 1250, 'intersection') && isHit(snapV28.bCenter, 10000, 1750, 'center'),
+    JSON.stringify({ e: snapV28.bEnd, c: snapV28.bCross, ce: snapV28.bCenter })
+  )
+  check(
+    'v2.8 INSERT 음수 스케일(미러 sx=-1): 끝점 (19000,1000) · 교차 (19500,1000) · 중심 (18500,1000)',
+    isHit(snapV28.cEnd, 19000, 1000, 'end') && isHit(snapV28.cCross, 19500, 1000, 'intersection') && isHit(snapV28.cCenter, 18500, 1000, 'center'),
+    JSON.stringify({ e: snapV28.cEnd, c: snapV28.cCross, ce: snapV28.cCenter })
+  )
+  check(
+    'v2.8 중첩 INSERT(기준점 100,100 보정 + 안쪽 회전/스케일): 바깥선 끝점 (30000,1000) · 중첩1 끝점 (31700,1000)·중심 (31700,1600) · 중첩2(90°×1.5) 끝점 (30500,2500)·중심 (30050,2500)',
+    isHit(snapV28.dOuter, 30000, 1000, 'end') &&
+      isHit(snapV28.dN1End, 31700, 1000, 'end') &&
+      isHit(snapV28.dN1Center, 31700, 1600, 'center') &&
+      isHit(snapV28.dN2End, 30500, 2500, 'end') &&
+      isHit(snapV28.dN2Center, 30050, 2500, 'center'),
+    JSON.stringify({ o: snapV28.dOuter, n1e: snapV28.dN1End, n1c: snapV28.dN1Center, n2e: snapV28.dN2End, n2c: snapV28.dN2Center })
+  )
+  check(
+    'v2.8 블록 내부 비-0 레이어(V28-INNER)는 자기 레이어 유지: (1000,3000) · (9000,1500) · (20000,3000) 끝점',
+    isHit(snapV28.aInner, 1000, 3000, 'end') && isHit(snapV28.bInner, 9000, 1500, 'end') && isHit(snapV28.cInner, 20000, 3000, 'end'),
+    JSON.stringify({ a: snapV28.aInner, b: snapV28.bInner, c: snapV28.cInner })
+  )
+  check('v2.8 MINSERT 배열 2×2: 네 번째 인스턴스 원 중심 (82000,2000)', isHit(snapV28.minsertCenter, 82000, 2000, 'center'), JSON.stringify(snapV28.minsertCenter))
+  check('v2.8 순환 참조 블록(B_CYCLE): 무한 재귀 없이 끝점 (90000,1000) 한 번만 반영', isHit(snapV28.cycleEnd, 90000, 1000, 'end'), JSON.stringify(snapV28.cycleEnd))
+  check(
+    'v2.8 제외 — 숨긴 INSERT(60=1) (40000,1000) · 숨긴 블록 내부 선 (50000,1500) · 블록 내부 V28-OFF 레이어 (50000,500) 모두 스냅 안 됨',
+    snapV28.hiddenIns === null && snapV28.hideHidden === null && snapV28.hideOff === null,
+    JSON.stringify({ hi: snapV28.hiddenIns, hh: snapV28.hideHidden, ho: snapV28.hideOff })
+  )
+  check('v2.8 제외 — V28-OFF(62<0) INSERT (60000,1000) · V28-FROZ(70&1) INSERT (70000,1000) 스냅 안 됨', snapV28.offIns === null && snapV28.frozIns === null, JSON.stringify({ off: snapV28.offIns, froz: snapV28.frozIns }))
+  check('v2.8 보임 — 숨김 블록 안 보이는 LINE 끝점 (50000,1000) 스냅됨', isHit(snapV28.hideVis, 50000, 1000, 'end'), JSON.stringify(snapV28.hideVis))
+
+  // Layer 0 상속: 레이어 시트에서 V28-BLK 를 끄면 블록의 레이어-0 기하는 숨고 V28-INNER 는 남는다
+  await page.locator('[data-testid="btn-layers"]').click()
+  await page.waitForSelector('[data-testid="layers-sheet"]')
+  await page.locator('[data-testid="layer-row-V28-BLK"]').click()
+  await page.waitForTimeout(200)
+  await page.locator('[data-testid="layers-sheet"] button[aria-label="닫기"]').click()
+  await page.waitForSelector('[data-testid="layers-sheet"]', { state: 'detached' })
+  const layerOff28 = await page.evaluate(() => ({
+    aEnd: window.__ttakdomyeon.snapAtWorld(1005, 1005, 30),
+    aInner: window.__ttakdomyeon.snapAtWorld(1003, 3002, 30),
+    dN1Center: window.__ttakdomyeon.snapAtWorld(31700, 1600, 30),
+  }))
+  await page.locator('[data-testid="btn-layers"]').click()
+  await page.waitForSelector('[data-testid="layers-sheet"]')
+  await page.locator('[data-testid="layer-row-V28-BLK"]').click()
+  await page.waitForTimeout(200)
+  await page.locator('[data-testid="layers-sheet"] button[aria-label="닫기"]').click()
+  await page.waitForSelector('[data-testid="layers-sheet"]', { state: 'detached' })
+  const layerOn28 = await page.evaluate(() => ({
+    aEnd: window.__ttakdomyeon.snapAtWorld(1005, 1005, 30),
+    aInner: window.__ttakdomyeon.snapAtWorld(1003, 3002, 30),
+  }))
+  check(
+    'v2.8 Layer 0 상속: V28-BLK 레이어를 끄면 블록의 레이어-0 기하(1000,1000)·중첩1 중심(31700,1600) 은 스냅 제외, V28-INNER (1000,3000) 은 유지 · 다시 켜면 복귀',
+    layerOff28.aEnd === null && layerOff28.dN1Center === null && isHit(layerOff28.aInner, 1000, 3000, 'end') && isHit(layerOn28.aEnd, 1000, 1000, 'end') && isHit(layerOn28.aInner, 1000, 3000, 'end'),
+    JSON.stringify({ off: layerOff28, on: layerOn28 })
+  )
+
+  // ---- (B) 보조 스냅 PERP(수직발 ⊥) · NEAR(최근접 ◇) --------------------------------
+  const aux28 = await page.evaluate(() => ({
+    nearH1: window.__ttakdomyeon.snapAuxAtWorld(1000, -4970, 100, null),
+    perpH1: window.__ttakdomyeon.snapAuxAtWorld(1000, -4970, 100, { x: 1000, y: -4500 }),
+    perpPrio: window.__ttakdomyeon.snapAuxAtWorld(1100, -4960, 150, { x: 1000, y: -4500 }),
+    perpOut: window.__ttakdomyeon.snapAuxAtWorld(3500, -4960, 100, { x: 5000, y: -4500 }),
+    nearC2: window.__ttakdomyeon.snapAuxAtWorld(3060, -8000, 100, null),
+    perpC2: window.__ttakdomyeon.snapAuxAtWorld(2050, -9000, 120, { x: 2000, y: -9500 }),
+    nearBlock: window.__ttakdomyeon.snapAuxAtWorld(1200, 1040, 60, null),
+    perpBlock: window.__ttakdomyeon.snapAuxAtWorld(1200, 1040, 60, { x: 1200, y: 1500 }),
+  }))
+  check(
+    'v2.8 NEAR(◇) 최근접: 선분 (1000,-5000) · 원 (3000,-8000) · 블록 내부 선 (1200,1000)',
+    isHit(aux28.nearH1, 1000, -5000, 'near') && isHit(aux28.nearC2, 3000, -8000, 'near') && isHit(aux28.nearBlock, 1200, 1000, 'near'),
+    JSON.stringify({ h1: aux28.nearH1, c2: aux28.nearC2, blk: aux28.nearBlock })
+  )
+  check(
+    'v2.8 PERP(⊥) 수직발: 선분 (1000,-5000) · 원 (2000,-9000) · 블록 내부 선 (1200,1000)',
+    isHit(aux28.perpH1, 1000, -5000, 'perp') && isHit(aux28.perpC2, 2000, -9000, 'perp') && isHit(aux28.perpBlock, 1200, 1000, 'perp'),
+    JSON.stringify({ h1: aux28.perpH1, c2: aux28.perpC2, blk: aux28.perpBlock })
+  )
+  check(
+    'v2.8 우선순위: PERP(수직발)가 더 가까운 NEAR(최근접)보다 우선 — 수직발 (1000,-5000) 포착',
+    isHit(aux28.perpPrio, 1000, -5000, 'perp'),
+    JSON.stringify(aux28.perpPrio)
+  )
+  check('v2.8 수직발이 선분 구간 밖이면 NEAR(최근접)로 폴백 — (3500,-5000)', isHit(aux28.perpOut, 3500, -5000, 'near'), JSON.stringify(aux28.perpOut))
+
+  const rp28 = await page.evaluate(() => ({
+    endFirst: window.__ttakdomyeon.resolvePoint({ x: 1200, y: 1500 }, 1005, 1005, 60, false),
+    blockPerp: window.__ttakdomyeon.resolvePoint({ x: 1200, y: 1500 }, 1200, 1040, 60, false),
+    blockNear: window.__ttakdomyeon.resolvePoint(null, 1200, 1040, 60, false),
+    nearCircle30: window.__ttakdomyeon.resolvePoint(null, 2000 + 1000 * Math.cos(Math.PI / 6), -8000 + 1000 * Math.sin(Math.PI / 6), 100, false),
+    orthoAxis: window.__ttakdomyeon.resolvePoint({ x: 1000, y: -4500 }, 1030, -4960, 150, true),
+    orthoOff: window.__ttakdomyeon.resolvePoint({ x: 1000, y: -4500 }, 1030, -4960, 150, false),
+  }))
+  check('v2.8 우선순위: 끝점이 반경 안이면 보조 스냅보다 끝점(□) 우선 — (1000,1000)', isHit(rp28.endFirst, 1000, 1000, 'end'), JSON.stringify(rp28.endFirst))
+  check('v2.8 resolvePoint: 첫 점 있을 때 블록 내부 선 위 수직발(⊥) (1200,1000)', isHit(rp28.blockPerp, 1200, 1000, 'perp') && rp28.blockPerp.orthoLocked === false, JSON.stringify(rp28.blockPerp))
+  check('v2.8 resolvePoint: 첫 점 없으면 블록 내부 선 위 최근접(◇) (1200,1000)', isHit(rp28.blockNear, 1200, 1000, 'near'), JSON.stringify(rp28.blockNear))
+  check(
+    'v2.8 resolvePoint: 원 위 최근접(◇) — 30° 방향 (2866.03,-7500.00)',
+    rp28.nearCircle30 && rp28.nearCircle30.kind === 'near' && Math.abs(rp28.nearCircle30.x - 2866.0254) < 1e-2 && Math.abs(rp28.nearCircle30.y + 7500) < 1e-2,
+    JSON.stringify(rp28.nearCircle30)
+  )
+  check(
+    'v2.8 ORTHO 충돌 방지: 직교 고정 시 축(x=1000) 위 교차점(⊗) 우선 — (1000,-5000) · orthoLocked · axis=v',
+    isHit(rp28.orthoAxis, 1000, -5000, 'intersection') && rp28.orthoAxis.orthoLocked === true && rp28.orthoAxis.axis === 'v',
+    JSON.stringify(rp28.orthoAxis)
+  )
+  check(
+    'v2.8 ORTHO OFF 같은 위치: 수직발(⊥) (1000,-5000) · orthoLocked=false',
+    isHit(rp28.orthoOff, 1000, -5000, 'perp') && rp28.orthoOff.orthoLocked === false,
+    JSON.stringify(rp28.orthoOff)
+  )
+
+  // ---- (C) 반경 32px 동작 + UI 마커/라벨/루페 -------------------------------------------
+  await setWorldView(page, 2500, 1100, 5000)
+  const geom28 = await page.evaluate(() => {
+    const v = window.__ttakdomyeon.getViewer()
+    const o = v.GetOrigin()
+    const rect = v.GetCanvas().getBoundingClientRect()
+    const s0 = v.CanvasToSceneCoord(0, 0)
+    const s1 = v.CanvasToSceneCoord(1, 1)
+    const P = (x, y) => {
+      const c = v.SceneToCanvasCoord(x - o.x, y - o.y)
+      return { x: rect.left + c.x, y: rect.top + c.y }
+    }
+    return {
+      upp: Math.max(Math.abs(s1.x - s0.x), Math.abs(s1.y - s0.y)),
+      pEnd: P(1005, 1003),
+      pFree: P(1200, 1500),
+      pPerp: P(1300, 1040),
+      pNear: P(1300, 1040),
+    }
+  })
+  const upp28 = geom28.upp
+  const radiusRes28 = await page.evaluate(
+    ([tol, upp]) => ({
+      near: window.__ttakdomyeon.snapAtWorld(2500, 1000 + 31 * upp, tol),
+      far: window.__ttakdomyeon.snapAtWorld(2500, 1000 + 33 * upp, tol),
+      auxNear: window.__ttakdomyeon.resolvePoint(null, 2500, 1000 + 31 * upp, tol, false),
+      auxFar: window.__ttakdomyeon.resolvePoint(null, 2500, 1000 + 33 * upp, tol, false),
+    }),
+    [32 * upp28, upp28]
+  )
+  check(
+    'v2.8 반경 32px 동작: 원 중심에서 31px 위는 중심 스냅 · 33px 위는 스냅 없음(보조 스냅까지 확인 → 자유점)',
+    isHit(radiusRes28.near, 2500, 1000, 'center') &&
+      radiusRes28.far === null &&
+      radiusRes28.auxNear && radiusRes28.auxNear.kind === 'center' &&
+      radiusRes28.auxFar && radiusRes28.auxFar.kind === 'free',
+    JSON.stringify({ near: radiusRes28.near, far: radiusRes28.far, auxNear: radiusRes28.auxNear, auxFar: radiusRes28.auxFar, upp: Number(upp28.toFixed(3)) })
+  )
+
+  const readSnapUI = () =>
+    page.evaluate(() => {
+      const mk = document.querySelector('[data-testid="live-snap-marker"]')
+      const lb = document.querySelector('[data-testid="live-snap-label"]')
+      const lp = document.querySelector('[data-testid="measure-loupe"]')
+      const c = lp?.querySelector('canvas')
+      let green = 0
+      let nonBlack = 0
+      if (c) {
+        const im = c.getContext('2d').getImageData(0, 0, c.width, c.height).data
+        for (let i = 0; i < im.length; i += 4) {
+          if (im[i] + im[i + 1] + im[i + 2] > 60) nonBlack++
+          if (im[i + 1] > 140 && im[i] < 140 && im[i + 2] < 140) green++
+        }
+      }
+      const path = mk?.querySelector('path')
+      return {
+        snap: mk?.dataset.snap ?? null,
+        markerClass: mk?.getAttribute('class') ?? '',
+        hasRect: !!mk?.querySelector('rect'),
+        pathD: path?.getAttribute('d') ?? '',
+        label: lb?.textContent?.trim() ?? null,
+        labelSnap: lb?.dataset.snap ?? null,
+        loupeActive: lp?.dataset.active ?? null,
+        loupeSnap: lp?.dataset.snap ?? null,
+        loupeLabel: lp?.dataset.snapLabel ?? '',
+        loupeZoom: Number(lp?.dataset.zoom ?? 0),
+        loupeGreen: green,
+        loupeNonBlack: nonBlack,
+      }
+    })
+
+  // (1) 블록 내부 끝점 (1000,1000) — 도면 마커 □ + 라벨 "끝점" + 루페 캔버스 마커·라벨
+  await page.mouse.move(geom28.pEnd.x, geom28.pEnd.y)
+  await page.mouse.down()
+  await page.waitForTimeout(240)
+  const endUI = await readSnapUI()
+  check(
+    'v2.8 UI 끝점(□): 블록 내부 LINE 끝점 (1000,1000) 스냅 — 도면 마커 □ + 라벨 "끝점" · 루페 data-snap=end/label=끝점 · 루페 초록 마커·라벨 픽셀',
+    endUI.snap === 'end' && endUI.hasRect && endUI.label === '끝점' && endUI.labelSnap === 'end' && endUI.loupeActive === '1' && endUI.loupeSnap === 'end' && endUI.loupeLabel === '끝점' && endUI.loupeNonBlack > 500 && endUI.loupeGreen > 50,
+    JSON.stringify({ snap: endUI.snap, label: endUI.label, loupeSnap: endUI.loupeSnap, loupeLabel: endUI.loupeLabel, green: endUI.loupeGreen, nonBlack: endUI.loupeNonBlack })
+  )
+  await page.screenshot({ path: path.join(DL, 'ttakdomyeon-v28-block-snap.png') })
+  await page.mouse.up()
+  await page.waitForTimeout(200)
+  const firstPoint28 = await page.evaluate(() => window.__ttakdomyeon.getMeasureState())
+  check('v2.8 pointerup 확정: 첫 점 = 블록 내부 끝점 (1000,1000)', isHit(firstPoint28.pending, 1000, 1000, 'end'), JSON.stringify(firstPoint28.pending))
+
+  // (2) 수직발(PERP ⊥): 첫 점 (1200,1500) 자유점 → (1300,1040) 드래그 (직교 ±5° 밖)
+  await page.locator('[data-testid="measure-clear"]').click()
+  await page.waitForTimeout(150)
+  await page.mouse.click(geom28.pFree.x, geom28.pFree.y)
+  await page.waitForTimeout(200)
+  const pendFree28 = await page.evaluate(() => window.__ttakdomyeon.getMeasureState().pending)
+  await page.mouse.move(geom28.pPerp.x, geom28.pPerp.y)
+  await page.mouse.down()
+  await page.waitForTimeout(260)
+  const perpUI = await readSnapUI()
+  check(
+    'v2.8 UI 수직(⊥): 첫 점 (1200,1500) → (1300,1040) 드래그에서 수직발 (1200,1000) 스냅 — 도면 마커 ⊥ + 라벨 "수직" · 루페 label=수직 · 초록 픽셀',
+    pendFree28 && Math.abs(pendFree28.x - 1200) < 0.05 && Math.abs(pendFree28.y - 1500) < 0.05 &&
+      perpUI.snap === 'perp' && perpUI.markerClass.includes('ov-snap-perp') && perpUI.pathD.includes('V6.5') && perpUI.label === '수직' && perpUI.labelSnap === 'perp' &&
+      perpUI.loupeSnap === 'perp' && perpUI.loupeLabel === '수직' && perpUI.loupeGreen > 50,
+    JSON.stringify({ free: pendFree28, snap: perpUI.snap, label: perpUI.label, pathD: perpUI.pathD, loupeSnap: perpUI.loupeSnap, loupeLabel: perpUI.loupeLabel, green: perpUI.loupeGreen })
+  )
+  await page.screenshot({ path: path.join(DL, 'ttakdomyeon-v28-perp-near.png') })
+  await page.mouse.up()
+  await page.waitForTimeout(200)
+  const perpPoint28 = await page.evaluate(() => {
+    const st = window.__ttakdomyeon.getMeasureState()
+    return { pending: st.pending, last: st.measurements[st.measurements.length - 1] ?? null, n: st.measurements.length }
+  })
+  check(
+    'v2.8 pointerup 확정: 수직발 점 (1200,1000) kind perp 가 두 번째 점으로 측정 등록',
+    perpPoint28.n === 1 && perpPoint28.pending === null && perpPoint28.last?.b?.snap === 'perp' && Math.abs(perpPoint28.last.b.x - 1200) < 0.01 && Math.abs(perpPoint28.last.b.y - 1000) < 1e-6,
+    JSON.stringify(perpPoint28)
+  )
+
+  // (3) 최근접(NEAR ◇): 첫 점 없이 (1300,1040) 드래그 → 선 위 최근접점 (1300,1000)
+  await page.locator('[data-testid="measure-clear"]').click()
+  await page.waitForTimeout(150)
+  await page.mouse.move(geom28.pNear.x, geom28.pNear.y)
+  await page.mouse.down()
+  await page.waitForTimeout(240)
+  const nearUI = await readSnapUI()
+  check(
+    'v2.8 UI 최근접(◇): 첫 점 없이 (1300,1040) 드래그 → 선 위 최근접 (1300,1000) — 도면 마커 ◇ + 라벨 "최근접" · 루페 label=최근접 · 초록 픽셀',
+    nearUI.snap === 'near' && nearUI.markerClass.includes('ov-snap-near') && nearUI.pathD.includes('L7.5 0') && nearUI.label === '최근접' && nearUI.labelSnap === 'near' &&
+      nearUI.loupeSnap === 'near' && nearUI.loupeLabel === '최근접' && nearUI.loupeGreen > 50,
+    JSON.stringify({ snap: nearUI.snap, label: nearUI.label, pathD: nearUI.pathD, loupeSnap: nearUI.loupeSnap, loupeLabel: nearUI.loupeLabel, green: nearUI.loupeGreen })
+  )
+  await page.screenshot({ path: path.join(DL, 'ttakdomyeon-v28-near-loupe.png') })
+  await page.mouse.up()
+  await page.waitForTimeout(200)
+  const nearPoint28 = await page.evaluate(() => window.__ttakdomyeon.getMeasureState().pending)
+  check(
+    'v2.8 pointerup 확정: 최근접점 (1300,1000) kind near (픽셀 반올림 오차 0.05 이내)',
+    nearPoint28 && nearPoint28.snap === 'near' && Math.abs(nearPoint28.x - 1300) < 0.05 && Math.abs(nearPoint28.y - 1000) < 0.05,
+    JSON.stringify(nearPoint28)
+  )
+
+  await page.locator('[data-testid="measure-clear"]').click()
   await ctx.close()
 }
 

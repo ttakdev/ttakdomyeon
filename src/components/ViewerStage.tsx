@@ -41,7 +41,7 @@ function loupeCornerFor(cx: number, cy: number): 'top-left' | 'top-right' {
   return 'top-left'
 }
 
-/** OSNAP 종류별 초록 마커: 끝점 □ · 교차점 ⊗ · 중심/중간점 ○ · 자유점 + */
+/** OSNAP 종류별 초록 마커: 끝점 □ · 교차점 ⊗ · 중심/중간점 ○ · 수직 ⊥ · 최근접 ◇ · 자유점 + */
 function SnapMarker({ x, y, kind, testId, className = '' }: { x: number; y: number; kind: SnapKind; testId?: string; className?: string }) {
   return (
     <g
@@ -58,6 +58,8 @@ function SnapMarker({ x, y, kind, testId, className = '' }: { x: number; y: numb
         </>
       )}
       {(kind === 'mid' || kind === 'center') && <circle r="7" className="ov-snap-mark" />}
+      {kind === 'perp' && <path d="M0 -7.5V6.5M-6.5 6.5H6.5M0 1.5H5V6.5" className="ov-snap-mark" />}
+      {kind === 'near' && <path d="M0 -7.5L7.5 0L0 7.5L-7.5 0Z" className="ov-snap-mark" />}
       {kind === 'free' && <path d="M-8 0H8M0 -8V8" className="ov-snap-mark" />}
     </g>
   )
@@ -201,6 +203,7 @@ export function ViewerStage(props: ViewerStageProps) {
     if (res.live.b.snap !== 'free') {
       const sp = toLoupe(res.live.b)
       drawSnapMarker2D(ctx, sp.x, sp.y, res.live.b.snap, 9 * k, 2.2 * k)
+      drawSnapLabel2D(ctx, sp.x, sp.y, snapKindLabel(res.live.b.snap), k, W)
     }
   }
 
@@ -486,6 +489,9 @@ export function ViewerStage(props: ViewerStageProps) {
               </>
             )}
             <SnapMarker x={livePos.x} y={livePos.y} kind={live.b.snap} testId="live-snap-marker" className={live.active ? 'is-active' : ''} />
+            {live.b.snap !== 'free' && (
+              <SnapKindTag x={livePos.x} y={livePos.y} kind={live.b.snap} viewW={viewW} viewH={viewH} />
+            )}
           </g>
         )}
 
@@ -514,6 +520,7 @@ export function ViewerStage(props: ViewerStageProps) {
           data-corner={loupeCorner}
           data-zoom={LOUPE_ZOOM}
           data-snap={live?.b.snap ?? 'free'}
+          data-snap-label={live && live.b.snap !== 'free' ? snapKindLabel(live.b.snap) : ''}
           data-ortho={live?.orthoLocked ? '1' : '0'}
           style={boxStyle}
           aria-hidden={!loupeOn}
@@ -549,10 +556,87 @@ function drawSnapMarker2D(ctx: CanvasRenderingContext2D, x: number, y: number, k
     ctx.moveTo(x + d, y - d)
     ctx.lineTo(x - d, y + d)
     ctx.stroke()
+  } else if (kind === 'perp') {
+    // 수직발 ⊥: 세로선 + 바닥 가로선 + 직각 표시
+    ctx.moveTo(x, y - r)
+    ctx.lineTo(x, y + r * 0.8)
+    ctx.moveTo(x - r * 0.85, y + r * 0.8)
+    ctx.lineTo(x + r * 0.85, y + r * 0.8)
+    ctx.moveTo(x, y + r * 0.15)
+    ctx.lineTo(x + r * 0.65, y + r * 0.15)
+    ctx.lineTo(x + r * 0.65, y + r * 0.8)
+    ctx.stroke()
+  } else if (kind === 'near') {
+    // 최근접 ◇ 마름모
+    ctx.moveTo(x, y - r)
+    ctx.lineTo(x + r, y)
+    ctx.lineTo(x, y + r)
+    ctx.lineTo(x - r, y)
+    ctx.closePath()
+    ctx.stroke()
   } else {
     ctx.arc(x, y, r, 0, Math.PI * 2)
     ctx.stroke()
   }
   ctx.restore()
+}
+
+/** 루페 캔버스에 스냅 종류 라벨(초록 글자 + 어두운 알약 배경)을 마커 옆에 그린다 */
+function drawSnapLabel2D(ctx: CanvasRenderingContext2D, x: number, y: number, text: string, k: number, W: number) {
+  ctx.save()
+  const fs = 11 * k
+  ctx.font = `800 ${fs}px system-ui, -apple-system, 'Malgun Gothic', sans-serif`
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  const tw = ctx.measureText(text).width
+  const pw = tw + 9 * k
+  const ph = 16 * k
+  let px = x - pw / 2
+  if (px < 3 * k) px = 3 * k
+  if (px + pw > W - 3 * k) px = W - 3 * k - pw
+  let py = y + 12 * k
+  if (py + ph > W - 3 * k) py = y - 12 * k - ph
+  if (py < 3 * k) py = 3 * k
+  ctx.fillStyle = 'rgba(8, 15, 24, 0.92)'
+  ctx.strokeStyle = '#22c55e'
+  ctx.lineWidth = 1.2 * k
+  ctx.beginPath()
+  const rad = 3 * k
+  ctx.moveTo(px + rad, py)
+  ctx.lineTo(px + pw - rad, py)
+  ctx.quadraticCurveTo(px + pw, py, px + pw, py + rad)
+  ctx.lineTo(px + pw, py + ph - rad)
+  ctx.quadraticCurveTo(px + pw, py + ph, px + pw - rad, py + ph)
+  ctx.lineTo(px + rad, py + ph)
+  ctx.quadraticCurveTo(px, py + ph, px, py + ph - rad)
+  ctx.lineTo(px, py + rad)
+  ctx.quadraticCurveTo(px, py, px + rad, py)
+  ctx.closePath()
+  ctx.fill()
+  ctx.stroke()
+  ctx.fillStyle = '#22c55e'
+  ctx.fillText(text, px + pw / 2, py + ph / 2 + 0.5 * k)
+  ctx.restore()
+}
+
+/** 도면 SVG 오버레이의 스냅 종류 라벨(초록 테두리 + 어두운 배경) — 루페와 양쪽에서 보인다 */
+function SnapKindTag({ x, y, kind, viewW, viewH }: { x: number; y: number; kind: SnapKind; viewW: number; viewH: number }) {
+  const text = snapKindLabel(kind)
+  const w = Math.max(34, text.length * 11 + 12)
+  const h = 18
+  let tx = x + 12
+  if (viewW > 0 && tx + w > viewW - 4) tx = x - 12 - w
+  if (tx < 4) tx = 4
+  let ty = y + 11
+  if (viewH > 0 && ty + h > viewH - 4) ty = y - 11 - h
+  if (ty < 4) ty = 4
+  return (
+    <g className="ov-snap-tag" data-testid="live-snap-label" data-snap={kind} transform={`translate(${tx.toFixed(1)}, ${ty.toFixed(1)})`}>
+      <rect width={w} height={h} rx="4" />
+      <text x={w / 2} y="13" textAnchor="middle">
+        {text}
+      </text>
+    </g>
+  )
 }
 
