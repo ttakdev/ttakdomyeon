@@ -1,5 +1,5 @@
-import type { Measurement, Unit } from '../types'
-import { drawingUnitToMm, formatDistance } from '../lib/dwg'
+import type { LiveState, Measurement, MeasurePoint, Unit } from '../types'
+import { drawingUnitToMm, formatAngle, formatDelta, formatDistance, measureMetrics } from '../lib/dwg'
 import { IconTrash } from './Icons'
 
 interface MeasurePanelProps {
@@ -7,11 +7,18 @@ interface MeasurePanelProps {
   onUnit: (unit: Unit) => void
   insunits: number | null
   measurements: Measurement[]
-  pending: boolean
+  /** 첫 번째 점 (아직 두 번째 점을 찍지 않은 상태) */
+  pending: MeasurePoint | null
+  /** v2.7 실시간 측정 후보 (OSNAP·ORTHO 적용 결과) */
+  live: LiveState | null
+  /** 완료(✓)를 눌러 실시간 값을 닫은 상태 */
+  readoutClosed: boolean
   measureMode: boolean
   /** 스냅 포인트 인덱스를 처음 만들고 있는 동안 진행률(0~1), 아니면 null */
   snapProgress?: number | null
   onClear: () => void
+  onCancel: () => void
+  onDone: () => void
 }
 
 const UNITS: { key: Unit; label: string }[] = [
@@ -20,15 +27,62 @@ const UNITS: { key: Unit; label: string }[] = [
   { key: 'in', label: 'in' },
 ]
 
-export function MeasurePanel({ unit, onUnit, insunits, measurements, pending, measureMode, snapProgress = null, onClear }: MeasurePanelProps) {
+export function MeasurePanel({ unit, onUnit, insunits, measurements, pending, live, readoutClosed, measureMode, snapProgress = null, onClear, onCancel, onDone }: MeasurePanelProps) {
   const unitInfo = drawingUnitToMm(insunits)
   const rows = measurements.map((m) => {
     const dUnits = Math.hypot(m.b.x - m.a.x, m.b.y - m.a.y)
     return dUnits * unitInfo.factor
   })
 
+  // 하단 실시간 값: 진행 중(pending + live) 값 → 방금 완료한 측정값(✓ 누르기 전까지)
+  const livePair = pending && live ? { a: pending, b: live.b, orthoLocked: live.orthoLocked } : null
+  const last = measurements.length > 0 ? measurements[measurements.length - 1] : null
+  const shown = livePair ?? (!readoutClosed && last ? { a: last.a, b: last.b, orthoLocked: false } : null)
+  const met = shown ? measureMetrics(shown.a, shown.b) : null
+  const lengthText = met ? formatDistance(met.length * unitInfo.factor, unit) : '—'
+  const angleText = met ? formatAngle(met.angle) : '—'
+  const dxText = met ? formatDelta(met.dx, unitInfo.factor, unit) : '—'
+  const dyText = met ? formatDelta(met.dy, unitInfo.factor, unit) : '—'
+
   return (
     <section className="measure-panel" aria-label="거리 측정" data-testid="measure-panel">
+      <div className="measure-readout" data-testid="measure-readout" data-live={livePair ? '1' : '0'} data-ortho={shown?.orthoLocked ? '1' : '0'}>
+        <div className="measure-readout-grid">
+          <div className="measure-readout-row">
+            <span className="measure-readout-label">길이</span>
+            <b className="measure-readout-value" data-testid="measure-live-length">
+              {lengthText}
+            </b>
+          </div>
+          <div className="measure-readout-row">
+            <span className="measure-readout-label">각도</span>
+            <b className="measure-readout-value" data-testid="measure-live-angle">
+              {angleText}
+            </b>
+          </div>
+          <div className="measure-readout-row">
+            <span className="measure-readout-label">X 증가</span>
+            <b className="measure-readout-value" data-testid="measure-live-dx">
+              {dxText}
+            </b>
+          </div>
+          <div className="measure-readout-row">
+            <span className="measure-readout-label">Y 증가</span>
+            <b className="measure-readout-value" data-testid="measure-live-dy">
+              {dyText}
+            </b>
+          </div>
+        </div>
+        <div className="measure-readout-actions">
+          <button type="button" className="measure-act measure-act-cancel" onClick={onCancel} aria-label="측정 취소" title="취소 (진행 점 취소 · 방금 측정 삭제)" data-testid="measure-cancel">
+            ×
+          </button>
+          <button type="button" className="measure-act measure-act-done" onClick={onDone} aria-label="측정 완료" title="완료 (측정 유지)" data-testid="measure-done">
+            ✓
+          </button>
+        </div>
+      </div>
+
       <div className="measure-top">
         <span className="measure-title">측정 단위</span>
         <div className="segmented" role="group" aria-label="측정 단위 전환">
@@ -74,7 +128,7 @@ export function MeasurePanel({ unit, onUnit, insunits, measurements, pending, me
         </ul>
       )}
 
-      <div className="measure-hint">{pending ? '첫 점을 찍었어요 · 두 번째 점을 탭하세요' : '거리를 잴 두 점을 탭하세요 · 점 가까이 탭하면 끝점·중점·중심에 스냅돼요'}</div>
+      <div className="measure-hint">{pending ? '첫 점을 찍었어요 · 다음 점을 길게 눌러 미세 조정한 뒤 손을 떼세요' : '거리를 잴 두 점을 길게 눌러 정밀 포착하세요 · 점 가까이에서 끝점(□)·교차점(⊗)·중심/중간점(○)에 스냅돼요'}</div>
       {snapProgress !== null && (
         <div className="measure-hint measure-hint-snap" role="status" data-testid="snap-progress">
           스냅 포인트를 준비하는 중… {Math.round(Math.max(0, Math.min(1, snapProgress)) * 100)}%

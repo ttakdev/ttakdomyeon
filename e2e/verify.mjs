@@ -2860,6 +2860,567 @@ print(json.dumps(res))
 }
 
 // ===========================================================================
+// 4.11) v2.7 픽스처: 정밀 측정 UX — 루페(돋보기) · OSNAP(끝점□·교차점⊗·중심/중간점○) · 직교(ORTHO) · 실시간 값
+// ===========================================================================
+{
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 })
+  const page = await ctx.newPage()
+  wire(page, bucket, 'v27-display')
+  await page.goto(BASE, { waitUntil: 'load' })
+  await page.waitForSelector('[data-testid="empty-state"]', { timeout: 20000 })
+  await page.locator('[data-testid="file-input"]').setInputFiles(path.join(FIX, 'v27-display.dxf'))
+  await waitLoaded(page)
+
+  const metaV27 = await page.evaluate(() => window.__ttakdomyeon.getMeta())
+  check(
+    'v2.7 픽스처 로드: 엔티티 15 · 문자 1 · 경고 없음',
+    metaV27 && metaV27.fileName === 'v27-display.dxf' && metaV27.entityCount === 15 && metaV27.textCount === 1 && (metaV27.warnings?.length ?? 0) === 0,
+    JSON.stringify({ ent: metaV27?.entityCount, txt: metaV27?.textCount, warn: metaV27?.warnings })
+  )
+
+  await page.locator('[data-testid="btn-measure"]').click()
+  await page.waitForSelector('[data-testid="measure-panel"]')
+  await page.waitForFunction(() => window.__ttakdomyeon.getIndexState().snap === true, null, { timeout: 60000 })
+
+  const statsV27 = await page.evaluate(() => window.__ttakdomyeon.getSnapIndexStats())
+  check(
+    'v2.7 스냅 인덱스 공간 분할: 포인트 44 · 선분 12 · 원/호 2 · 그리드 셀 > 0 · OFF/동결 레이어 표시(V27-OFF·V27-FROZ)',
+    statsV27 && statsV27.points === 44 && statsV27.segs === 12 && statsV27.arcs === 2 && statsV27.gridCells > 0 && statsV27.offLayers.includes('V27-OFF') && statsV27.offLayers.includes('V27-FROZ'),
+    JSON.stringify(statsV27)
+  )
+
+  // ---- (A) OSNAP 좌표 정확도 (익명 픽스처) ------------------------------------------
+  const snapCases = [
+    ['end', 4010, 10, 60],
+    ['inter1', 2010, 5, 60],
+    ['inter2', 3010, 8, 60],
+    ['polyLine', 6995, 1210, 60],
+    ['circleLine1', 1608, 5305, 60],
+    ['circleLine2', 2295, 5405, 60],
+    ['arcLine', 6305, 5395, 60],
+    ['polyMid', 5990, -8, 60],
+    ['arcMid', 6010, 5510, 60],
+    ['circleCenter', 2005, 4995, 60],
+    ['arcCenter', 5995, 5005, 60],
+    ['hiddenEnd', 11000, 0, 60],
+    ['hiddenMid', 10000, 0, 60],
+    ['offEnd', 11000, 2000, 60],
+    ['offCross', 10000, 2000, 60],
+    ['frozenEnd', 11000, 4000, 60],
+  ]
+  const snapV27 = Object.fromEntries(
+    await page.evaluate(
+      (cases) => cases.map(([name, x, y, tol]) => [name, window.__ttakdomyeon.snapAtWorld(x, y, tol)]),
+      snapCases
+    )
+  )
+  const isHit = (h, x, y, kind) => !!h && Math.abs(h.x - x) < 1e-6 && Math.abs(h.y - y) < 1e-6 && (h.kind ?? h.snap) === kind
+  check('v2.7 OSNAP 끝점(□): (4000,0) 정확 포착', isHit(snapV27.end, 4000, 0, 'end'), JSON.stringify(snapV27.end))
+  check(
+    'v2.7 OSNAP 교차점(⊗) 선분×선분: L1×L2 (2000,0) · L1×L6 (3000,0) 정확 포착',
+    isHit(snapV27.inter1, 2000, 0, 'intersection') && isHit(snapV27.inter2, 3000, 0, 'intersection'),
+    JSON.stringify({ i1: snapV27.inter1, i2: snapV27.inter2 })
+  )
+  check('v2.7 OSNAP 교차점(⊗) LWPOLYLINE 변×LINE: (7000,1200) 정확 포착', isHit(snapV27.polyLine, 7000, 1200, 'intersection'), JSON.stringify(snapV27.polyLine))
+  check(
+    'v2.7 OSNAP 교차점(⊗) 원×선: (1600,5300) · (2300,5400) 정확 포착 (3-4-5 좌표)',
+    isHit(snapV27.circleLine1, 1600, 5300, 'intersection') && isHit(snapV27.circleLine2, 2300, 5400, 'intersection'),
+    JSON.stringify({ c1: snapV27.circleLine1, c2: snapV27.circleLine2 })
+  )
+  check('v2.7 OSNAP 교차점(⊗) 호×선: (6300,5400) 정확 포착', isHit(snapV27.arcLine, 6300, 5400, 'intersection'), JSON.stringify(snapV27.arcLine))
+  check(
+    'v2.7 OSNAP 중간점(○): LWPOLYLINE 변 중점 (6000,0) · 호 중간점 (6000,5500) 정확 포착',
+    isHit(snapV27.polyMid, 6000, 0, 'mid') && isHit(snapV27.arcMid, 6000, 5500, 'mid'),
+    JSON.stringify({ pm: snapV27.polyMid, am: snapV27.arcMid })
+  )
+  check(
+    'v2.7 OSNAP 중심(○): 원 중심 (2000,5000) · 호 중심 (6000,5000) 정확 포착',
+    isHit(snapV27.circleCenter, 2000, 5000, 'center') && isHit(snapV27.arcCenter, 6000, 5000, 'center'),
+    JSON.stringify({ cc: snapV27.circleCenter, ac: snapV27.arcCenter })
+  )
+  check(
+    'v2.7 OSNAP 제외 — OFF 레이어(62=-2) 선분: 끝점 (11000,2000) · 보이는 선과의 교차 (10000,2000) 모두 스냅 안 됨',
+    snapV27.offEnd === null && snapV27.offCross === null,
+    JSON.stringify({ offEnd: snapV27.offEnd, offCross: snapV27.offCross })
+  )
+  check('v2.7 OSNAP 제외 — 동결 레이어(70&1) 끝점 (11000,4000) 스냅 안 됨', snapV27.frozenEnd === null, JSON.stringify(snapV27.frozenEnd))
+  check(
+    'v2.7 OSNAP 제외 — 숨김(60=1) 선분의 끝점 (11000,0)·중점 (10000,0) 스냅 안 됨',
+    snapV27.hiddenEnd === null && snapV27.hiddenMid === null,
+    JSON.stringify({ hiddenEnd: snapV27.hiddenEnd, hiddenMid: snapV27.hiddenMid })
+  )
+
+  // 뷰를 고정해 화면 1px = 도면 단위(upp)를 결정한다
+  await setWorldView(page, 5000, 0, 11000)
+  const geom27 = await page.evaluate(() => {
+    const v = window.__ttakdomyeon.getViewer()
+    const o = v.GetOrigin()
+    const rect = v.GetCanvas().getBoundingClientRect()
+    const s0 = v.CanvasToSceneCoord(0, 0)
+    const s1 = v.CanvasToSceneCoord(1, 1)
+    const P = (x, y) => {
+      const c = v.SceneToCanvasCoord(x - o.x, y - o.y)
+      return { x: rect.left + c.x, y: rect.top + c.y }
+    }
+    return {
+      upp: Math.max(Math.abs(s1.x - s0.x), Math.abs(s1.y - s0.y)),
+      rect: { left: rect.left, top: rect.top, w: rect.width, h: rect.height },
+      p00: P(0, 0),
+      p2000_0: P(2000, 0),
+      p4000_0: P(4000, 0),
+      p4600_100: P(4600, 100),
+      p3100_200: P(3100, 200),
+      p2600_100: P(2600, 100),
+      p2600_400: P(2600, 400),
+    }
+  })
+  const upp27 = geom27.upp
+  const radiusV27 = upp27 * 20
+
+  // 스냅 반경(20 CSS px): 19px 안쪽은 스냅, 23px 바깥은 스냅 안 됨
+  const radiusRes = await page.evaluate(
+    ([tol, upp]) => ({
+      near: window.__ttakdomyeon.snapAtWorld(4000, 19 * upp, tol),
+      far: window.__ttakdomyeon.snapAtWorld(4000, 23 * upp, tol),
+    }),
+    [radiusV27, upp27]
+  )
+  check(
+    'v2.7 OSNAP 반경 20px: 끝점에서 19px 위는 스냅(4000,0) · 23px 위는 스냅 안 됨',
+    isHit(radiusRes.near, 4000, 0, 'end') && radiusRes.far === null,
+    JSON.stringify({ near: radiusRes.near, far: radiusRes.far, upp: Number(upp27.toFixed(3)) })
+  )
+
+  // 런타임으로 끈 레이어(레이어 시트)는 스냅 대상에서 제외된다
+  await page.locator('[data-testid="btn-layers"]').click()
+  await page.waitForSelector('[data-testid="layers-sheet"]')
+  await page.locator('[data-testid="layer-row-V27-MAIN"]').click()
+  await page.waitForTimeout(200)
+  await page.locator('[data-testid="layers-sheet"] button[aria-label="닫기"]').click()
+  await page.waitForSelector('[data-testid="layers-sheet"]', { state: 'detached' })
+  const layerOffSnap = await page.evaluate(() => window.__ttakdomyeon.snapAtWorld(4010, 10, 60))
+  await page.locator('[data-testid="btn-layers"]').click()
+  await page.waitForSelector('[data-testid="layers-sheet"]')
+  await page.locator('[data-testid="layer-row-V27-MAIN"]').click()
+  await page.waitForTimeout(200)
+  await page.locator('[data-testid="layers-sheet"] button[aria-label="닫기"]').click()
+  await page.waitForSelector('[data-testid="layers-sheet"]', { state: 'detached' })
+  const layerOnSnap = await page.evaluate(() => window.__ttakdomyeon.snapAtWorld(4010, 10, 60))
+  check(
+    'v2.7 끈 레이어(V27-MAIN) 스냅 제외: 끄면 null → 다시 켜면 (4000,0) 끝점 스냅 복귀',
+    layerOffSnap === null && isHit(layerOnSnap, 4000, 0, 'end'),
+    JSON.stringify({ off: layerOffSnap, on: layerOnSnap })
+  )
+
+  // ---- (B) 직교(ORTHO) — 해석 단위: 0°/90°/180°/270° ±5° 자동 고정 -------------------
+  const orthoUnit = await page.evaluate((tol) => {
+    const R = window.__ttakdomyeon.resolvePoint
+    const p1 = { x: 0, y: 0 }
+    return {
+      e0: R(p1, 2600, 5 * (tol / 20), tol, true),
+      e90: R(p1, 5 * (tol / 20), 2500, tol, true),
+      e180: R({ x: 4000, y: 0 }, 1000, 5 * (tol / 20), tol, true),
+      e270: R(p1, 5 * (tol / 20), -2500, tol, true),
+      outside: R(p1, 2600, 400, tol, true),
+      axisCross: R(p1, 3100, 200, tol, true),
+      orthoOff: R(p1, 3000, 200, tol, false),
+    }
+  }, radiusV27)
+  check(
+    'v2.7 ORTHO 0° 고정: (0,0)→(2600,2°) → y=0 직선 위 (2600,0) · orthoLocked · axis=h',
+    Math.abs(orthoUnit.e0.x - 2600) < 1e-6 && Math.abs(orthoUnit.e0.y) < 1e-6 && orthoUnit.e0.orthoLocked === true && orthoUnit.e0.axis === 'h',
+    JSON.stringify(orthoUnit.e0)
+  )
+  check(
+    'v2.7 ORTHO 90° 고정: (0,0)→(0.1°,2500) → x=0 직선 위 (0,2500) · axis=v',
+    Math.abs(orthoUnit.e90.x) < 1e-6 && Math.abs(orthoUnit.e90.y - 2500) < 1e-6 && orthoUnit.e90.orthoLocked === true && orthoUnit.e90.axis === 'v',
+    JSON.stringify(orthoUnit.e90)
+  )
+  check(
+    'v2.7 ORTHO 180° 고정: (4000,0)→(1000,2°) → y=0 직선 위 (1000,0) · axis=h',
+    Math.abs(orthoUnit.e180.x - 1000) < 1e-6 && Math.abs(orthoUnit.e180.y) < 1e-6 && orthoUnit.e180.orthoLocked === true && orthoUnit.e180.axis === 'h',
+    JSON.stringify(orthoUnit.e180)
+  )
+  check(
+    'v2.7 ORTHO 270° 고정: (0,0)→(0.1°,-2500) → x=0 직선 위 (0,-2500) · axis=v',
+    Math.abs(orthoUnit.e270.x) < 1e-6 && Math.abs(orthoUnit.e270.y + 2500) < 1e-6 && orthoUnit.e270.orthoLocked === true && orthoUnit.e270.axis === 'v',
+    JSON.stringify(orthoUnit.e270)
+  )
+  check(
+    'v2.7 ORTHO 허용각(±5°) 밖: (0,0)→(2600,400)=8.7° 는 고정하지 않음 (자유점 2600,400)',
+    Math.abs(orthoUnit.outside.x - 2600) < 1e-6 && Math.abs(orthoUnit.outside.y - 400) < 1e-6 && orthoUnit.outside.orthoLocked === false,
+    JSON.stringify(orthoUnit.outside)
+  )
+  check(
+    'v2.7 ORTHO 고정 중 축 위 OSNAP 교차 좌표 우선: (0,0)→(3100,200)=3.7° → 수평 축 y=0 이 L6(x=3000)과 만나는 (3000,0) 교차점(⊗) 포착',
+    isHit(orthoUnit.axisCross, 3000, 0, 'intersection') && orthoUnit.axisCross.orthoLocked === true && orthoUnit.axisCross.axis === 'h',
+    JSON.stringify(orthoUnit.axisCross)
+  )
+  check(
+    'v2.7 ORTHO OFF: (0,0)→(3000,200) 를 고정하지 않고 원 위치 (3000,200) · orthoLocked=false',
+    Math.abs(orthoUnit.orthoOff.x - 3000) < 1e-6 && Math.abs(orthoUnit.orthoOff.y - 200) < 1e-6 && orthoUnit.orthoOff.orthoLocked === false,
+    JSON.stringify(orthoUnit.orthoOff)
+  )
+
+  // ---- (C) 설정 창: 직교(ORTHO) 스냅 토글 (메인 측정 바에는 두지 않는다) ---------------
+  await page.locator('[data-testid="header-settings"]').click()
+  await page.waitForSelector('[data-testid="settings-modal"]')
+  const settingsInfo = await page.evaluate(() => {
+    const modal = document.querySelector('[data-testid="settings-modal"]')
+    const panel = document.querySelector('[data-testid="measure-panel"]')
+    const toggle = modal?.querySelector('[data-testid="ortho-toggle"]')
+    return {
+      toggleInSettings: modal ? modal.querySelectorAll('[data-testid="ortho-toggle"]').length : 0,
+      toggleInMeasurePanel: panel ? panel.querySelectorAll('[data-testid="ortho-toggle"]').length : 0,
+      text: modal ? modal.innerText : '',
+      checked: toggle ? toggle.checked : null,
+    }
+  })
+  check(
+    'v2.7 설정 창(Settings): 직교(ORTHO) 스냅 ON/OFF 토글이 설정 모달 안에만 있고 메인 측정 바에는 없음',
+    settingsInfo.toggleInSettings === 1 && settingsInfo.toggleInMeasurePanel === 0 && /직교\(ORTHO\) 스냅/.test(settingsInfo.text) && /0° \/ 90° \/ 180° \/ 270°/.test(settingsInfo.text),
+    JSON.stringify({ inSettings: settingsInfo.toggleInSettings, inPanel: settingsInfo.toggleInMeasurePanel })
+  )
+  check('v2.7 설정 창: 직교(ORTHO) 스냅 기본값 ON', settingsInfo.checked === true && (await page.evaluate(() => window.__ttakdomyeon.getMeasureState().ortho)) === true, JSON.stringify({ checked: settingsInfo.checked }))
+  await page.waitForTimeout(250)
+  await page.screenshot({ path: path.join(DL, 'ttakdomyeon-v27-settings-ortho.png') })
+
+  await page.locator('[data-testid="settings-modal"] .vault-switch').click()
+  await page.waitForTimeout(150)
+  const offState = await page.evaluate(() => ({ checked: document.querySelector('[data-testid="ortho-toggle"]').checked, ls: localStorage.getItem('ttakdomyeon.ortho'), ortho: window.__ttakdomyeon.getMeasureState().ortho }))
+  check('v2.7 설정 토글 OFF: 체크 해제 · localStorage ttakdomyeon.ortho=0 · 상태 ortho=false', offState.checked === false && offState.ls === '0' && offState.ortho === false, JSON.stringify(offState))
+  await page.locator('[data-testid="settings-modal"] button[aria-label="닫기"]').click()
+  await page.waitForSelector('[data-testid="settings-modal"]', { state: 'detached' })
+
+  // ORTHO OFF 상태에서 실제 드래그: (0,0)→(2600,100) 이 고정되지 않고 y=100 유지
+  await page.mouse.click(geom27.p00.x, geom27.p00.y)
+  await page.waitForTimeout(150)
+  await page.mouse.move(geom27.p2600_100.x, geom27.p2600_100.y)
+  await page.mouse.down()
+  await page.waitForTimeout(220)
+  const offLive = await page.evaluate(() => ({
+    live: window.__ttakdomyeon.getMeasureState().live,
+    dy: document.querySelector('[data-testid="measure-live-dy"]').textContent,
+    ang: document.querySelector('[data-testid="measure-live-angle"]').textContent,
+  }))
+  await page.mouse.up()
+  await page.waitForTimeout(150)
+  check(
+    'v2.7 ORTHO OFF 실제 드래그: (0,0) 첫 점 → (2600,100) 두 번째 점이 직교 고정 없이 y≈100 유지 (ΔY +100.0 mm · 각도 2.2°)',
+    offLive.live && offLive.live.orthoLocked === false && Math.abs(offLive.live.b.y - 100) < 2 && offLive.dy === '+100.0 mm' && offLive.ang === '2.2°',
+    JSON.stringify(offLive)
+  )
+
+  await page.locator('[data-testid="measure-clear"]').click()
+  await page.locator('[data-testid="header-settings"]').click()
+  await page.waitForSelector('[data-testid="settings-modal"]')
+  await page.locator('[data-testid="settings-modal"] .vault-switch').click()
+  await page.waitForTimeout(150)
+  const onState = await page.evaluate(() => ({ checked: document.querySelector('[data-testid="ortho-toggle"]').checked, ls: localStorage.getItem('ttakdomyeon.ortho'), ortho: window.__ttakdomyeon.getMeasureState().ortho }))
+  await page.locator('[data-testid="settings-modal"] button[aria-label="닫기"]').click()
+  await page.waitForSelector('[data-testid="settings-modal"]', { state: 'detached' })
+  check('v2.7 설정 토글 다시 ON: 체크 · localStorage ttakdomyeon.ortho=1 · 상태 ortho=true', onState.checked === true && onState.ls === '1' && onState.ortho === true, JSON.stringify(onState))
+
+  // ---- (D) 가이드 바 · 루페(돋보기) ----------------------------------------------------
+  const guideFirst = await page.locator('[data-testid="measure-guide"]').innerText()
+  check('v2.7 상단 안내 바: 첫 점 안내 문구 + 닫기(×) 버튼', /첫 번째 점\(길게 눌러 정밀하게 포착\)을 지정하십시오/.test(guideFirst) && (await page.locator('[data-testid="measure-guide-close"]').count()) === 1, guideFirst.replace(/\n/g, ' | '))
+
+  // 교차점(2000,0) 위에서 길게 누르기 → 루페 표시
+  await page.mouse.move(geom27.p2000_0.x, geom27.p2000_0.y)
+  await page.mouse.down()
+  await page.waitForTimeout(200)
+  const loupeInfo = await page.evaluate(() => {
+    const el = document.querySelector('[data-testid="measure-loupe"]')
+    const r = el.getBoundingClientRect()
+    const cs = getComputedStyle(el)
+    const c = el.querySelector('canvas')
+    const cx2 = c.getContext('2d')
+    const W = c.width
+    const H = c.height
+    const im = cx2.getImageData(0, 0, W, H).data
+    let nonBlack = 0
+    let green = 0
+    for (let i = 0; i < im.length; i += 4) {
+      const rr = im[i]
+      const gg = im[i + 1]
+      const bb = im[i + 2]
+      if (rr + gg + bb > 60) nonBlack++
+      if (gg > 140 && rr < 140 && bb < 140) green++
+    }
+    const cy = Math.floor(H / 2)
+    const cx = Math.floor(W / 2)
+    let rowWhite = 0
+    let colWhite = 0
+    for (let x = 0; x < W; x++) {
+      const k = (cy * W + x) * 4
+      if (im[k] > 200 && im[k + 1] > 200 && im[k + 2] > 200) rowWhite++
+    }
+    for (let y = 0; y < H; y++) {
+      const k = (y * W + cx) * 4
+      if (im[k] > 200 && im[k + 1] > 200 && im[k + 2] > 200) colWhite++
+    }
+    return {
+      visible: cs.display !== 'none' && r.width > 0,
+      rect: { x: r.x, y: r.y, w: r.width, h: r.height },
+      borderColor: cs.borderTopColor,
+      borderWidth: cs.borderTopWidth,
+      corner: el.dataset.corner,
+      zoom: Number(el.dataset.zoom),
+      snap: el.dataset.snap,
+      active: el.dataset.active,
+      nonBlack,
+      green,
+      rowWhite,
+      colWhite,
+      canvas: { w: W, h: H },
+      canvasRect: (() => {
+        const cr = document.querySelector('[data-testid="viewer-host"] canvas').getBoundingClientRect()
+        return { left: cr.left, top: cr.top, w: cr.width, h: cr.height }
+      })(),
+    }
+  })
+  check(
+    'v2.7 루페(돋보기) 표시: 흰 테두리 정사각형 148×148 박스 · 좌상단 고정 · 확대 배율 3배(2.5~4 범위) · data-snap=intersection',
+    loupeInfo.visible && loupeInfo.active === '1' && Math.abs(loupeInfo.rect.w - 148) < 2 && Math.abs(loupeInfo.rect.h - 148) < 2 && loupeInfo.borderColor === 'rgb(255, 255, 255)' && parseFloat(loupeInfo.borderWidth) >= 2 && loupeInfo.corner === 'top-left' && loupeInfo.zoom >= 2.5 && loupeInfo.zoom <= 4 && loupeInfo.snap === 'intersection',
+    JSON.stringify({ rect: loupeInfo.rect, border: `${loupeInfo.borderWidth} ${loupeInfo.borderColor}`, corner: loupeInfo.corner, zoom: loupeInfo.zoom, snap: loupeInfo.snap })
+  )
+  check(
+    'v2.7 루페 캔버스: 확대된 도면 픽셀 + 중앙 십자선(+) 가로·세로 흰 선 + 초록 OSNAP 교차점 마커(⊗) 픽셀',
+    loupeInfo.nonBlack > 500 && loupeInfo.rowWhite > 60 && loupeInfo.colWhite > 60 && loupeInfo.green > 50,
+    JSON.stringify({ nonBlack: loupeInfo.nonBlack, rowWhite: loupeInfo.rowWhite, colWhite: loupeInfo.colWhite, green: loupeInfo.green })
+  )
+  await page.screenshot({ path: path.join(DL, 'ttakdomyeon-v27-loupe-osnap.png') })
+
+  // pointerup → 점 확정(교차점 2000,0) · 루페 닫힘 · 안내 문구 다음 점
+  await page.mouse.up()
+  await page.waitForTimeout(200)
+  const afterFirst = await page.evaluate(() => ({
+    st: window.__ttakdomyeon.getMeasureState(),
+    loupeActive: document.querySelector('[data-testid="measure-loupe"]')?.dataset.active,
+  }))
+  const guideSecond = await page.locator('[data-testid="measure-guide"]').innerText()
+  check(
+    'v2.7 루페 pointerup 확정: 첫 점 = 교차점 (2000,0) · 루페 닫힘 · 상단 안내가 “다음 점(길게 눌러 정밀하게 포착)을 지정하십시오”로 바뀜',
+    isHit(afterFirst.st.pending, 2000, 0, 'intersection') && afterFirst.loupeActive === '0' && /다음 점\(길게 눌러 정밀하게 포착\)을 지정하십시오/.test(guideSecond),
+    JSON.stringify({ pending: afterFirst.st.pending, loupeActive: afterFirst.loupeActive, guide: guideSecond })
+  )
+
+  // ---- (E) 실시간 측정 값: ORTHO 수평 고정 + 하단 바(길이·각도·ΔX·ΔY) + 도면 위 길이 라벨 ---------
+  await page.mouse.move(geom27.p4600_100.x, geom27.p4600_100.y)
+  await page.mouse.down()
+  await page.waitForTimeout(250)
+  const liveOrtho = await page.evaluate(() => ({
+    live: window.__ttakdomyeon.getMeasureState().live,
+    len: document.querySelector('[data-testid="measure-live-length"]').textContent,
+    ang: document.querySelector('[data-testid="measure-live-angle"]').textContent,
+    dx: document.querySelector('[data-testid="measure-live-dx"]').textContent,
+    dy: document.querySelector('[data-testid="measure-live-dy"]').textContent,
+    label: document.querySelector('[data-testid="measure-live-label"] text')?.textContent ?? null,
+    overlay: (() => {
+      const g = document.querySelector('[data-testid="measure-live-overlay"]')
+      return g ? { ortho: g.dataset.ortho, axis: g.dataset.axis, active: g.dataset.active, line: !!g.querySelector('line.ov-live-line'), orthoTag: !!g.querySelector('[data-testid="measure-ortho-tag"]') } : null
+    })(),
+    marker: document.querySelector('[data-testid="live-snap-marker"]')?.dataset.snap ?? null,
+  }))
+  check(
+    'v2.7 실시간 ORTHO: (2000,0) 첫 점 → (4600,100)=2.2° 드래그가 y=0 수평으로 고정 → 후보 (4600,0) · orthoLocked · axis=h · 직교 태그',
+    liveOrtho.live && Math.abs(liveOrtho.live.b.x - 4600) < 0.01 && Math.abs(liveOrtho.live.b.y) < 0.01 && liveOrtho.live.orthoLocked === true && liveOrtho.live.axis === 'h' && liveOrtho.overlay?.ortho === '1' && liveOrtho.overlay?.orthoTag === true,
+    JSON.stringify({ live: liveOrtho.live, overlay: liveOrtho.overlay })
+  )
+  check(
+    'v2.7 실시간 하단 값: 길이 2,600.0 mm · 각도 0.0° · X 증가 +2,600.0 mm · Y 증가 +0.0 mm',
+    liveOrtho.len === '2,600.0 mm' && liveOrtho.ang === '0.0°' && liveOrtho.dx === '+2,600.0 mm' && liveOrtho.dy === '+0.0 mm',
+    JSON.stringify({ len: liveOrtho.len, ang: liveOrtho.ang, dx: liveOrtho.dx, dy: liveOrtho.dy })
+  )
+  check(
+    'v2.7 실시간 도면 위 표시: 진행 측정선 + 측정선 위 길이 라벨 “2,600.0 mm” + 자유점(+) 마커',
+    liveOrtho.overlay?.line === true && liveOrtho.label === '2,600.0 mm' && liveOrtho.marker === 'free',
+    JSON.stringify({ label: liveOrtho.label, line: liveOrtho.overlay?.line, marker: liveOrtho.marker })
+  )
+  await page.screenshot({ path: path.join(DL, 'ttakdomyeon-v27-ortho-live.png') })
+  await page.mouse.up()
+  await page.waitForTimeout(200)
+  const afterSecond = await page.evaluate(() => window.__ttakdomyeon.getMeasureState())
+  const listVal1 = await page.locator('[data-testid="measure-value"]').first().innerText().catch(() => '')
+  check(
+    'v2.7 pointerup 확정 → 측정 목록에 2,600.0 mm 등록 (두 번째 점 y=0)',
+    afterSecond.measurements.length === 1 && Math.abs(afterSecond.measurements[0].b.y) < 0.01 && listVal1.replace(/\s/g, '') === '2,600.0mm' && afterSecond.pending === null,
+    JSON.stringify({ n: afterSecond.measurements.length, b: afterSecond.measurements[0]?.b, list: listVal1 })
+  )
+
+  // ---- (F) 직교 축 우선 포착 (실제 드래그) ---------------------------------------------
+  await page.locator('[data-testid="measure-clear"]').click()
+  await page.mouse.click(geom27.p00.x, geom27.p00.y)
+  await page.waitForTimeout(150)
+  await page.mouse.move(geom27.p3100_200.x, geom27.p3100_200.y)
+  await page.mouse.down()
+  await page.waitForTimeout(250)
+  const axisLive = await page.evaluate(() => ({
+    live: window.__ttakdomyeon.getMeasureState().live,
+    len: document.querySelector('[data-testid="measure-live-length"]').textContent,
+    dy: document.querySelector('[data-testid="measure-live-dy"]').textContent,
+    marker: document.querySelector('[data-testid="live-snap-marker"]')?.dataset.snap ?? null,
+  }))
+  await page.mouse.up()
+  await page.waitForTimeout(150)
+  check(
+    'v2.7 직교 고정 + 축 위 교차점 우선(실제 드래그): (0,0)에서 (3100,200) 드래그 → 수평 축 y=0 과 L6(x=3000)의 교차점 (3000,0) 포착(⊗) · 길이 3,000.0 mm',
+    liveOrtho.live && axisLive.live && isHit(axisLive.live.b, 3000, 0, 'intersection') && axisLive.live.orthoLocked === true && axisLive.len === '3,000.0 mm' && axisLive.dy === '+0.0 mm' && axisLive.marker === 'intersection',
+    JSON.stringify(axisLive)
+  )
+
+  // ---- (G) 임의 각도 실시간 값 (직교 아님 · 자유점) --------------------------------------
+  await page.locator('[data-testid="measure-clear"]').click()
+  await page.mouse.click(geom27.p00.x, geom27.p00.y)
+  await page.waitForTimeout(150)
+  await page.mouse.move(geom27.p2600_400.x, geom27.p2600_400.y)
+  await page.mouse.down()
+  await page.waitForTimeout(250)
+  const freeLive = await page.evaluate(() => ({
+    live: window.__ttakdomyeon.getMeasureState().live,
+    len: document.querySelector('[data-testid="measure-live-length"]').textContent,
+    ang: document.querySelector('[data-testid="measure-live-angle"]').textContent,
+    dx: document.querySelector('[data-testid="measure-live-dx"]').textContent,
+    dy: document.querySelector('[data-testid="measure-live-dy"]').textContent,
+    label: document.querySelector('[data-testid="measure-live-label"] text')?.textContent ?? null,
+  }))
+  await page.mouse.up()
+  await page.waitForTimeout(200)
+  const freeAdded = await page.evaluate(() => window.__ttakdomyeon.getMeasureState())
+  check(
+    'v2.7 실시간 임의각: (0,0)→(2600,400) 각도 8.7° · 길이 2,630.6 mm · ΔX +2,600.0 mm · ΔY +400.0 mm · 직교 고정 아님 · 도면 라벨 2,630.6 mm',
+    freeLive.live && freeLive.live.orthoLocked === false && freeLive.ang === '8.7°' && freeLive.len === '2,630.6 mm' && freeLive.dx === '+2,600.0 mm' && freeLive.dy === '+400.0 mm' && freeLive.label === '2,630.6 mm' && freeAdded.measurements.length === 1,
+    JSON.stringify({ live: freeLive.live, len: freeLive.len, ang: freeLive.ang, dx: freeLive.dx, dy: freeLive.dy, label: freeLive.label, n: freeAdded.measurements.length })
+  )
+
+  // ---- (H) 완료(✓) · 취소(×) ----------------------------------------------------------
+  await page.locator('[data-testid="measure-done"]').click()
+  await page.waitForTimeout(200)
+  const doneState = await page.evaluate(() => ({
+    st: window.__ttakdomyeon.getMeasureState(),
+    len: document.querySelector('[data-testid="measure-live-length"]').textContent,
+    listCount: document.querySelectorAll('[data-testid="measure-list"] li').length,
+  }))
+  check(
+    'v2.7 완료(✓): 측정은 목록에 그대로 유지되고 하단 실시간 값은 닫힘(길이 —)',
+    doneState.st.measurements.length === 1 && doneState.listCount === 1 && doneState.len === '—',
+    JSON.stringify({ n: doneState.st.measurements.length, list: doneState.listCount, len: doneState.len })
+  )
+  await page.locator('[data-testid="measure-cancel"]').click()
+  await page.waitForTimeout(200)
+  const cancelState = await page.evaluate(() => ({
+    st: window.__ttakdomyeon.getMeasureState(),
+    listCount: document.querySelectorAll('[data-testid="measure-list"] li').length,
+  }))
+  check('v2.7 취소(×): 방금 완료한 측정을 삭제 (목록 0건)', cancelState.st.measurements.length === 0 && cancelState.listCount === 0, JSON.stringify({ n: cancelState.st.measurements.length, list: cancelState.listCount }))
+
+  await page.mouse.click(geom27.p00.x, geom27.p00.y)
+  await page.waitForTimeout(150)
+  await page.locator('[data-testid="measure-cancel"]').click()
+  await page.waitForTimeout(150)
+  const cancelPending = await page.evaluate(() => window.__ttakdomyeon.getMeasureState())
+  check('v2.7 취소(×) 진행 점: 첫 점만 찍은 상태에서 취소하면 pending 비움', cancelPending.pending === null && cancelPending.measurements.length === 0, JSON.stringify({ pending: cancelPending.pending, n: cancelPending.measurements.length }))
+
+  // ---- (I) 루페 반대편 배치: 포인터가 좌상단 영역이면 우상단으로 ------------------------
+  await page.mouse.move(geom27.rect.left + 60, geom27.rect.top + 70)
+  await page.mouse.down()
+  await page.waitForTimeout(200)
+  const opposite = await page.evaluate(() => {
+    const el = document.querySelector('[data-testid="measure-loupe"]')
+    const r = el.getBoundingClientRect()
+    const cr = document.querySelector('[data-testid="viewer-host"] canvas').getBoundingClientRect()
+    return { corner: el.dataset.corner, x: r.x, right: cr.left + cr.width, centerX: cr.left + cr.width / 2 }
+  })
+  await page.mouse.up()
+  await page.waitForTimeout(150)
+  check(
+    'v2.7 루페 포인터 반대편 배치: 포인터가 좌상단 영역 안이면 루페가 우상단(corner=top-right)으로 비켜 감',
+    opposite.corner === 'top-right' && opposite.x > opposite.centerX,
+    JSON.stringify(opposite)
+  )
+  await page.locator('[data-testid="measure-clear"]').click()
+
+  // ---- (J) 안내 바 닫기(×) → 측정 모드 종료 ---------------------------------------------
+  await page.locator('[data-testid="measure-guide-close"]').click()
+  await page.waitForTimeout(200)
+  const closedState = await page.evaluate(() => ({
+    st: window.__ttakdomyeon.getMeasureState(),
+    guide: !!document.querySelector('[data-testid="measure-guide"]'),
+    panel: !!document.querySelector('[data-testid="measure-panel"]'),
+  }))
+  check(
+    'v2.7 안내 바 닫기(×): 측정 모드 OFF · 안내 바 사라짐 · 측정 없음이면 패널도 닫힘',
+    closedState.st.measureMode === false && closedState.guide === false && closedState.panel === false,
+    JSON.stringify(closedState)
+  )
+
+  // ---- (K) 모바일 터치: 탭 2점 + 터치 드래그 정밀 포착 (팬·줌과 충돌 없음) -----------------
+  const mctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true })
+  const mpage = await mctx.newPage()
+  wire(mpage, bucket, 'v27-mobile')
+  const cdp = await mctx.newCDPSession(mpage)
+  await mpage.goto(BASE, { waitUntil: 'load' })
+  await mpage.waitForSelector('[data-testid="empty-state"]', { timeout: 20000 })
+  await mpage.locator('[data-testid="file-input"]').setInputFiles(path.join(FIX, 'v27-display.dxf'))
+  await waitLoaded(mpage)
+  await mpage.locator('[data-testid="btn-measure"]').tap()
+  await mpage.waitForSelector('[data-testid="measure-panel"]')
+  await mpage.waitForFunction(() => window.__ttakdomyeon.getIndexState().snap === true, null, { timeout: 60000 })
+  await mpage.evaluate(() => {
+    const v = window.__ttakdomyeon.getViewer()
+    const o = v.GetOrigin()
+    v.SetView({ x: 5000 - o.x, y: 0 - o.y }, 12000)
+    v.Render()
+  })
+  await mpage.waitForTimeout(250)
+  const mgeom = await mpage.evaluate(() => {
+    const v = window.__ttakdomyeon.getViewer()
+    const o = v.GetOrigin()
+    const rect = v.GetCanvas().getBoundingClientRect()
+    const P = (x, y) => {
+      const c = v.SceneToCanvasCoord(x - o.x, y - o.y)
+      return { x: rect.left + c.x, y: rect.top + c.y }
+    }
+    return { p00: P(0, 0), p2000: P(2000, 0), p2600_120: P(2600, 120), cam: { x: v.GetCamera().position.x, y: v.GetCamera().position.y, zoom: v.GetCamera().zoom } }
+  })
+  await mpage.touchscreen.tap(mgeom.p00.x + 2, mgeom.p00.y + 2)
+  await mpage.waitForTimeout(250)
+  await mpage.touchscreen.tap(mgeom.p2000.x - 2, mgeom.p2000.y + 2)
+  await mpage.waitForTimeout(300)
+  const mTap = await mpage.evaluate(() => ({ st: window.__ttakdomyeon.getMeasureState(), val: document.querySelector('[data-testid="measure-value"]')?.textContent ?? '' }))
+  check(
+    'v2.7 모바일 터치 탭 2점: 끝점 (0,0) → 교차점 (2000,0) 스냅 측정 2,000.0 mm',
+    mTap.st.measurements.length === 1 && isHit(mTap.st.measurements[0].a, 0, 0, 'end') && isHit(mTap.st.measurements[0].b, 2000, 0, 'intersection') && mTap.val.replace(/\s/g, '') === '2,000.0mm',
+    JSON.stringify({ a: mTap.st.measurements[0]?.a, b: mTap.st.measurements[0]?.b, val: mTap.val })
+  )
+  await mpage.locator('[data-testid="measure-clear"]').tap()
+  await mpage.waitForTimeout(150)
+
+  const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y, id: 1 }] })
+  await touch('touchStart', mgeom.p00.x + 2, mgeom.p00.y + 2)
+  await mpage.waitForTimeout(150)
+  const touchStartState = await mpage.evaluate(() => ({ live: window.__ttakdomyeon.getMeasureState().live, loupe: document.querySelector('[data-testid="measure-loupe"]')?.dataset.active }))
+  await touch('touchMove', mgeom.p2600_120.x, mgeom.p2600_120.y)
+  await mpage.waitForTimeout(180)
+  const touchDragState = await mpage.evaluate(() => ({ live: window.__ttakdomyeon.getMeasureState().live, cam: (() => { const c = window.__ttakdomyeon.getViewer().GetCamera(); return { x: c.position.x, y: c.position.y, zoom: c.zoom } })() }))
+  await touch('touchMove', mgeom.p00.x + 4, mgeom.p00.y + 3)
+  await mpage.waitForTimeout(180)
+  await touch('touchEnd', 0, 0)
+  await mpage.waitForTimeout(250)
+  const touchEndState = await mpage.evaluate(() => ({ st: window.__ttakdomyeon.getMeasureState(), cam: (() => { const c = window.__ttakdomyeon.getViewer().GetCamera(); return { x: c.position.x, y: c.position.y, zoom: c.zoom } })() }))
+  const camSame = Math.abs(touchEndState.cam.x - mgeom.cam.x) < 1e-6 && Math.abs(touchEndState.cam.y - mgeom.cam.y) < 1e-6 && Math.abs(touchEndState.cam.zoom - mgeom.cam.zoom) < 1e-6
+  check(
+    'v2.7 모바일 터치 드래그 정밀 포착: 누르면 루페 표시 · 드래그 중 후보가 따라 움직임(x≈2600) · 팬 없이 카메라 고정 · 손을 떼면 끝점 (0,0) 확정',
+    !!touchStartState.live && touchStartState.loupe === '1' && touchDragState.live && touchDragState.live.b.x > 2000 && Math.abs(touchDragState.cam.x - mgeom.cam.x) < 1e-6 && Math.abs(touchDragState.cam.zoom - mgeom.cam.zoom) < 1e-6 && camSame && isHit(touchEndState.st.pending, 0, 0, 'end'),
+    JSON.stringify({ start: touchStartState.live?.b, dragX: touchDragState.live?.b?.x, camSame, pending: touchEndState.st.pending })
+  )
+  await mpage.locator('[data-testid="measure-clear"]').tap()
+
+  await mctx.close()
+  await ctx.close()
+}
+
+// ===========================================================================
 // 5) 전체 세션 실측: 외부 네트워크 요청 0 · POST/PUT 0 · 콘솔/페이지 에러 0
 // ===========================================================================
 {

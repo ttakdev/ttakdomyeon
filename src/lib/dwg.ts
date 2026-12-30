@@ -1,4 +1,7 @@
-import type { SnapIndex, TextHit, TextIndex } from '../types'
+import type { TextHit, TextIndex } from '../types'
+
+export { findNearestSnap, findAxisSnap, resolveMeasurePoint, measureMetrics, formatAngle, SNAP_RADIUS_PX, ORTHO_TOLERANCE_DEG, ORTHO_PERP_PX } from './snap'
+export type { SnapHit, SnapHitKind, OrthoSnapResult, MeasureMetrics } from './snap'
 
 let reqSeq = 0
 
@@ -61,10 +64,8 @@ export function createDxfWorker(): Worker {
 
 // ---------------------------------------------------------------------------
 // 스냅 · 문자 검색 (인덱스 생성은 dxfScan.ts — 필요할 때 지연 생성)
+// 스냅 조회(끝점·교차점·중간점·중심)는 lib/snap.ts 로 옮겼다 (v2.7 공간 분할 그리드).
 // ---------------------------------------------------------------------------
-
-const K_END = 0
-const K_MID = 1
 
 export function snapKindLabel(kind: string): string {
   switch (kind) {
@@ -74,47 +75,11 @@ export function snapKindLabel(kind: string): string {
       return '중점'
     case 'center':
       return '중심'
+    case 'intersection':
+      return '교차점'
     default:
       return '자유점'
   }
-}
-
-export interface SnapHit {
-  x: number
-  y: number
-  kind: 'end' | 'mid' | 'center'
-}
-
-/** 도면 좌표 기준 tol 반경 안에서 가장 가까운 스냅 포인트를 찾는다 (숨긴 레이어 제외) */
-export function findNearestSnap(
-  snap: SnapIndex | null,
-  hiddenLayers: Set<string>,
-  x: number,
-  y: number,
-  tol: number
-): SnapHit | null {
-  if (!snap || snap.xs.length === 0 || tol <= 0) return null
-  const { xs, ys, kinds, layerIds, layerNames } = snap
-  let best = -1
-  let bestD = tol * tol
-  // 같은 거리면 끝점 > 중점 > 중심 순으로 우선
-  let bestRank = 9
-  for (let i = 0; i < xs.length; i++) {
-    const dx = xs[i] - x
-    if (dx > tol || dx < -tol) continue
-    const dy = ys[i] - y
-    if (dy > tol || dy < -tol) continue
-    if (hiddenLayers.size > 0 && hiddenLayers.has(layerNames[layerIds[i]])) continue
-    const d = dx * dx + dy * dy
-    const rank = kinds[i]
-    if (d < bestD - 1e-9 || (Math.abs(d - bestD) <= 1e-9 && rank < bestRank)) {
-      bestD = d
-      best = i
-      bestRank = rank
-    }
-  }
-  if (best < 0) return null
-  return { x: xs[best], y: ys[best], kind: kinds[best] === K_END ? 'end' : kinds[best] === K_MID ? 'mid' : 'center' }
 }
 
 export function searchTexts(texts: TextIndex | null, query: string, limit = 120): TextHit[] {
@@ -162,4 +127,11 @@ export function formatDistance(mm: number, unit: Unit): string {
     return `${(mm / 1000).toLocaleString('ko-KR', { minimumFractionDigits: 3, maximumFractionDigits: 3 })} m`
   }
   return `${(mm / 25.4).toLocaleString('ko-KR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} in`
+}
+
+/** 부호 있는 증분 표기 (+5,000.0 mm / -1,234.5 mm) */
+export function formatDelta(units: number, factor: number, unit: Unit): string {
+  const mm = units * factor
+  const sign = mm >= 0 ? '+' : '-'
+  return `${sign}${formatDistance(Math.abs(mm), unit)}`
 }

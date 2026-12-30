@@ -1,14 +1,15 @@
 import { APP_NAME } from '../config'
-import { IconFolderOpen, IconInfo, IconRuler, LogoMark } from './Icons'
+import { IconFolderOpen, IconInfo, IconRuler, IconSettings, LogoMark } from './Icons'
 
 interface HeaderProps {
   onOpenFile: () => void
   onSample: () => void
   onInfo: () => void
+  onSettings: () => void
   busy?: boolean
 }
 
-export function Header({ onOpenFile, onSample, onInfo, busy }: HeaderProps) {
+export function Header({ onOpenFile, onSample, onInfo, onSettings, busy }: HeaderProps) {
   return (
     <header className="app-header" data-testid="app-header">
       <div className="brand">
@@ -27,6 +28,9 @@ export function Header({ onOpenFile, onSample, onInfo, busy }: HeaderProps) {
         <button type="button" className="hbtn" onClick={onSample} disabled={busy} data-testid="header-sample">
           <IconRuler width={15} height={15} />
           <span>샘플 도면</span>
+        </button>
+        <button type="button" className="hbtn hbtn-icon" onClick={onSettings} aria-label="설정" data-testid="header-settings">
+          <IconSettings width={20} height={20} />
         </button>
         <button type="button" className="hbtn hbtn-icon" onClick={onInfo} aria-label="정보" data-testid="header-info">
           <IconInfo width={20} height={20} />

@@ -2,9 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
 import type { DxfViewer } from 'dxf-viewer'
 import { assetUrl, FONT_PATHS, SAMPLE_DXF_PATH, TTAKGONGSU_STORE_URL } from './config'
-import type { DrawingMeta, LayerInfo, Measurement, MeasurePoint, Point2, SnapIndex, TextHit, TextIndex, Theme, Unit } from './types'
+import type { DrawingMeta, LayerInfo, LiveState, Measurement, MeasurePoint, Point2, SnapIndex, TextHit, TextIndex, Theme, Unit } from './types'
 import { setViewerPixelRatio, useDxfViewer } from './lib/useDxfViewer'
 import { convertDwgToDxf, createDxfWorker, drawingUnitToMm } from './lib/dwg'
+import { findNearestSnap, measureMetrics, resolveMeasurePoint } from './lib/snap'
 import { buildSnapIndexFromDxf, buildTextIndexFromDxf, readDxfHeaderQuick } from './lib/dxfScan'
 import { detectDxfEncoding, looksLikeAsciiDxf, looksLikeDwg } from './lib/encoding'
 import {
@@ -37,6 +38,7 @@ import { LayersSheet } from './components/LayersSheet'
 import { SearchSheet } from './components/SearchSheet'
 import { RecentSheet } from './components/RecentSheet'
 import { InfoModal } from './components/InfoModal'
+import { SettingsModal } from './components/SettingsModal'
 import { Modal } from './components/Modal'
 import { PromoSlimBar, TtakGongsuModal, TtakStoreNotice } from './components/Promo'
 import { IconArchive, IconClose, IconStar } from './components/Icons'
@@ -129,6 +131,26 @@ export function App() {
   const [measurements, setMeasurements] = useState<Measurement[]>([])
   const [pending, setPending] = useState<MeasurePoint | null>(null)
   const pendingRef = useRef<MeasurePoint | null>(null)
+  /** v2.7 실시간 측정 후보(OSNAP·ORTHO 적용) */
+  const [live, setLive] = useState<LiveState | null>(null)
+  const liveRef = useRef<LiveState | null>(null)
+  liveRef.current = live
+  /** 완료(✓)를 눌러 하단 실시간 값을 닫은 상태 */
+  const [readoutClosed, setReadoutClosed] = useState(false)
+  /** v2.7 직교(ORTHO) 스냅 — 기본 ON, 설정 창에서 켜고 끈다 */
+  const [ortho, setOrtho] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('ttakdomyeon.ortho') !== '0'
+    } catch {
+      return true
+    }
+  })
+  const orthoRef = useRef(ortho)
+  orthoRef.current = ortho
+  const measureModeRef = useRef(measureMode)
+  measureModeRef.current = measureMode
+  const measurementsRef = useRef(measurements)
+  measurementsRef.current = measurements
   const [highlight, setHighlight] = useState<Point2 | null>(null)
   const highlightTimer = useRef<number | null>(null)
 
@@ -138,6 +160,7 @@ export function App() {
   const toastTimer = useRef<number | null>(null)
 
   const [showInfo, setShowInfo] = useState(false)
+  const [showSettings, setShowSettings] = useState(false)
   const [showTtak, setShowTtak] = useState(false)
   const [showNotice, setShowNotice] = useState(false)
   const [promoSlimDismissed, setPromoSlimDismissed] = useState<boolean>(() => {
@@ -255,6 +278,29 @@ export function App() {
       }),
       getVaultId: () => currentVaultIdRef.current,
       getFitLog: () => fitLogRef.current.slice(-30),
+      /* v2.7 정밀 측정 검증용 핸들 — 모두 기기 안 계산 */
+      getMeasureState: () => ({
+        measureMode: measureModeRef.current,
+        pending: pendingRef.current,
+        live: liveRef.current,
+        measurements: measurementsRef.current,
+        ortho: orthoRef.current,
+      }),
+      snapAtWorld: (x: number, y: number, tol: number) => findNearestSnap(snapRef.current, hiddenLayersRef.current, x, y, tol),
+      getSnapIndexStats: () => {
+        const s = snapRef.current
+        if (!s) return null
+        return {
+          points: s.xs.length,
+          segs: s.segLayer.length,
+          arcs: s.arcLayer.length,
+          gridCells: s.grid.cols * s.grid.rows,
+          offLayers: s.layerNames.filter((_, i) => s.layerOff[i] === 1),
+        }
+      },
+      resolvePoint: (p1: Point2 | null, x: number, y: number, tol: number, orthoOn: boolean) =>
+        resolveMeasurePoint(snapRef.current, hiddenLayersRef.current, p1, x, y, tol, orthoOn),
+      measureMetrics: (a: Point2, b: Point2) => measureMetrics(a, b),
       vault: {
         list: listDrawings,
         stats: getStorageStats,
@@ -557,6 +603,8 @@ export function App() {
       setPending(null)
       setMeasurements([])
       setMeasureMode(false)
+      setLive(null)
+      setReadoutClosed(false)
       setHighlight(null)
 
       const bounds = viewer.GetBounds()
@@ -910,13 +958,22 @@ export function App() {
     if (pendingRef.current === null) {
       pendingRef.current = p
       setPending(p)
+      setReadoutClosed(false)
+      setLive(null)
     } else {
       const a = pendingRef.current
       pendingRef.current = null
       setPending(null)
       setMeasurements((prev) => [...prev, { a, b: p }])
+      setReadoutClosed(false)
+      setLive(null)
     }
   }
+
+  /** ViewerStage 의 실시간 후보(OSNAP·ORTHO) 업데이트 */
+  const handleLiveChange = useCallback((next: LiveState | null) => {
+    setLive(next)
+  }, [])
 
   const handleToggleMeasure = () => {
     setMeasureMode((m) => {
@@ -927,6 +984,8 @@ export function App() {
         /* 스냅 포인트는 측정을 처음 켤 때만 만든다 */
         void ensureSnapIndex()
       }
+      setLive(null)
+      setReadoutClosed(false)
       return !m
     })
   }
@@ -935,7 +994,41 @@ export function App() {
     pendingRef.current = null
     setPending(null)
     setMeasurements([])
+    setLive(null)
+    setReadoutClosed(true)
   }
+
+  /** 하단 바 ×: 진행 중인 첫 점을 버리거나, 방금 완료한 측정을 삭제한다 */
+  const handleMeasureCancel = () => {
+    if (pendingRef.current) {
+      pendingRef.current = null
+      setPending(null)
+      setLive(null)
+      return
+    }
+    pendingRef.current = null
+    setPending(null)
+    setLive(null)
+    setReadoutClosed(true)
+    setMeasurements((prev) => prev.slice(0, -1))
+  }
+
+  /** 하단 바 ✓: 측정을 유지하고 실시간 값 표시를 닫는다 */
+  const handleMeasureDone = () => {
+    pendingRef.current = null
+    setPending(null)
+    setLive(null)
+    setReadoutClosed(true)
+  }
+
+  const handleToggleOrtho = useCallback((on: boolean) => {
+    setOrtho(on)
+    try {
+      localStorage.setItem('ttakdomyeon.ortho', on ? '1' : '0')
+    } catch {
+      /* 무시 */
+    }
+  }, [])
 
   const handleSearchJump = (hit: TextHit) => {
     const v = viewerRef.current
@@ -983,7 +1076,7 @@ export function App() {
 
   return (
     <div className={`app${dragOver ? ' is-dragover' : ''}`} data-testid="app-root">
-      <Header onOpenFile={() => fileInputRef.current?.click()} onSample={openSample} onInfo={() => setShowInfo(true)} busy={!!busy} />
+      <Header onOpenFile={() => fileInputRef.current?.click()} onSample={openSample} onInfo={() => setShowInfo(true)} onSettings={() => setShowSettings(true)} busy={!!busy} />
 
       <main className="app-main">
         <div className="stage">
@@ -992,6 +1085,7 @@ export function App() {
             viewerRef={viewerRef}
             viewerReady={viewerReady}
             measureMode={measureMode}
+            ortho={ortho}
             unit={unit}
             insunits={drawing?.insunits ?? null}
             measurements={measurements}
@@ -1000,7 +1094,17 @@ export function App() {
             hiddenLayers={hiddenLayers}
             snapRef={snapRef}
             onTapPoint={handleTapPoint}
+            onLive={handleLiveChange}
           />
+
+          {drawing && measureMode && (
+            <div className="measure-guide" data-testid="measure-guide" role="status">
+              <span className="measure-guide-text">{pending ? '다음 점(길게 눌러 정밀하게 포착)을 지정하십시오' : '첫 번째 점(길게 눌러 정밀하게 포착)을 지정하십시오'}</span>
+              <button type="button" className="measure-guide-close" onClick={handleToggleMeasure} aria-label="측정 모드 닫기" data-testid="measure-guide-close">
+                <IconClose width={16} height={16} />
+              </button>
+            </div>
+          )}
 
           {!drawing && (
             <EmptyState
@@ -1017,7 +1121,7 @@ export function App() {
             />
           )}
 
-          {drawing && (
+          {drawing && !measureMode && (
             <div className="stage-fabs" data-testid="stage-fabs">
               {currentVaultId && (
                 <button
@@ -1053,10 +1157,14 @@ export function App() {
               onUnit={setUnit}
               insunits={drawing?.insunits ?? null}
               measurements={measurements}
-              pending={pending !== null}
+              pending={pending}
+              live={live}
+              readoutClosed={readoutClosed}
               measureMode={measureMode}
               snapProgress={snapProgress}
               onClear={handleClearMeasure}
+              onCancel={handleMeasureCancel}
+              onDone={handleMeasureDone}
             />
           )}
 
@@ -1154,6 +1262,7 @@ export function App() {
         onToggleAutoSave={handleToggleAutoSave}
         onClearVault={() => setConfirmClear(true)}
       />
+      <SettingsModal open={showSettings} onClose={() => setShowSettings(false)} ortho={ortho} onToggleOrtho={handleToggleOrtho} />
       <TtakGongsuModal open={showTtak} onClose={() => setShowTtak(false)} onStoreClick={handleTtakStoreClick} />
       <TtakStoreNotice open={showNotice} onClose={() => setShowNotice(false)} />
 

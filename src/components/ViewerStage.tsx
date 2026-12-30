@@ -1,13 +1,14 @@
-import { useEffect, useRef, useState, type RefObject } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import type { DxfViewer } from 'dxf-viewer'
-import type { MeasurePoint, Measurement, Point2, SnapIndex, Unit } from '../types'
-import { drawingUnitToMm, findNearestSnap, formatDistance, snapKindLabel } from '../lib/dwg'
+import type { LiveState, MeasurePoint, Measurement, Point2, SnapIndex, SnapKind, Unit } from '../types'
+import { drawingUnitToMm, formatDistance, measureMetrics, resolveMeasurePoint, snapKindLabel, SNAP_RADIUS_PX } from '../lib/dwg'
 
 interface ViewerStageProps {
   containerRef: RefObject<HTMLDivElement | null>
   viewerRef: RefObject<DxfViewer | null>
   viewerReady: boolean
   measureMode: boolean
+  ortho: boolean
   unit: Unit
   insunits: number | null
   measurements: Measurement[]
@@ -16,13 +17,50 @@ interface ViewerStageProps {
   hiddenLayers: Set<string>
   snapRef: RefObject<SnapIndex | null>
   onTapPoint: (p: MeasurePoint) => void
+  onLive: (live: LiveState | null) => void
 }
 
 interface Marker {
   key: string
   x: number
   y: number
-  snap: MeasurePoint['snap']
+  snap: SnapKind
+}
+
+/** 흰 테두리 정사각형 돋보기(루페) 크기(CSS px)와 확대 배율 */
+const LOUPE_CSS = 148
+const LOUPE_ZOOM = 3
+const LOUPE_MARGIN = 10
+/** 상단 안내 바 아래에 루페를 둔다 */
+const LOUPE_TOP = 54
+const LOUPE_BACKING = LOUPE_CSS * 2
+
+function loupeCornerFor(cx: number, cy: number): 'top-left' | 'top-right' {
+  // 기본은 좌상단. 포인터가 좌상단 루페 영역 안(또는 가까이)이면 반대편(우상단)으로 비켜 둔다.
+  if (cx < LOUPE_MARGIN + LOUPE_CSS + 30 && cy < LOUPE_TOP + LOUPE_CSS + 30) return 'top-right'
+  return 'top-left'
+}
+
+/** OSNAP 종류별 초록 마커: 끝점 □ · 교차점 ⊗ · 중심/중간점 ○ · 자유점 + */
+function SnapMarker({ x, y, kind, testId, className = '' }: { x: number; y: number; kind: SnapKind; testId?: string; className?: string }) {
+  return (
+    <g
+      transform={`translate(${x.toFixed(1)}, ${y.toFixed(1)})`}
+      className={`ov-point ov-snap ov-snap-${kind}${className ? ' ' + className : ''}`}
+      data-snap={kind}
+      data-testid={testId}
+    >
+      {kind === 'end' && <rect x="-6" y="-6" width="12" height="12" className="ov-snap-mark" />}
+      {kind === 'intersection' && (
+        <>
+          <circle r="7.5" className="ov-snap-mark" />
+          <path d="M-4.6 -4.6L4.6 4.6M4.6 -4.6L-4.6 4.6" className="ov-snap-mark" />
+        </>
+      )}
+      {(kind === 'mid' || kind === 'center') && <circle r="7" className="ov-snap-mark" />}
+      {kind === 'free' && <path d="M-8 0H8M0 -8V8" className="ov-snap-mark" />}
+    </g>
+  )
 }
 
 export function ViewerStage(props: ViewerStageProps) {
@@ -31,6 +69,15 @@ export function ViewerStage(props: ViewerStageProps) {
   const rafRef = useRef(0)
   const propsRef = useRef(props)
   propsRef.current = props
+
+  // ---- v2.7 정밀 측정 상태 (루페 · 실시간 후보) ----
+  const [live, setLive] = useState<LiveState | null>(null)
+  const liveRef = useRef<LiveState | null>(null)
+  const [loupeOn, setLoupeOn] = useState(false)
+  const [loupeCorner, setLoupeCorner] = useState<'top-left' | 'top-right'>('top-left')
+  const loupeBoxRef = useRef<HTMLDivElement | null>(null)
+  const loupeCanvasRef = useRef<HTMLCanvasElement | null>(null)
+  const captureRef = useRef<{ pointerId: number; pointerType: string } | null>(null)
 
   // 뷰(이동/확대)가 바뀌면 측정 오버레이 좌표를 다시 계산한다
   useEffect(() => {
@@ -56,64 +103,261 @@ export function ViewerStage(props: ViewerStageProps) {
     }
   }, [viewerReady, viewerRef])
 
-  // 측정 모드에서 '탭'(짧고 거의 안 움직인 포인터)을 감지해 점을 찍는다.
-  // 드래그 이동·핀치 줌은 그대로 dxf-viewer의 OrbitControls가 처리한다.
+  /** 화면 포인터 위치 → 도면 좌표 · OSNAP · ORTHO 후보 계산 */
+  const computeAt = (clientX: number, clientY: number, active: boolean): { live: LiveState; cx: number; cy: number; corner: 'top-left' | 'top-right' } | null => {
+    const p = propsRef.current
+    const v = viewerRef.current
+    if (!v) return null
+    const canvas = v.GetCanvas()
+    const rect = canvas.getBoundingClientRect()
+    const cx = clientX - rect.left
+    const cy = clientY - rect.top
+    if (cx < 0 || cy < 0 || cx > rect.width || cy > rect.height) return null
+    const scene = v.CanvasToSceneCoord(cx, cy)
+    const origin = v.GetOrigin()
+    const wx = scene.x + (origin?.x ?? 0)
+    const wy = scene.y + (origin?.y ?? 0)
+    // 화면 1 CSS px 에 해당하는 도면 단위
+    const s0 = v.CanvasToSceneCoord(0, 0)
+    const s1 = v.CanvasToSceneCoord(1, 1)
+    const unitsPerPx = Math.max(Math.abs(s1.x - s0.x), Math.abs(s1.y - s0.y)) || 1
+    const tol = unitsPerPx * SNAP_RADIUS_PX
+    const res = resolveMeasurePoint(p.snapRef.current, p.hiddenLayers, p.pending, wx, wy, tol, p.ortho)
+    const next: LiveState = { b: { x: res.x, y: res.y, snap: res.kind }, orthoLocked: res.orthoLocked, axis: res.axis, active }
+    return { live: next, cx, cy, corner: loupeCornerFor(cx, cy) }
+  }
+
+  /** 루페 캔버스에 현재 포인터 주변 도면을 확대해 그리고 십자선·진행 측정선·스냅 마커를 겹친다 */
+  const drawLoupe = (res: { live: LiveState; cx: number; cy: number }) => {
+    const lc = loupeCanvasRef.current
+    const v = viewerRef.current
+    if (!lc || !v) return
+    const ctx = lc.getContext('2d')
+    if (!ctx) return
+    const gl = v.GetCanvas()
+    const rect = gl.getBoundingClientRect()
+    const W = lc.width
+    const scale = rect.width > 0 ? gl.width / rect.width : 1
+    try {
+      v.Render()
+    } catch {
+      /* 렌더러 손실 등은 무시 */
+    }
+    const regionCss = LOUPE_CSS / LOUPE_ZOOM
+    const sw = regionCss * scale
+    const sx = (res.cx - regionCss / 2) * scale
+    const sy = (res.cy - regionCss / 2) * scale
+    ctx.save()
+    ctx.fillStyle = '#000000'
+    ctx.fillRect(0, 0, W, W)
+    try {
+      ctx.drawImage(gl, sx, sy, sw, sw, 0, 0, W, W)
+    } catch {
+      /* 화면 복사 실패 시 십자선만이라도 그린다 */
+    }
+    ctx.restore()
+    const k = W / LOUPE_CSS // 루페 백킹 px / CSS px
+    const zk = LOUPE_ZOOM * k
+    const origin = v.GetOrigin()
+    const ox = origin?.x ?? 0
+    const oy = origin?.y ?? 0
+    const toLoupe = (pt: Point2) => {
+      const c = v.SceneToCanvasCoord(pt.x - ox, pt.y - oy)
+      return { x: W / 2 + (c.x - res.cx) * zk, y: W / 2 + (c.y - res.cy) * zk }
+    }
+    // 진행 중 측정선(첫 점 → 현재 후보)
+    const pending = propsRef.current.pending
+    if (pending) {
+      const a = toLoupe(pending)
+      const b = toLoupe(res.live.b)
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.95)'
+      ctx.lineWidth = 2 * k
+      ctx.beginPath()
+      ctx.moveTo(a.x, a.y)
+      ctx.lineTo(b.x, b.y)
+      ctx.stroke()
+    }
+    // 중앙 십자선 (+)
+    const c0 = W / 2
+    const gap = 10 * k
+    ctx.lineCap = 'round'
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.85)'
+    ctx.lineWidth = 3.5 * k
+    for (let pass = 0; pass < 2; pass++) {
+      ctx.strokeStyle = pass === 0 ? 'rgba(0, 0, 0, 0.8)' : 'rgba(255, 255, 255, 0.95)'
+      ctx.lineWidth = (pass === 0 ? 3.2 : 1.6) * k
+      ctx.beginPath()
+      ctx.moveTo(0, c0)
+      ctx.lineTo(c0 - gap, c0)
+      ctx.moveTo(c0 + gap, c0)
+      ctx.lineTo(W, c0)
+      ctx.moveTo(c0, 0)
+      ctx.lineTo(c0, c0 - gap)
+      ctx.moveTo(c0, c0 + gap)
+      ctx.lineTo(c0, W)
+      ctx.stroke()
+    }
+    // 스냅 마커(초록) — 확대된 위치에 함께 그린다
+    if (res.live.b.snap !== 'free') {
+      const sp = toLoupe(res.live.b)
+      drawSnapMarker2D(ctx, sp.x, sp.y, res.live.b.snap, 9 * k, 2.2 * k)
+    }
+  }
+
+  const applyLive = (res: { live: LiveState; cx: number; cy: number; corner: 'top-left' | 'top-right' }) => {
+    liveRef.current = res.live
+    setLive(res.live)
+    setLoupeCorner(res.corner)
+    propsRef.current.onLive(res.live)
+    if (captureRef.current) {
+      setLoupeOn(true)
+      drawLoupe(res)
+    }
+  }
+
+  const clearLive = () => {
+    liveRef.current = null
+    setLive(null)
+    setLoupeOn(false)
+    propsRef.current.onLive(null)
+  }
+
+  // 측정 모드 포인터 상태 기계:
+  //  - 측정 모드에서 한 포인터를 누르면(마우스 왼쪽 · 터치 한 손가락) 정밀 포착 세션 시작 → 루페 표시
+  //  - 드래그로 미세 조정, 손을 떼면(pointerup) 그 위치에 점 확정
+  //  - 두 손가락(핀치)·휠·Shift+드래그·우클릭은 일반 팬/줌(OrbitControls)에 그대로 넘긴다
   useEffect(() => {
     const viewer = viewerRef.current
     if (!viewer || !viewerReady) return
     const canvas = viewer.GetCanvas()
-    const pointers = new Map<number, { x: number; y: number; t: number }>()
-    let multi = false
+    let raf = 0
+    let queued: { x: number; y: number; active: boolean } | null = null
 
-    const onDown = (e: PointerEvent) => {
-      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, t: performance.now() })
-      if (pointers.size > 1) multi = true
+    const flush = () => {
+      raf = 0
+      const m = queued
+      queued = null
+      if (!m || !propsRef.current.measureMode) return
+      const res = computeAt(m.x, m.y, m.active)
+      if (res) applyLive(res)
     }
-    const onUp = (e: PointerEvent) => {
-      const down = pointers.get(e.pointerId)
-      pointers.delete(e.pointerId)
-      const wasMulti = multi || pointers.size > 0
-      if (pointers.size === 0) multi = false
-      if (!down) return
-      if (wasMulti) return
-      if (e.button !== undefined && e.button !== 0 && e.pointerType === 'mouse') return
-      const dt = performance.now() - down.t
-      const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y)
-      if (dt > 550 || moved > 9) return
-
-      const p = propsRef.current
-      if (!p.measureMode) return
-      const v = p.viewerRef.current
-      if (!v) return
-      const rect = canvas.getBoundingClientRect()
-      const cx = e.clientX - rect.left
-      const cy = e.clientY - rect.top
-      const scene = v.CanvasToSceneCoord(cx, cy)
-      const origin = v.GetOrigin()
-      const dx = scene.x + (origin?.x ?? 0)
-      const dy = scene.y + (origin?.y ?? 0)
-      // 화면 1px에 해당하는 도면 단위 → 20px 반경 안의 끝점/중점/중심에 스냅
-      const s0 = v.CanvasToSceneCoord(0, 0)
-      const s1 = v.CanvasToSceneCoord(1, 1)
-      const unitsPerPx = Math.max(Math.abs(s1.x - s0.x), Math.abs(s1.y - s0.y))
-      const hit = findNearestSnap(p.snapRef.current, p.hiddenLayers, dx, dy, unitsPerPx * 20)
-      if (hit) p.onTapPoint({ x: hit.x, y: hit.y, snap: hit.kind })
-      else p.onTapPoint({ x: dx, y: dy, snap: 'free' })
-    }
-    const onCancel = (e: PointerEvent) => {
-      pointers.delete(e.pointerId)
-      if (pointers.size === 0) multi = false
+    const schedule = (x: number, y: number, active: boolean) => {
+      queued = { x, y, active }
+      if (!raf) raf = requestAnimationFrame(flush)
     }
 
-    canvas.addEventListener('pointerdown', onDown)
-    canvas.addEventListener('pointerup', onUp)
-    canvas.addEventListener('pointercancel', onCancel)
+    const startCapture = (e: PointerEvent) => {
+      captureRef.current = { pointerId: e.pointerId, pointerType: e.pointerType }
+      setLoupeOn(true)
+      const res = computeAt(e.clientX, e.clientY, true)
+      if (res) applyLive(res)
+    }
+
+    const cancelCapture = () => {
+      captureRef.current = null
+      queued = null
+      clearLive()
+    }
+
+    const finishCapture = (e: PointerEvent, commit: boolean) => {
+      const cap = captureRef.current
+      if (!cap || cap.pointerId !== e.pointerId) return
+      captureRef.current = null
+      queued = null
+      if (commit && propsRef.current.measureMode) {
+        const res = computeAt(e.clientX, e.clientY, true)
+        if (res) propsRef.current.onTapPoint(res.live.b)
+      }
+      clearLive()
+    }
+
+    // 캡처 단계(창)에서 먼저 받아 OrbitControls(같은 캔버스의 버블 리스너)보다 앞선다
+    const onWinPointerDown = (e: PointerEvent) => {
+      if (!propsRef.current.measureMode) return
+      if (e.target !== canvas) return
+      if (e.pointerType === 'mouse') {
+        if (e.button !== 0) return // 가운데 버튼 등은 통과
+        if (e.shiftKey || e.ctrlKey || e.metaKey) return // Shift+드래그 등은 팬/줌에 양보
+      } else if (!e.isPrimary) {
+        return // 두 번째 손가락: 핀치로 넘긴다
+      }
+      if (captureRef.current) return
+      e.stopPropagation()
+      e.preventDefault()
+      startCapture(e)
+    }
+
+    const onWinTouchStart = (e: TouchEvent) => {
+      if (!propsRef.current.measureMode) return
+      if (e.target !== canvas) return
+      if (e.touches.length >= 2) {
+        // 두 손가락: 핀치 줌/이동은 OrbitControls 에 넘긴다 (진행 중이던 점 캡처는 취소)
+        if (captureRef.current) cancelCapture()
+        return
+      }
+      // 한 손가락 이동(팬)으로 새지 않게 막는다 — 측정 중에는 정밀 포착 드래그
+      e.stopPropagation()
+    }
+
+    const onWinPointerMove = (e: PointerEvent) => {
+      if (!propsRef.current.measureMode) return
+      const cap = captureRef.current
+      if (cap) {
+        if (e.pointerId !== cap.pointerId) return
+        e.preventDefault()
+        schedule(e.clientX, e.clientY, true)
+        return
+      }
+      // 마우스 호버 미리보기: 첫 점이 있고 버튼을 누르지 않은 상태에서만
+      if (e.target === canvas && e.pointerType === 'mouse' && e.buttons === 0 && propsRef.current.pending) {
+        schedule(e.clientX, e.clientY, false)
+      }
+    }
+
+    const onWinPointerUp = (e: PointerEvent) => {
+      if (!captureRef.current) return
+      if (e.pointerId !== captureRef.current.pointerId) return
+      finishCapture(e, true)
+    }
+
+    const onWinPointerCancel = (e: PointerEvent) => {
+      if (!captureRef.current) return
+      if (e.pointerId !== captureRef.current.pointerId) return
+      finishCapture(e, false)
+    }
+
+    const onCanvasLeave = () => {
+      if (!captureRef.current && liveRef.current) clearLive()
+    }
+
+    window.addEventListener('pointerdown', onWinPointerDown, true)
+    window.addEventListener('touchstart', onWinTouchStart, true)
+    window.addEventListener('pointermove', onWinPointerMove, true)
+    window.addEventListener('pointerup', onWinPointerUp, true)
+    window.addEventListener('pointercancel', onWinPointerCancel, true)
+    canvas.addEventListener('pointerleave', onCanvasLeave)
     return () => {
-      canvas.removeEventListener('pointerdown', onDown)
-      canvas.removeEventListener('pointerup', onUp)
-      canvas.removeEventListener('pointercancel', onCancel)
+      window.removeEventListener('pointerdown', onWinPointerDown, true)
+      window.removeEventListener('touchstart', onWinTouchStart, true)
+      window.removeEventListener('pointermove', onWinPointerMove, true)
+      window.removeEventListener('pointerup', onWinPointerUp, true)
+      window.removeEventListener('pointercancel', onWinPointerCancel, true)
+      canvas.removeEventListener('pointerleave', onCanvasLeave)
+      if (raf) cancelAnimationFrame(raf)
+      captureRef.current = null
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [viewerReady, viewerRef])
+
+  // 측정 모드를 끄면 진행 중인 캡처·후보를 모두 비운다
+  useEffect(() => {
+    if (!props.measureMode) {
+      captureRef.current = null
+      liveRef.current = null
+      setLive(null)
+      setLoupeOn(false)
+    }
+  }, [props.measureMode])
 
   const viewer = viewerRef.current
   const origin = viewer && viewerReady ? viewer.GetOrigin() : null
@@ -153,9 +397,28 @@ export function ViewerStage(props: ViewerStageProps) {
     markers.push({ key: `mb${i}`, x: b.x, y: b.y, snap: m.b.snap })
   }
 
-  let pendingPos: Point2 | null = null
-  if (props.pending) pendingPos = toCanvas(props.pending)
+  const pendingPos = props.pending ? toCanvas(props.pending) : null
   const highlightPos = props.highlight ? toCanvas(props.highlight) : null
+  const livePos = live ? toCanvas(live.b) : null
+  let liveLabel: { x: number; y: number; w: number; h: number; text: string } | null = null
+  if (live && pendingPos && livePos) {
+    const met = measureMetrics(props.pending as MeasurePoint, live.b)
+    const text = formatDistance(met.length * unitInfo.factor, props.unit)
+    const w = Math.max(64, text.length * 8.4 + 16)
+    const h = 24
+    const mx = (pendingPos.x + livePos.x) / 2
+    const my = (pendingPos.y + livePos.y) / 2
+    let ly = my - h - 12
+    if (ly < 8) ly = my + 12
+    if (viewH > 0 && ly + h > viewH - 8) ly = Math.max(8, my - h - 12)
+    let lx = mx - w / 2
+    if (viewW > 0) lx = Math.max(4, Math.min(viewW - w - 4, lx))
+    liveLabel = { x: lx, y: ly, w, h, text }
+  }
+  const boxStyle: CSSProperties =
+    loupeCorner === 'top-left'
+      ? { top: LOUPE_TOP, left: LOUPE_MARGIN }
+      : { top: LOUPE_TOP, right: LOUPE_MARGIN }
 
   return (
     <>
@@ -195,11 +458,36 @@ export function ViewerStage(props: ViewerStageProps) {
         })}
 
         {markers.map((mk) => (
-          <g key={mk.key} transform={`translate(${mk.x.toFixed(1)}, ${mk.y.toFixed(1)})`} className={`ov-point${mk.snap === 'free' ? '' : ' is-snap'}`}>
-            {mk.snap === 'center' ? <rect x="-4.5" y="-4.5" width="9" height="9" className="ov-fill" /> : <circle r="4.5" className="ov-fill" />}
-            <circle r="8" className="ov-ring" />
-          </g>
+          <SnapMarker key={mk.key} x={mk.x} y={mk.y} kind={mk.snap} />
         ))}
+
+        {/* v2.7 실시간 측정: 첫 점 → 현재 후보(OSNAP·ORTHO 적용) 선 + 길이 라벨 + 스냅 마커 */}
+        {props.measureMode && live && livePos && (
+          <g className="ov-live" data-testid="measure-live-overlay" data-ortho={live.orthoLocked ? '1' : '0'} data-axis={live.axis ?? ''} data-active={live.active ? '1' : '0'}>
+            {pendingPos && (
+              <>
+                <line className="ov-live-line" x1={pendingPos.x} y1={pendingPos.y} x2={livePos.x} y2={livePos.y} />
+                {liveLabel && (
+                  <g className="ov-label ov-label-live" data-testid="measure-live-label" transform={`translate(${liveLabel.x.toFixed(1)}, ${liveLabel.y.toFixed(1)})`}>
+                    <rect width={liveLabel.w} height={liveLabel.h} rx="6" />
+                    <text x={liveLabel.w / 2} y="17" textAnchor="middle">
+                      {liveLabel.text}
+                    </text>
+                  </g>
+                )}
+                {live.orthoLocked && (
+                  <g className="ov-ortho-tag" data-testid="measure-ortho-tag" transform={`translate(${(livePos.x + 12).toFixed(1)}, ${(livePos.y - 26).toFixed(1)})`}>
+                    <rect width="42" height="18" rx="4" />
+                    <text x="21" y="13" textAnchor="middle">
+                      직교
+                    </text>
+                  </g>
+                )}
+              </>
+            )}
+            <SnapMarker x={livePos.x} y={livePos.y} kind={live.b.snap} testId="live-snap-marker" className={live.active ? 'is-active' : ''} />
+          </g>
+        )}
 
         {props.pending && pendingPos && (
           <g transform={`translate(${pendingPos.x.toFixed(1)}, ${pendingPos.y.toFixed(1)})`} className="ov-point is-pending">
@@ -215,6 +503,56 @@ export function ViewerStage(props: ViewerStageProps) {
           </g>
         )}
       </svg>
+
+      {/* v2.7 흰 테두리 정사각형 루페(돋보기) */}
+      {props.measureMode && (
+        <div
+          ref={loupeBoxRef}
+          className={`measure-loupe${loupeOn ? ' is-on' : ''}`}
+          data-testid="measure-loupe"
+          data-active={loupeOn ? '1' : '0'}
+          data-corner={loupeCorner}
+          data-zoom={LOUPE_ZOOM}
+          data-snap={live?.b.snap ?? 'free'}
+          data-ortho={live?.orthoLocked ? '1' : '0'}
+          style={boxStyle}
+          aria-hidden={!loupeOn}
+        >
+          <canvas ref={loupeCanvasRef} width={LOUPE_BACKING} height={LOUPE_BACKING} />
+          <span className="measure-loupe-zoom" aria-hidden>
+            ×{LOUPE_ZOOM}
+          </span>
+        </div>
+      )}
     </>
   )
 }
+
+/** 루페 2D 캔버스에 초록 OSNAP 마커 그리기 */
+function drawSnapMarker2D(ctx: CanvasRenderingContext2D, x: number, y: number, kind: SnapKind, r: number, lw: number) {
+  ctx.save()
+  ctx.lineWidth = lw
+  ctx.strokeStyle = '#22c55e'
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.9)'
+  ctx.shadowBlur = lw * 1.4
+  ctx.beginPath()
+  if (kind === 'end') {
+    ctx.rect(x - r, y - r, r * 2, r * 2)
+    ctx.stroke()
+  } else if (kind === 'intersection') {
+    ctx.arc(x, y, r, 0, Math.PI * 2)
+    ctx.stroke()
+    const d = r * 0.62
+    ctx.beginPath()
+    ctx.moveTo(x - d, y - d)
+    ctx.lineTo(x + d, y + d)
+    ctx.moveTo(x + d, y - d)
+    ctx.lineTo(x - d, y + d)
+    ctx.stroke()
+  } else {
+    ctx.arc(x, y, r, 0, Math.PI * 2)
+    ctx.stroke()
+  }
+  ctx.restore()
+}
+

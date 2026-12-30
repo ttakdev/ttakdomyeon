@@ -1388,6 +1388,62 @@ export function buildV26Display() {
   return w.text()
 }
 
+// ===========================================================================
+// 8) v27-display.dxf — 딱도면 v2.7 정밀 측정 OSNAP(끝점□·교차점⊗·중심/중간점○) · 직교(ORTHO) · 숨김/OFF 제외
+//    모든 좌표·이름은 익명이며, 3-4-5 직각 삼각형으로 교차 좌표가 정확히 떨어지게 골랐다.
+//      - L1 (0,0)-(4000,0)          : 끝점(0,0)·(4000,0), 중점(2000,0)
+//      - L2 (2000,-1500)-(2000,3000): L1 과 (2000,0) 에서 교차 ⊗
+//      - L6 (3000,-500)-(3000,1500) : L1 과 (3000,0) 에서 교차 ⊗ (직교 축 우선 포착 검증)
+//      - P1 LWPOLYLINE (5000,0)-(7000,0)-(7000,2000): 끝점·중점(6000,0)·(7000,1000)
+//      - L3 (5000,1200)-(8000,1200) : P1 수직 변과 (7000,1200) 에서 교차 ⊗
+//      - C1 원 (2000,5000) r=500    : 중심 ○, 사분점 끝점 □
+//      - L4 y=5300 (x 1000..3000)   : C1 과 (1600,5300)·(2400,5300) 에서 교차 ⊗
+//      - L5 x=2300 (y 4400..5700)   : C1 과 (2300,4600)·(2300,5400) 에서 교차 ⊗
+//      - A1 호 (6000,5000) r=500 0→180°: 중심 ○, 끝점 (6500,5000)·(5500,5000), 중간점 (6000,5500)
+//      - L7 x=6300 (y 4800..6000)   : A1 과 (6300,5400) 에서 교차 ⊗
+//      - H1 60=1 숨김 선 (9000,0)-(11000,0)            : 스냅 제외
+//      - O1 OFF 레이어(V27-OFF) 선 (9000,2000)-(11000,2000): 스냅 제외
+//      - V1 보이는 수직선 (10000,1200)-(10000,2600) : O1 과 (10000,2000) 에서 만나지만 O1 이 OFF 라 교차점 아님
+//      - F1 동결 레이어(V27-FROZ) 선 (9000,4000)-(11000,4000): 스냅 제외
+// ===========================================================================
+export function buildV27Display() {
+  const w = new DxfWriter()
+  writeHeader(w, { ltscale: 1 })
+  writeLayerTable(w, [
+    { name: '0', color: 7 },
+    { name: 'V27-MAIN', color: 7 },
+    { name: 'V27-OFF', color: -2 }, // 62 음수 → OFF 레이어
+    { name: 'V27-FROZ', color: 6, frozen: true },
+    { name: 'V27-TXT', color: 2 },
+  ])
+
+  w.section('BLOCKS')
+  beginBlock(w, '*Model_Space', [0, 0])
+  endBlock(w)
+  w.endsec()
+
+  w.section('ENTITIES')
+  line(w, 'V27-MAIN', 0, 0, 4000, 0, { handle: 'A101' })
+  line(w, 'V27-MAIN', 2000, -1500, 2000, 3000, { handle: 'A102' })
+  line(w, 'V27-MAIN', 3000, -500, 3000, 1500, { handle: 'A103' })
+  lwpoly(w, 'V27-MAIN', [[5000, 0], [7000, 0], [7000, 2000]], false, { handle: 'A104' })
+  line(w, 'V27-MAIN', 5000, 1200, 8000, 1200, { handle: 'A105' })
+  circle(w, 'V27-MAIN', 2000, 5000, 500, { handle: 'A106' })
+  line(w, 'V27-MAIN', 1000, 5300, 3000, 5300, { handle: 'A107' })
+  line(w, 'V27-MAIN', 2300, 4400, 2300, 5700, { handle: 'A108' })
+  arc(w, 'V27-MAIN', 6000, 5000, 500, 0, 180, { handle: 'A109' })
+  line(w, 'V27-MAIN', 6300, 4800, 6300, 6000, { handle: 'A10A' })
+  // 숨김(60=1) · OFF 레이어 · 동결 레이어 — 스냅 대상에서 제외돼야 한다
+  line(w, 'V27-MAIN', 9000, 0, 11000, 0, { handle: 'A10B', hidden: true })
+  line(w, 'V27-OFF', 9000, 2000, 11000, 2000, { handle: 'A10C' })
+  line(w, 'V27-MAIN', 10000, 1200, 10000, 2600, { handle: 'A10D' })
+  line(w, 'V27-FROZ', 9000, 4000, 11000, 4000, { handle: 'A10E' })
+  textEnt(w, 'V27-TXT', 'V27-SNAP', 100, -600, 200, { handle: 'A10F' })
+  w.endsec()
+  w.g(0, 'EOF')
+  return w.text()
+}
+
 // CLI
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const a = buildXclipBasic()
@@ -1404,6 +1460,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   fs.writeFileSync(path.join(FIX, 'v25-display.dxf'), g)
   const h = buildV26Display()
   fs.writeFileSync(path.join(FIX, 'v26-display.dxf'), h)
+  const i = buildV27Display()
+  fs.writeFileSync(path.join(FIX, 'v27-display.dxf'), i)
   console.log(`[gen-stress-dxf] xclip-basic.dxf ${(a.length / 1024).toFixed(1)} KB`)
   console.log(`[gen-stress-dxf] stress-135layers.dxf ${(b.length / 1024 / 1024).toFixed(2)} MB`)
   console.log(`[gen-stress-dxf] v22-display.dxf ${(d.length / 1024).toFixed(1)} KB`)
@@ -1411,6 +1469,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   console.log(`[gen-stress-dxf] v24-display.dxf ${(f.length / 1024).toFixed(1)} KB`)
   console.log(`[gen-stress-dxf] v25-display.dxf ${(g.length / 1024).toFixed(1)} KB`)
   console.log(`[gen-stress-dxf] v26-display.dxf ${(h.length / 1024).toFixed(1)} KB`)
+  console.log(`[gen-stress-dxf] v27-display.dxf ${(i.length / 1024).toFixed(1)} KB`)
   // --big: 성능 실측용 대형 변형(약 27만 엔티티, 21MB급 현장 DWG 의 DXF 규모에 가깝게)
   if (process.argv.includes('--big')) {
     const c = buildStress135(10)

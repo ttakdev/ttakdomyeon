@@ -8,6 +8,7 @@
 // 이 스캐너로 필요로 하는 엔티티(ENTITIES 섹션)만 한 번 훑어 만든다. 청크 단위로 양보(yield)해
 // 진행률을 보여 주고 UI가 멈추지 않게 한다.
 import type { SnapIndex, TextHit, TextIndex } from '../types'
+import { buildBoxGrid, buildPointGrid } from './snap'
 
 const K_END = 0
 const K_MID = 1
@@ -285,10 +286,44 @@ interface Accum {
   layerNames: string[]
   layerMap: Map<string, number>
   texts: TextHit[]
+  // v2.7 교차점 스냅용 선분(LINE·POLYLINE 변)과 원/호
+  segX1: number[]
+  segY1: number[]
+  segX2: number[]
+  segY2: number[]
+  segLayer: number[]
+  arcCx: number[]
+  arcCy: number[]
+  arcR: number[]
+  arcA0: number[]
+  arcA1: number[]
+  arcLayer: number[]
+  /** DXF LAYER 표 — 정규화 이름(trim·대문자) → OFF/동결 여부 */
+  layerOff: Map<string, boolean>
 }
 
 function newAccum(): Accum {
-  return { xs: [], ys: [], kinds: [], layerIds: [], layerNames: [], layerMap: new Map(), texts: [] }
+  return {
+    xs: [],
+    ys: [],
+    kinds: [],
+    layerIds: [],
+    layerNames: [],
+    layerMap: new Map(),
+    texts: [],
+    segX1: [],
+    segY1: [],
+    segX2: [],
+    segY2: [],
+    segLayer: [],
+    arcCx: [],
+    arcCy: [],
+    arcR: [],
+    arcA0: [],
+    arcA1: [],
+    arcLayer: [],
+    layerOff: new Map(),
+  }
 }
 
 function lid(acc: Accum, name: string): number {
@@ -309,6 +344,33 @@ function pushSnap(acc: Accum, x: unknown, y: unknown, kind: number, layer: strin
   acc.layerIds.push(lid(acc, layer))
 }
 
+function pushSeg(acc: Accum, x1: number, y1: number, x2: number, y2: number, layer: string) {
+  if (!Number.isFinite(x1) || !Number.isFinite(y1) || !Number.isFinite(x2) || !Number.isFinite(y2)) return
+  if (x1 === x2 && y1 === y2) return
+  acc.segX1.push(x1)
+  acc.segY1.push(y1)
+  acc.segX2.push(x2)
+  acc.segY2.push(y2)
+  acc.segLayer.push(lid(acc, layer))
+}
+
+function pushArc(acc: Accum, cx: number, cy: number, r: number, a0: number, a1: number, layer: string) {
+  if (!Number.isFinite(cx) || !Number.isFinite(cy) || !Number.isFinite(r) || r <= 0) return
+  if (!Number.isFinite(a0) || !Number.isFinite(a1)) return
+  const TWO_PI = Math.PI * 2
+  let s = ((a0 % TWO_PI) + TWO_PI) % TWO_PI
+  let span = a1 - a0
+  if (span < 0) span = ((span % TWO_PI) + TWO_PI) % TWO_PI
+  if (span === 0) span = TWO_PI
+  if (span > TWO_PI) span = TWO_PI
+  acc.arcCx.push(cx)
+  acc.arcCy.push(cy)
+  acc.arcR.push(r)
+  acc.arcA0.push(s)
+  acc.arcA1.push(s + span)
+  acc.arcLayer.push(lid(acc, layer))
+}
+
 /** 엔티티 하나를 스냅 포인트·문자 목록으로 반영한다 (기존 buildIndices와 같은 규칙). */
 function emitEntity(e: RawEntity, acc: Accum, wantSnap: boolean, wantText: boolean) {
   if (e.hidden) return
@@ -321,6 +383,7 @@ function emitEntity(e: RawEntity, acc: Accum, wantSnap: boolean, wantText: boole
           pushSnap(acc, e.x, e.y, K_END, layer)
           pushSnap(acc, e.x2, e.y2, K_END, layer)
           pushSnap(acc, (e.x + e.x2) / 2, (e.y + e.y2) / 2, K_MID, layer)
+          pushSeg(acc, e.x, e.y, e.x2, e.y2, layer)
         }
         break
       }
@@ -336,6 +399,7 @@ function emitEntity(e: RawEntity, acc: Accum, wantSnap: boolean, wantText: boole
           const a = v[i]
           const b = v[(i + 1) % n]
           pushSnap(acc, (a.x + b.x) / 2, (a.y + b.y) / 2, K_MID, layer)
+          pushSeg(acc, a.x, a.y, b.x, b.y, layer)
         }
         break
       }
@@ -350,6 +414,7 @@ function emitEntity(e: RawEntity, acc: Accum, wantSnap: boolean, wantText: boole
         let mid = (a0 + a1) / 2
         if (a1 < a0) mid = (a0 + a1 + Math.PI * 2) / 2
         pushSnap(acc, e.x + r * Math.cos(mid), e.y + r * Math.sin(mid), K_MID, layer)
+        pushArc(acc, e.x, e.y, r, e.hasStart ? a0 : 0, e.hasEnd ? a1 : a0, layer)
         break
       }
       case 'CIRCLE': {
@@ -359,6 +424,7 @@ function emitEntity(e: RawEntity, acc: Accum, wantSnap: boolean, wantText: boole
         for (const a of [0, Math.PI / 2, Math.PI, (Math.PI * 3) / 2]) {
           pushSnap(acc, e.x + r * Math.cos(a), e.y + r * Math.sin(a), K_END, layer)
         }
+        pushArc(acc, e.x, e.y, r, 0, Math.PI * 2, layer)
         break
       }
       case 'ELLIPSE': {
@@ -417,6 +483,17 @@ async function scanEntities(
   let expectSectionName = false
   let cur: RawEntity | null = null
   let count = 0
+  // v2.7: TABLES 섹션의 LAYER 레코드(2 이름 · 62 색 · 70 플래그)에서 꺼짐(62<0)·동결(70&1) 레이어를 읽는다
+  let inLayerRec = false
+  let layerRecName = ''
+  let layerRecColor = 0
+  let layerRecFlags = 0
+  const normLayerKey = (s: string) => s.trim().toUpperCase()
+  const flushLayerRec = () => {
+    if (!inLayerRec) return
+    inLayerRec = false
+    if (layerRecName) acc.layerOff.set(normLayerKey(layerRecName), layerRecColor < 0 || (layerRecFlags & 1) !== 0)
+  }
 
   let lastPolyline: RawEntity | null = null
   const finalize = () => {
@@ -463,6 +540,7 @@ async function scanEntities(
         continue
       }
       if (sc.eqAscii('ENDSEC')) {
+        flushLayerRec()
         if (lastPolyline) {
           const poly = lastPolyline
           lastPolyline = null
@@ -470,6 +548,17 @@ async function scanEntities(
         }
         section = ''
         continue
+      }
+      if (section === 'TABLES') {
+        if (sc.eqAscii('LAYER')) {
+          flushLayerRec()
+          inLayerRec = true
+          layerRecName = ''
+          layerRecColor = 0
+          layerRecFlags = 0
+        } else {
+          flushLayerRec()
+        }
       }
       if (section === 'ENTITIES') {
         const type = sc.str().toUpperCase()
@@ -486,6 +575,12 @@ async function scanEntities(
     if (expectSectionName && code === 2) {
       section = sc.str().trim().toUpperCase()
       expectSectionName = false
+      continue
+    }
+    if (section === 'TABLES' && inLayerRec) {
+      if (code === 2) layerRecName = sc.str()
+      else if (code === 62) layerRecColor = sc.num()
+      else if (code === 70) layerRecFlags = sc.num()
       continue
     }
     if (section !== 'ENTITIES' || !cur) continue
@@ -580,15 +675,63 @@ async function scanEntities(
   return acc
 }
 
-/** 스냅 인덱스(끝점/중점/중심)를 DXF 바이트에서 만든다. */
+/** 스냅 인덱스(끝점/교차점/중간점/중심)를 DXF 바이트에서 만든다. */
 export async function buildSnapIndexFromDxf(bytes: Uint8Array, encoding: string, opts: ScanOptions = {}): Promise<SnapIndex> {
   const acc = await scanEntities(bytes, encoding, true, false, opts)
+  const xs = Float64Array.from(acc.xs)
+  const ys = Float64Array.from(acc.ys)
+  const layerNames = acc.layerNames
+  const layerOff = Uint8Array.from(layerNames.map((n) => (acc.layerOff.get(n.trim().toUpperCase()) ? 1 : 0)))
+  // v2.7: 포인트·선분·원/호를 공간 분할 그리드로 묶는다 (포인터 주변 후보만 탐색)
+  const grid = buildPointGrid(xs, ys)
+  const segN = acc.segLayer.length
+  const segBoxes = new Float64Array(segN * 4)
+  for (let i = 0; i < segN; i++) {
+    const x1 = acc.segX1[i]
+    const y1 = acc.segY1[i]
+    const x2 = acc.segX2[i]
+    const y2 = acc.segY2[i]
+    segBoxes[i * 4] = Math.min(x1, x2)
+    segBoxes[i * 4 + 1] = Math.min(y1, y2)
+    segBoxes[i * 4 + 2] = Math.max(x1, x2)
+    segBoxes[i * 4 + 3] = Math.max(y1, y2)
+  }
+  const seg = buildBoxGrid(segBoxes, 48)
+  const arcN = acc.arcLayer.length
+  const arcBoxes = new Float64Array(arcN * 4)
+  for (let i = 0; i < arcN; i++) {
+    const cx = acc.arcCx[i]
+    const cy = acc.arcCy[i]
+    const r = acc.arcR[i]
+    arcBoxes[i * 4] = cx - r
+    arcBoxes[i * 4 + 1] = cy - r
+    arcBoxes[i * 4 + 2] = cx + r
+    arcBoxes[i * 4 + 3] = cy + r
+  }
+  const arc = buildBoxGrid(arcBoxes, 48)
   return {
-    xs: Float64Array.from(acc.xs),
-    ys: Float64Array.from(acc.ys),
+    xs,
+    ys,
     kinds: Uint8Array.from(acc.kinds),
     layerIds: Int32Array.from(acc.layerIds),
-    layerNames: acc.layerNames,
+    layerNames,
+    layerOff,
+    grid,
+    segX1: Float64Array.from(acc.segX1),
+    segY1: Float64Array.from(acc.segY1),
+    segX2: Float64Array.from(acc.segX2),
+    segY2: Float64Array.from(acc.segY2),
+    segLayer: Int32Array.from(acc.segLayer),
+    segGrid: seg.grid,
+    segBig: seg.big,
+    arcCx: Float64Array.from(acc.arcCx),
+    arcCy: Float64Array.from(acc.arcCy),
+    arcR: Float64Array.from(acc.arcR),
+    arcA0: Float64Array.from(acc.arcA0),
+    arcA1: Float64Array.from(acc.arcA1),
+    arcLayer: Int32Array.from(acc.arcLayer),
+    arcGrid: arc.grid,
+    arcBig: arc.big,
   }
 }
 
