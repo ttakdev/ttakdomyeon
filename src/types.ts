@@ -55,6 +55,32 @@ export interface SnapGrid {
   items: Int32Array
 }
 
+export interface SnapStats {
+  /** 최상위(ENTITIES)에서 스냅 인덱스에 넣은 기하 엔티티 수 */
+  topLevelEntities: number
+  /** 블록(INSERT) 확장으로 넣은 기하 엔티티 수 */
+  blockEntities: number
+  /** 펼친 블록 인스턴스 수 (MINSERT 배열 포함) */
+  blockInstances: number
+  /** BLOCKS 정의 수 */
+  blockDefs: number
+  /** 블록 정의를 찾아 펼친 INSERT 수 / 못 찾은(미매칭) INSERT 수 */
+  matchedInserts: number
+  unmatchedInserts: number
+  /** 상한(truncated) 플래그와 사유 키 목록 */
+  truncated: boolean
+  truncationReasons: string[]
+  /** 이번 빌드에 적용된 상한 */
+  limits: {
+    maxTopEntities: number
+    maxBlockEntities: number
+    maxBlockInstances: number
+    maxBlockEntitiesPerInstance: number
+  }
+  /** 스냅 인덱스 생성에 걸린 시간(ms) */
+  buildMs: number
+}
+
 export interface SnapIndex {
   xs: Float64Array
   ys: Float64Array
@@ -63,6 +89,9 @@ export interface SnapIndex {
   layerNames: string[]
   /** DXF LAYER 표에서 OFF(62<0)·동결(70&1)인 레이어 id → 1 (스냅 제외) */
   layerOff: Uint8Array
+  /** v2.9: 상한 초과로 일부를 생략했는지와 빌드 통계 */
+  truncated: boolean
+  stats: SnapStats
   /** v2.7: 포인트 스냅 공간 분할 그리드 */
   grid: SnapGrid
   /** v2.7: 교차점 스냅용 선분(LINE·POLYLINE 변) */
@@ -86,6 +115,25 @@ export interface SnapIndex {
 
 export interface TextIndex {
   items: TextHit[]
+}
+
+export type SnapStatusKind = 'idle' | 'building' | 'ready' | 'truncated' | 'error'
+
+/** v2.9: 스냅 인덱스 빌드 상태 (측정 패널·설정 창의 1줄 상태 표시 + 진단용) */
+export interface SnapStatusInfo {
+  status: SnapStatusKind
+  /** 생성 중 진행률 0~1 (building 일 때) */
+  progress: number | null
+  /** 빌드 실패 시 원인 메시지 */
+  error: string | null
+  /** 빌드 실패 시 스택 요약 (앞 3줄) */
+  errorDetail: string | null
+  /** ready/truncated 일 때의 통계 */
+  stats: SnapStats | null
+  /** ready/truncated 일 때의 인덱스 규모 */
+  points: number | null
+  segs: number | null
+  arcs: number | null
 }
 
 export interface DrawingMeta {

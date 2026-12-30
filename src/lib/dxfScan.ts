@@ -7,7 +7,7 @@
 //   - 문자 검색 인덱스는 '검색' 시트를 처음 열 때
 // 이 스캐너로 필요로 하는 엔티티(ENTITIES 섹션)만 한 번 훑어 만든다. 청크 단위로 양보(yield)해
 // 진행률을 보여 주고 UI가 멈추지 않게 한다.
-import type { SnapIndex, TextHit, TextIndex } from '../types'
+import type { SnapIndex, SnapStats, TextHit, TextIndex } from '../types'
 import { buildBoxGrid, buildPointGrid } from './snap'
 
 const K_END = 0
@@ -221,10 +221,46 @@ class PairScanner {
   }
 }
 
+/** v2.9: 스냅 인덱스 빌드 상한(진단·검증용으로 일부만 덮어쓸 수 있다) */
+export interface SnapLimits {
+  /** 최상위(ENTITIES)에서 스냅 인덱스에 넣는 기하 엔티티 상한 */
+  maxTopEntities?: number
+  /** 블록(INSERT) 확장으로 넣는 기하 엔티티 상한 */
+  maxBlockEntities?: number
+  /** 펼치는 블록 인스턴스( MINSERT 배열 포함) 상한 */
+  maxBlockInstances?: number
+  /** 블록 인스턴스 하나가 넣을 수 있는 기하 엔티티 상한 (한 거대 블록이 전체 예산을 먹지 않게) */
+  maxBlockEntitiesPerInstance?: number
+  /** 중첩 INSERT 최대 깊이 */
+  maxBlockDepth?: number
+}
+
+export const DEFAULT_SNAP_LIMITS: Required<SnapLimits> = {
+  maxTopEntities: 1_500_000,
+  maxBlockEntities: 1_000_000,
+  maxBlockInstances: 400_000,
+  maxBlockEntitiesPerInstance: 40_000,
+  maxBlockDepth: 8,
+}
+
+function resolveLimits(limits?: SnapLimits): Required<SnapLimits> {
+  const out = { ...DEFAULT_SNAP_LIMITS }
+  if (!limits) return out
+  for (const k of Object.keys(out) as (keyof SnapLimits)[]) {
+    const v = limits[k]
+    if (typeof v === 'number' && Number.isFinite(v) && v >= 0) out[k] = Math.floor(v)
+  }
+  return out
+}
+
 interface ScanOptions {
   yieldEvery?: number
   onProgress?: (fraction: number) => void
   isCancelled?: () => boolean
+  /** v2.9: 상한 조정 (기본값 DEFAULT_SNAP_LIMITS) */
+  limits?: SnapLimits
+  /** v2.9: 예외 방어 검증용 — 지정하면 빌드 시작 시 그 메시지로 예외를 던진다 */
+  debugFail?: string
 }
 
 interface RawEntity {
@@ -258,6 +294,11 @@ interface RawEntity {
   rows: number
   colSpacing: number
   rowSpacing: number
+  // v2.9 OCS(돌출 방향 210/220/230)와 고도(elevation — 중심 Z/38/30)
+  extX: number
+  extY: number
+  extZ: number
+  elev: number
 }
 
 function newRaw(type: string): RawEntity {
@@ -288,6 +329,10 @@ function newRaw(type: string): RawEntity {
     rows: 1,
     colSpacing: 0,
     rowSpacing: 0,
+    extX: NaN,
+    extY: NaN,
+    extZ: NaN,
+    elev: NaN,
   }
 }
 
@@ -314,12 +359,95 @@ interface BlockDef {
 }
 
 const IDENTITY: Mat2D = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 }
-/** 최대 중첩 깊이 (순환 참조·폭주 방어) */
-const MAX_BLOCK_DEPTH = 8
-/** 블록에서 펼쳐 내보낼 최대 기하 엔티티 수 (대형 21MB 도면 메모리·시간 상한) */
-const MAX_BLOCK_ENTITIES = 600_000
-/** MINSERT 배열 포함 전체 인스턴스 생성 상한 */
-const MAX_BLOCK_INSTANCES = 200_000
+
+/** 스냅 인덱스에 넣는 기하 엔티티 타입인지 (TEXT/MTEXT/DIMENSION/ATTRIB 등 제외) */
+function isSnapGeometryType(t: string): boolean {
+  switch (t) {
+    case 'LINE':
+    case 'LWPOLYLINE':
+    case 'POLYLINE':
+    case 'CIRCLE':
+    case 'ARC':
+    case 'ELLIPSE':
+    case 'SPLINE':
+    case 'POINT':
+    case 'SOLID':
+    case '3DFACE':
+      return true
+    default:
+      return false
+  }
+}
+
+/**
+ * v2.9 OCS(객체 좌표계) → WCS 2D 아핀 행렬.
+ * dxf-viewer 의 math/Ocs.js `OcsBasis` + `OcsToWcsMatrix` 와 같은 "임의 축 알고리즘".
+ * 210=(0,0,-1) 미러(예: AutoCAD MIRROR 가 남기는 돌출 방향)나 기울어진 평면에서
+ * 스냅 좌표가 렌더 좌표와 어긋나지 않게 한다. 기본 WCS(+Z)면 null.
+ */
+function ocsMatrix(extX: number, extY: number, extZ: number, elev: number): Mat2D | null {
+  if (!Number.isFinite(extX) && !Number.isFinite(extY) && !Number.isFinite(extZ)) return null
+  let x = Number.isFinite(extX) ? extX : 0
+  let y = Number.isFinite(extY) ? extY : 0
+  const z = Number.isFinite(extZ) ? extZ : 1
+  // 기본 돌출 방향 +Z → OCS = WCS
+  if (x === 0 && y === 0 && z > 0) return null
+  const len = Math.hypot(x, y, z)
+  if (!(len > 0) || !Number.isFinite(len)) return null
+  x /= len
+  y /= len
+  const nz = z / len
+  // 임의 축 알고리즘: ax = WORLD_Y × az (|ax|,|ay| < 1/64) 아니면 WORLD_Z × az
+  let axx: number
+  let axy: number
+  let axz: number
+  if (Math.abs(x) < 1 / 64 && Math.abs(y) < 1 / 64) {
+    axx = nz
+    axy = 0
+    axz = -x
+  } else {
+    axx = -y
+    axy = x
+    axz = 0
+  }
+  const axLen = Math.hypot(axx, axy, axz) || 1
+  axx /= axLen
+  axy /= axLen
+  axz /= axLen
+  // ay = az × ax
+  const ayx = y * axz - nz * axy
+  const ayy = nz * axx - x * axz
+  const e = Number.isFinite(elev) ? elev : 0
+  return {
+    a: axx,
+    b: ayx,
+    c: axy,
+    d: ayy,
+    tx: x * e,
+    ty: y * e,
+  }
+}
+
+/** 이 엔티티에 dxf-viewer 가 적용하는 OCS 변환 (없으면 null). LINE·POINT·SPLINE·3DFACE·ELLIPSE 는 WCS. */
+function entityOcsMatrix(e: RawEntity): Mat2D | null {
+  switch (e.type) {
+    case 'ARC':
+    case 'CIRCLE':
+    case 'LWPOLYLINE':
+    case 'SOLID':
+      return ocsMatrix(e.extX, e.extY, e.extZ, e.elev)
+    case 'POLYLINE':
+      // 3D 폴리라인·메시·폴리페이스 메시는 WCS 좌표 (dxf-viewer 와 동일)
+      if ((e.flags & (8 | 16 | 64)) !== 0) return null
+      return ocsMatrix(e.extX, e.extY, e.extZ, e.elev)
+    default:
+      return null
+  }
+}
+
+function applyMat(M: Mat2D, x: number, y: number): { x: number; y: number } {
+  return { x: M.a * x + M.b * y + M.tx, y: M.c * x + M.d * y + M.ty }
+}
 
 function insertMatrix(bx: number, by: number, sx: number, sy: number, cos: number, sin: number, px: number, py: number): Mat2D {
   const a = cos * sx
@@ -467,19 +595,33 @@ interface ExpandSeed {
 }
 
 /**
- * ENTITIES 의 INSERT 목록을 BLOCKS 정의로 펼쳐 스냅 인덱스에 넣는다 (v2.8).
+ * ENTITIES 의 INSERT 목록을 BLOCKS 정의로 펼쳐 스냅 인덱스에 넣는다 (v2.8, v2.9 개선).
  * - Layer 0 상속: 블록 내부 엔티티가 레이어 0(또는 빈 값)이면 부모 INSERT 의 유효 레이어를 따른다
  * - OFF(62<0)·동결(70&1) 레이어, 60=1 숨김 엔티티/숨김 INSERT 는 제외
- * - 순환 참조는 스택 검사로, 깊이는 MAX_BLOCK_DEPTH(8)로 막고, 엔티티 수는 MAX_BLOCK_ENTITIES 로 상한
+ * - OCS(210/220/230): INSERT 의 돌출 방향(예: (0,0,-1) 미러)을 삽입 변환에 곱하고,
+ *   블록 내부 CIRCLE/ARC/LWPOLYLINE/POLYLINE/SOLID 의 OCS 도 엔티티별로 적용한다 (dxf-viewer 와 동일).
+ * - 순환 참조는 스택 검사로, 깊이는 maxBlockDepth(기본 8)로 막는다.
+ * - v2.9: 상한에 걸리면 조용히 버리지 않고 truncationReasons 에 남긴다.
+ *   처리 순서는 FIFO(먼저 만난 INSERT 부터) + 인스턴스당 상한(maxBlockEntitiesPerInstance)으로
+ *   한 거대 블록이 전체 예산을 먹지 않게 했다.
  */
 async function expandBlocks(expansions: ExpandSeed[], blockDefs: Map<string, BlockDef>, acc: Accum, opts: ScanOptions): Promise<void> {
-  const tasks: ExpandTask[] = []
+  const limits = acc.limits
+  const maxDepth = limits.maxBlockDepth
+  const queue: ExpandTask[] = []
+  let head = 0
   let instanceCount = 0
   const enqueueInsert = (e: RawEntity, parentM: Mat2D, parentLayer: string, stack: string[]) => {
     const key = e.blockName.trim().toUpperCase()
-    if (!key || !blockDefs.has(key)) return
-    if (stack.includes(key) || stack.length >= MAX_BLOCK_DEPTH) return
-    const def = blockDefs.get(key) as BlockDef
+    if (!key) return
+    const def = blockDefs.get(key)
+    if (!def) {
+      // 블록 정의를 찾지 못한 INSERT — dxf-viewer 도 "Unresolved block reference" 로 그리지 않는다
+      acc.unmatchedInserts++
+      return
+    }
+    acc.matchedInserts++
+    if (stack.includes(key) || stack.length >= maxDepth) return
     const normIns = (e.layer || '').trim().toUpperCase()
     const insLayer = normIns === '' || normIns === '0' ? parentLayer : e.layer
     if (acc.layerOff.get(insLayer.trim().toUpperCase())) return
@@ -494,33 +636,41 @@ async function expandBlocks(expansions: ExpandSeed[], blockDefs: Map<string, Blo
     const cos = Math.cos(th)
     const sin = Math.sin(th)
     const nextStack = stack.concat(key)
+    // dxf-viewer 의 BlockContext.GetInsertionTransform 과 같은 순서:
+    //   world = OCS · T(삽입점) · R(회전) · S(스케일) · T(-블록 기준점)   (OCS 는 있으면 premultiply)
+    const base = insertMatrix(def.baseX, def.baseY, sx, sy, cos, sin, e.x, e.y)
+    const ocs = ocsMatrix(e.extX, e.extY, e.extZ, e.elev)
+    const worldBase = ocs ? compose(ocs, base) : base
     outer: for (let c = 0; c < cols; c++) {
       for (let r = 0; r < rows; r++) {
-        if (instanceCount >= MAX_BLOCK_INSTANCES) break outer
-        // MINSERT 배열 간격은 INSERT 의 회전 축을 따라(스케일은 곱하지 않는다 — dxf-viewer 와 동일)
+        if (instanceCount >= limits.maxBlockInstances) {
+          acc.truncReasons.add('block-instances')
+          break outer
+        }
+        // MINSERT 배열 간격은 INSERT 의 회전 축을 따라 WCS 로 더한다(스케일은 곱하지 않는다 — dxf-viewer 와 동일)
         const ox = c * cs
         const oy = r * rs
         const shiftX = ox * cos - oy * sin
         const shiftY = ox * sin + oy * cos
-        const px = e.x + shiftX
-        const py = e.y + shiftY
-        if (!Number.isFinite(px) || !Number.isFinite(py)) continue
-        const N = insertMatrix(def.baseX, def.baseY, sx, sy, cos, sin, px, py)
-        tasks.push({ blockKey: key, M: compose(parentM, N), layer: insLayer, stack: nextStack })
+        if (!Number.isFinite(shiftX) || !Number.isFinite(shiftY)) continue
+        if (!Number.isFinite(e.x) || !Number.isFinite(e.y)) continue
+        const Nw = ox !== 0 || oy !== 0 ? compose({ a: 1, b: 0, c: 0, d: 1, tx: shiftX, ty: shiftY }, worldBase) : worldBase
+        queue.push({ blockKey: key, M: compose(parentM, Nw), layer: insLayer, stack: nextStack })
         instanceCount++
+        acc.blockInstanceCount++
       }
     }
   }
 
   for (const seed of expansions) enqueueInsert(seed.e, IDENTITY, seed.layer, [])
-  let emitted = 0
   let work = 0
-  let capped = false
-  while (tasks.length > 0) {
-    const task = tasks.pop() as ExpandTask
-    if (task.stack.length > MAX_BLOCK_DEPTH) continue
+  let cappedGlobal = false
+  while (head < queue.length && !cappedGlobal) {
+    const task = queue[head++]
+    if (task.stack.length > maxDepth) continue
     const def = blockDefs.get(task.blockKey)
     if (!def) continue
+    let instEmitted = 0
     for (const e of def.entities) {
       if (e.hidden) continue
       const norm = (e.layer || '').trim().toUpperCase()
@@ -530,68 +680,150 @@ async function expandBlocks(expansions: ExpandSeed[], blockDefs: Map<string, Blo
         enqueueInsert(e, task.M, layer, task.stack)
         continue
       }
-      if (emitted >= MAX_BLOCK_ENTITIES) {
-        capped = true
+      if (!isSnapGeometryType(e.type)) continue
+      if (acc.blockCount >= limits.maxBlockEntities) {
+        acc.truncReasons.add('block-entities')
+        cappedGlobal = true
         break
       }
-      emitTransformed(e, task.M, layer, acc)
-      emitted++
+      if (instEmitted >= limits.maxBlockEntitiesPerInstance) {
+        acc.truncReasons.add('block-instance-limit')
+        break
+      }
+      const ocs = entityOcsMatrix(e)
+      emitTransformed(e, ocs ? compose(task.M, ocs) : task.M, layer, acc)
+      instEmitted++
+      acc.blockCount++
       work++
       if ((work & 8191) === 0) {
-        opts.onProgress?.(Math.min(0.995, 0.5 + 0.495 * (emitted / MAX_BLOCK_ENTITIES)))
+        opts.onProgress?.(Math.min(0.99, 0.5 + 0.49 * (head / Math.max(1, queue.length))))
         await new Promise((r) => setTimeout(r, 0))
         if (opts.isCancelled?.()) return
       }
     }
-    if (capped) break
+  }
+}
+
+/** 되돌릴 수 있는 Float64Array (v2.9: 대형 도면 메모리 절약 — 숫자 JS 배열 대신 TypedArray 로 바로 누적) */
+class NumBuf {
+  data: Float64Array
+  len = 0
+  constructor(cap = 1024) {
+    this.data = new Float64Array(cap)
+  }
+  push(v: number) {
+    if (this.len >= this.data.length) {
+      const next = new Float64Array(this.data.length * 2)
+      next.set(this.data)
+      this.data = next
+    }
+    this.data[this.len++] = v
+  }
+  finish(): Float64Array {
+    return this.len === this.data.length ? this.data : this.data.slice(0, this.len)
+  }
+}
+
+class IntBuf {
+  data: Int32Array
+  len = 0
+  constructor(cap = 1024) {
+    this.data = new Int32Array(cap)
+  }
+  push(v: number) {
+    if (this.len >= this.data.length) {
+      const next = new Int32Array(this.data.length * 2)
+      next.set(this.data)
+      this.data = next
+    }
+    this.data[this.len++] = v
+  }
+  finish(): Int32Array {
+    return this.len === this.data.length ? this.data : this.data.slice(0, this.len)
+  }
+}
+
+class ByteBuf {
+  data: Uint8Array
+  len = 0
+  constructor(cap = 1024) {
+    this.data = new Uint8Array(cap)
+  }
+  push(v: number) {
+    if (this.len >= this.data.length) {
+      const next = new Uint8Array(this.data.length * 2)
+      next.set(this.data)
+      this.data = next
+    }
+    this.data[this.len++] = v
+  }
+  finish(): Uint8Array {
+    return this.len === this.data.length ? this.data : this.data.slice(0, this.len)
   }
 }
 
 interface Accum {
-  xs: number[]
-  ys: number[]
-  kinds: number[]
-  layerIds: number[]
+  xs: NumBuf
+  ys: NumBuf
+  kinds: ByteBuf
+  layerIds: IntBuf
   layerNames: string[]
   layerMap: Map<string, number>
   texts: TextHit[]
   // v2.7 교차점 스냅용 선분(LINE·POLYLINE 변)과 원/호
-  segX1: number[]
-  segY1: number[]
-  segX2: number[]
-  segY2: number[]
-  segLayer: number[]
-  arcCx: number[]
-  arcCy: number[]
-  arcR: number[]
-  arcA0: number[]
-  arcA1: number[]
-  arcLayer: number[]
+  segX1: NumBuf
+  segY1: NumBuf
+  segX2: NumBuf
+  segY2: NumBuf
+  segLayer: IntBuf
+  arcCx: NumBuf
+  arcCy: NumBuf
+  arcR: NumBuf
+  arcA0: NumBuf
+  arcA1: NumBuf
+  arcLayer: IntBuf
   /** DXF LAYER 표 — 정규화 이름(trim·대문자) → OFF/동결 여부 */
   layerOff: Map<string, boolean>
+  // v2.9 진단·상한
+  limits: Required<SnapLimits>
+  topCount: number
+  blockCount: number
+  blockInstanceCount: number
+  blockDefCount: number
+  matchedInserts: number
+  unmatchedInserts: number
+  truncReasons: Set<string>
 }
 
-function newAccum(): Accum {
+function newAccum(limits?: SnapLimits): Accum {
   return {
-    xs: [],
-    ys: [],
-    kinds: [],
-    layerIds: [],
+    xs: new NumBuf(4096),
+    ys: new NumBuf(4096),
+    kinds: new ByteBuf(4096),
+    layerIds: new IntBuf(4096),
     layerNames: [],
     layerMap: new Map(),
     texts: [],
-    segX1: [],
-    segY1: [],
-    segX2: [],
-    segY2: [],
-    segLayer: [],
-    arcCx: [],
-    arcCy: [],
-    arcR: [],
-    arcA0: [],
-    arcA1: [],
-    arcLayer: [],
+    segX1: new NumBuf(2048),
+    segY1: new NumBuf(2048),
+    segX2: new NumBuf(2048),
+    segY2: new NumBuf(2048),
+    segLayer: new IntBuf(2048),
+    arcCx: new NumBuf(512),
+    arcCy: new NumBuf(512),
+    arcR: new NumBuf(512),
+    arcA0: new NumBuf(512),
+    arcA1: new NumBuf(512),
+    arcLayer: new IntBuf(512),
     layerOff: new Map(),
+    limits: resolveLimits(limits),
+    topCount: 0,
+    blockCount: 0,
+    blockInstanceCount: 0,
+    blockDefCount: 0,
+    matchedInserts: 0,
+    unmatchedInserts: 0,
+    truncReasons: new Set(),
   }
 }
 
@@ -646,76 +878,23 @@ function emitEntity(e: RawEntity, acc: Accum, wantSnap: boolean, wantText: boole
   const layer = e.layer || '0'
   const type = e.type
   if (wantSnap) {
-    switch (type) {
-      case 'LINE': {
-        if (Number.isFinite(e.x) && Number.isFinite(e.y) && Number.isFinite(e.x2) && Number.isFinite(e.y2)) {
-          pushSnap(acc, e.x, e.y, K_END, layer)
-          pushSnap(acc, e.x2, e.y2, K_END, layer)
-          pushSnap(acc, (e.x + e.x2) / 2, (e.y + e.y2) / 2, K_MID, layer)
-          pushSeg(acc, e.x, e.y, e.x2, e.y2, layer)
-        }
-        break
+    if (type === 'INSERT') {
+      // 삽입점도 끝점 후보로 둔다 (dxf-viewer 가 그리는 점은 아님 — 기존 v2.8 동작 유지, OCS 만 반영)
+      if (Number.isFinite(e.x) && Number.isFinite(e.y)) {
+        const ocs = ocsMatrix(e.extX, e.extY, e.extZ, e.elev)
+        const p = ocs ? applyMat(ocs, e.x, e.y) : { x: e.x, y: e.y }
+        pushSnap(acc, p.x, p.y, K_END, layer)
       }
-      case 'LWPOLYLINE':
-      case 'POLYLINE': {
-        const v = e.pts
-        if (v.length === 0) break
-        for (const p of v) pushSnap(acc, p.x, p.y, K_END, layer)
-        const closed = (e.flags & 1) === 1
-        const n = v.length
-        const segs = closed ? n : n - 1
-        for (let i = 0; i < segs; i++) {
-          const a = v[i]
-          const b = v[(i + 1) % n]
-          pushSnap(acc, (a.x + b.x) / 2, (a.y + b.y) / 2, K_MID, layer)
-          pushSeg(acc, a.x, a.y, b.x, b.y, layer)
-        }
-        break
+    } else if (isSnapGeometryType(type)) {
+      if (acc.topCount >= acc.limits.maxTopEntities) {
+        acc.truncReasons.add('top-entities')
+      } else {
+        acc.topCount++
+        // v2.9: dxf-viewer 와 같이 OCS(210/220/230) 엔티티는 월드로 변환해 넣는다
+        // (ARC/CIRCLE/LWPOLYLINE/POLYLINE/SOLID). LINE·SPLINE·POINT·3DFACE·ELLIPSE 는 WCS.
+        const ocs = entityOcsMatrix(e)
+        emitTransformed(e, ocs ?? IDENTITY, layer, acc)
       }
-      case 'ARC': {
-        if (!Number.isFinite(e.x) || !Number.isFinite(e.y) || !Number.isFinite(e.radius)) break
-        const r = e.radius
-        const a0 = e.hasStart ? (e.startAngle * Math.PI) / 180 : 0
-        const a1 = e.hasEnd ? (e.endAngle * Math.PI) / 180 : 0
-        pushSnap(acc, e.x, e.y, K_CENTER, layer)
-        pushSnap(acc, e.x + r * Math.cos(a0), e.y + r * Math.sin(a0), K_END, layer)
-        pushSnap(acc, e.x + r * Math.cos(a1), e.y + r * Math.sin(a1), K_END, layer)
-        let mid = (a0 + a1) / 2
-        if (a1 < a0) mid = (a0 + a1 + Math.PI * 2) / 2
-        pushSnap(acc, e.x + r * Math.cos(mid), e.y + r * Math.sin(mid), K_MID, layer)
-        pushArc(acc, e.x, e.y, r, e.hasStart ? a0 : 0, e.hasEnd ? a1 : a0, layer)
-        break
-      }
-      case 'CIRCLE': {
-        if (!Number.isFinite(e.x) || !Number.isFinite(e.y) || !Number.isFinite(e.radius)) break
-        const r = e.radius
-        pushSnap(acc, e.x, e.y, K_CENTER, layer)
-        for (const a of [0, Math.PI / 2, Math.PI, (Math.PI * 3) / 2]) {
-          pushSnap(acc, e.x + r * Math.cos(a), e.y + r * Math.sin(a), K_END, layer)
-        }
-        pushArc(acc, e.x, e.y, r, 0, Math.PI * 2, layer)
-        break
-      }
-      case 'ELLIPSE': {
-        if (Number.isFinite(e.x) && Number.isFinite(e.y)) pushSnap(acc, e.x, e.y, K_CENTER, layer)
-        break
-      }
-      case 'SPLINE': {
-        for (const p of e.pts) pushSnap(acc, p.x, p.y, K_END, layer)
-        break
-      }
-      case 'POINT':
-      case 'INSERT': {
-        if (Number.isFinite(e.x) && Number.isFinite(e.y)) pushSnap(acc, e.x, e.y, K_END, layer)
-        break
-      }
-      case 'SOLID':
-      case '3DFACE': {
-        for (const p of e.pts) pushSnap(acc, p.x, p.y, K_END, layer)
-        break
-      }
-      default:
-        break
     }
   }
   if (wantText) {
@@ -746,7 +925,7 @@ async function scanEntities(
 ): Promise<Accum> {
   const data = toScannableBytes(bytes, encoding)
   const sc = new PairScanner(data, encoding)
-  const acc = newAccum()
+  const acc = newAccum(opts.limits)
   const yieldEvery = opts.yieldEvery ?? 20000
   let section = ''
   let expectSectionName = false
@@ -942,11 +1121,15 @@ async function scanEntities(
       }
       case 20: {
         const y = sc.num()
-        if (cur.type === 'LWPOLYLINE' || cur.type === 'POLYLINE') {
+        if (cur.type === 'LWPOLYLINE') {
           if (cur.curX !== null) {
             cur.pts.push({ x: cur.curX, y })
             cur.curX = null
           }
+        } else if (cur.type === 'POLYLINE') {
+          // v2.9: POLYLINE 헤더의 그룹 10/20 은 항상 (0,0) 인 자리표시값이다 (정점은 VERTEX 가 가진다).
+          // 예전에는 이 (0,0) 이 첫 정점으로 들어가 원점까지 가짜 변·끝점이 생겼다.
+          cur.curX = null
         } else if (cur.type === 'VERTEX') {
           cur.x = cur.curX ?? cur.x
           cur.y = y
@@ -976,6 +1159,24 @@ async function scanEntities(
       case 40:
         cur.height = sc.num()
         if (cur.type === 'CIRCLE' || cur.type === 'ARC') cur.radius = cur.height
+        break
+      case 30:
+        // v2.9: OCS 고도(elevation) — CIRCLE/ARC 중심 Z · INSERT 삽입점 Z · POLYLINE 고도 · SOLID 첫 점 Z
+        if (!Number.isFinite(cur.elev)) cur.elev = sc.num()
+        break
+      case 38:
+        // v2.9: LWPOLYLINE 고도 (그룹 38)
+        if (cur.type === 'LWPOLYLINE') cur.elev = sc.num()
+        break
+      case 210:
+        // v2.9: OCS 돌출 방향(임의 축) — 210/220/230
+        cur.extX = sc.num()
+        break
+      case 220:
+        cur.extY = sc.num()
+        break
+      case 230:
+        cur.extZ = sc.num()
         break
       case 50:
         cur.rot = sc.num()
@@ -1009,6 +1210,7 @@ async function scanEntities(
     lastPolyline = null
     pushEntity(poly)
   }
+  if (wantSnap) acc.blockDefCount = blockDefs.size
   if (wantSnap && expansions.length > 0 && blockDefs.size > 0) {
     await expandBlocks(expansions, blockDefs, acc, opts)
   }
@@ -1018,59 +1220,92 @@ async function scanEntities(
 
 /** 스냅 인덱스(끝점/교차점/중간점/중심)를 DXF 바이트에서 만든다. */
 export async function buildSnapIndexFromDxf(bytes: Uint8Array, encoding: string, opts: ScanOptions = {}): Promise<SnapIndex> {
+  if (opts.debugFail) throw new Error(opts.debugFail)
+  const t0 = typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now()
   const acc = await scanEntities(bytes, encoding, true, false, opts)
-  const xs = Float64Array.from(acc.xs)
-  const ys = Float64Array.from(acc.ys)
+  const xs = acc.xs.finish()
+  const ys = acc.ys.finish()
   const layerNames = acc.layerNames
   const layerOff = Uint8Array.from(layerNames.map((n) => (acc.layerOff.get(n.trim().toUpperCase()) ? 1 : 0)))
   // v2.7: 포인트·선분·원/호를 공간 분할 그리드로 묶는다 (포인터 주변 후보만 탐색)
   const grid = buildPointGrid(xs, ys)
-  const segN = acc.segLayer.length
+  const segX1 = acc.segX1.finish()
+  const segY1 = acc.segY1.finish()
+  const segX2 = acc.segX2.finish()
+  const segY2 = acc.segY2.finish()
+  const segLayer = acc.segLayer.finish()
+  const segN = segLayer.length
   const segBoxes = new Float64Array(segN * 4)
   for (let i = 0; i < segN; i++) {
-    const x1 = acc.segX1[i]
-    const y1 = acc.segY1[i]
-    const x2 = acc.segX2[i]
-    const y2 = acc.segY2[i]
+    const x1 = segX1[i]
+    const y1 = segY1[i]
+    const x2 = segX2[i]
+    const y2 = segY2[i]
     segBoxes[i * 4] = Math.min(x1, x2)
     segBoxes[i * 4 + 1] = Math.min(y1, y2)
     segBoxes[i * 4 + 2] = Math.max(x1, x2)
     segBoxes[i * 4 + 3] = Math.max(y1, y2)
   }
   const seg = buildBoxGrid(segBoxes, 48)
-  const arcN = acc.arcLayer.length
+  const arcCx = acc.arcCx.finish()
+  const arcCy = acc.arcCy.finish()
+  const arcR = acc.arcR.finish()
+  const arcA0 = acc.arcA0.finish()
+  const arcA1 = acc.arcA1.finish()
+  const arcLayer = acc.arcLayer.finish()
+  const arcN = arcLayer.length
   const arcBoxes = new Float64Array(arcN * 4)
   for (let i = 0; i < arcN; i++) {
-    const cx = acc.arcCx[i]
-    const cy = acc.arcCy[i]
-    const r = acc.arcR[i]
+    const cx = arcCx[i]
+    const cy = arcCy[i]
+    const r = arcR[i]
     arcBoxes[i * 4] = cx - r
     arcBoxes[i * 4 + 1] = cy - r
     arcBoxes[i * 4 + 2] = cx + r
     arcBoxes[i * 4 + 3] = cy + r
   }
   const arc = buildBoxGrid(arcBoxes, 48)
+  const t1 = typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now()
+  const stats: SnapStats = {
+    topLevelEntities: acc.topCount,
+    blockEntities: acc.blockCount,
+    blockInstances: acc.blockInstanceCount,
+    blockDefs: acc.blockDefCount,
+    matchedInserts: acc.matchedInserts,
+    unmatchedInserts: acc.unmatchedInserts,
+    truncated: acc.truncReasons.size > 0,
+    truncationReasons: Array.from(acc.truncReasons),
+    limits: {
+      maxTopEntities: acc.limits.maxTopEntities,
+      maxBlockEntities: acc.limits.maxBlockEntities,
+      maxBlockInstances: acc.limits.maxBlockInstances,
+      maxBlockEntitiesPerInstance: acc.limits.maxBlockEntitiesPerInstance,
+    },
+    buildMs: Math.round((t1 - t0) * 10) / 10,
+  }
   return {
     xs,
     ys,
-    kinds: Uint8Array.from(acc.kinds),
-    layerIds: Int32Array.from(acc.layerIds),
+    kinds: acc.kinds.finish(),
+    layerIds: acc.layerIds.finish(),
     layerNames,
     layerOff,
+    truncated: stats.truncated,
+    stats,
     grid,
-    segX1: Float64Array.from(acc.segX1),
-    segY1: Float64Array.from(acc.segY1),
-    segX2: Float64Array.from(acc.segX2),
-    segY2: Float64Array.from(acc.segY2),
-    segLayer: Int32Array.from(acc.segLayer),
+    segX1,
+    segY1,
+    segX2,
+    segY2,
+    segLayer,
     segGrid: seg.grid,
     segBig: seg.big,
-    arcCx: Float64Array.from(acc.arcCx),
-    arcCy: Float64Array.from(acc.arcCy),
-    arcR: Float64Array.from(acc.arcR),
-    arcA0: Float64Array.from(acc.arcA0),
-    arcA1: Float64Array.from(acc.arcA1),
-    arcLayer: Int32Array.from(acc.arcLayer),
+    arcCx,
+    arcCy,
+    arcR,
+    arcA0,
+    arcA1,
+    arcLayer,
     arcGrid: arc.grid,
     arcBig: arc.big,
   }

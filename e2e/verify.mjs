@@ -3771,6 +3771,608 @@ print(json.dumps(res))
 }
 
 // ===========================================================================
+// 4.13) v2.9 — OCS(210) 미러 · 2D POLYLINE(VERTEX/SEQEND) · BLOCKS 뒤 순서 · 대소문자 블록명
+//       · 큰 원점(GetOrigin) 좌표 일치 · 스냅 상태 1줄/예외 방어/상한(truncated) · 측정 라벨 겹침 방지
+// ===========================================================================
+{
+  const isHit = (h, x, y, kind) => !!h && Math.abs(h.x - x) < 1e-6 && Math.abs(h.y - y) < 1e-6 && (kind === undefined || (h.kind ?? h.snap) === kind)
+  const near = (a, b, tol) => Math.abs(a - b) <= tol
+
+  // ---- (A) v29-display.dxf : OCS 미러 · POLYLINE · BLOCKS 가 ENTITIES 뒤 · 대소문자 블록명 ----
+  {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 })
+    const page = await ctx.newPage()
+    wire(page, bucket, 'v29-display')
+    await page.goto(BASE, { waitUntil: 'load' })
+    await page.waitForSelector('[data-testid="empty-state"]', { timeout: 20000 })
+    await page.locator('[data-testid="file-input"]').setInputFiles(path.join(FIX, 'v29-display.dxf'))
+    await waitLoaded(page)
+
+    const metaV29 = await page.evaluate(() => window.__ttakdomyeon.getMeta())
+    check(
+      'v2.9 픽스처 로드: 엔티티 12 · 문자 1 · 경고 없음 (BLOCKS 섹션이 ENTITIES 뒤에 있어도 파싱)',
+      metaV29 && metaV29.fileName === 'v29-display.dxf' && metaV29.entityCount === 12 && metaV29.textCount === 1 && (metaV29.warnings?.length ?? 0) === 0,
+      JSON.stringify({ ent: metaV29?.entityCount, txt: metaV29?.textCount, warn: metaV29?.warnings })
+    )
+    const beforeMeasure = await page.evaluate(() => ({ st: window.__ttakdomyeon.getSnapState().status, line: window.__ttakdomyeon.getSnapStatusLine(), idx: window.__ttakdomyeon.getIndexState() }))
+    check(
+      'v2.9 측정 전: 스냅 상태 idle · 상태 1줄 "v2.9 · 스냅 대기" · 지연 인덱스(스냅 아직 없음)',
+      beforeMeasure.st === 'idle' && beforeMeasure.line === 'v2.9 · 스냅 대기' && beforeMeasure.idx.snap === false,
+      JSON.stringify({ st: beforeMeasure.st, line: beforeMeasure.line })
+    )
+
+    await page.locator('[data-testid="btn-measure"]').click()
+    await page.waitForSelector('[data-testid="measure-panel"]')
+    await page.waitForFunction(() => window.__ttakdomyeon.getIndexState().snap === true, null, { timeout: 60000 })
+    await page.waitForFunction(() => document.querySelector('[data-testid="snap-status-line"]')?.getAttribute('data-status') === 'ready', null, { timeout: 5000 })
+    await page.waitForTimeout(150)
+
+    const statsV29 = await page.evaluate(() => window.__ttakdomyeon.getSnapIndexStats())
+    const stV29 = await page.evaluate(() => window.__ttakdomyeon.getSnapState())
+    check(
+      'v2.9 스냅 인덱스 통계: 포인트 98 · 선분 21 · 원/호 7 · truncated=false · 블록 정의 5 · 블록 인스턴스 8 · 블록 기하 18 · 최상위 기하 4 · 미매칭 0',
+      statsV29 &&
+        statsV29.points === 98 &&
+        statsV29.segs === 21 &&
+        statsV29.arcs === 7 &&
+        statsV29.truncated === false &&
+        statsV29.stats &&
+        statsV29.stats.blockDefs === 5 &&
+        statsV29.stats.blockInstances === 8 &&
+        statsV29.stats.blockEntities === 18 &&
+        statsV29.stats.topLevelEntities === 4 &&
+        statsV29.stats.unmatchedInserts === 0 &&
+        statsV29.layers.includes('V29-BLK') &&
+        statsV29.layers.includes('V29-MAIN'),
+      JSON.stringify({ points: statsV29?.points, segs: statsV29?.segs, arcs: statsV29?.arcs, stats: statsV29?.stats })
+    )
+    const statusLineText = await page.locator('[data-testid="snap-status-line"]').innerText()
+    const statusLineState = await page.locator('[data-testid="snap-status-line"]').getAttribute('data-status')
+    check(
+      'v2.9 측정 패널 하단 상태 1줄: "v2.9 · 스냅 준비됨 · 점 98 · 선 21 · 원 7" · data-status=ready · 상태 객체 ready',
+      statusLineText === 'v2.9 · 스냅 준비됨 · 점 98 · 선 21 · 원 7' && statusLineState === 'ready' && stV29.status === 'ready' && stV29.points === 98,
+      JSON.stringify({ text: statusLineText, dataStatus: statusLineState, state: stV29.status })
+    )
+
+    // 설정 창에도 버전 + 스냅 상태 1줄
+    await page.locator('[data-testid="header-settings"]').click()
+    await page.waitForSelector('[data-testid="settings-modal"]')
+    const settingsSnap = await page.evaluate(() => ({
+      line: document.querySelector('[data-testid="settings-snap-status"]')?.textContent ?? null,
+      detail: document.querySelector('[data-testid="settings-snap-detail"]')?.textContent ?? null,
+      status: document.querySelector('[data-testid="settings-snap-status"]')?.getAttribute('data-status') ?? null,
+    }))
+    await page.locator('[data-testid="settings-modal"] button[aria-label="닫기"]').click()
+    await page.waitForSelector('[data-testid="settings-modal"]', { state: 'detached' })
+    check(
+      'v2.9 설정 창: 버전 + 스냅 상태 1줄("v2.9 · 스냅 준비됨 …") + 상세(블록 정의 5 · 인스턴스 8 · 블록 기하 18 · 최상위 기하 4)',
+      settingsSnap.line === 'v2.9 · 스냅 준비됨 · 점 98 · 선 21 · 원 7' &&
+        settingsSnap.status === 'ready' &&
+        /블록 정의 5/.test(settingsSnap.detail ?? '') &&
+        /펼친 인스턴스 8/.test(settingsSnap.detail ?? '') &&
+        /블록 기하 18/.test(settingsSnap.detail ?? '') &&
+        /최상위 기하 4/.test(settingsSnap.detail ?? ''),
+      JSON.stringify(settingsSnap)
+    )
+
+    // ---- (B) OCS(210/220/230) 미러 · 회전 · 중첩 · 2D POLYLINE 좌표 ----
+    const snapCasesV29 = [
+      ['bolt', 5000, 2000, 30],
+      ['boltEndL', 4600, 2000, 20],
+      ['boltEndB', 5000, 2400, 20],
+      ['teeN_center', 25500, 4250, 20],
+      ['teeN_inter', 25700, 4100, 20],
+      ['teeN_end', 26000, 4500, 20],
+      ['teeM_center', 14500, 4250, 20],
+      ['teeM_inter', 14700, 4100, 20],
+      ['teeM_inter2', 14300, 4100, 20],
+      ['teeM_end', 15000, 4000, 20],
+      ['teeM_end2', 14000, 4500, 20],
+      ['teeM_mid', 14000, 4250, 15],
+      ['teeR_center', 45250, 4500, 20],
+      ['teeR_inter', 45100, 4300, 20],
+      ['teeR_end', 45500, 5000, 20],
+      ['teeR_end2', 45000, 4000, 20],
+      ['poly_end', 30200, 4300, 20],
+      ['poly_mid', 31200, 4700, 15],
+      ['poly_phantomMid', 30100, 4150, 15],
+      ['lower_end', 20400, 8000, 20],
+      ['nest_center', 34500, 9000, 20],
+      ['nest_endR', 34700, 9000, 20],
+      ['nest_endL', 34300, 9000, 20],
+      ['nest_endT', 34500, 9200, 20],
+      ['outer_end', 36000, 9000, 20],
+      ['occ_phantom', 0, 0, 20],
+      ['topPoly_end1', -1000, 3000, 20],
+      ['topPoly_end2', -3000, 4000, 20],
+      ['topPoly_mid', -3000, 3500, 15],
+      ['topLw_end1', -1000, 6000, 20],
+      ['topLw_end2', -3000, 7000, 20],
+      ['topLw_mid', -3000, 6500, 15],
+      ['topCirc_center', -2000, 9000, 20],
+      ['topCirc_q', -2500, 9000, 15],
+      ['topArc_center', -4000, 9000, 20],
+      ['topArc_e0', -4400, 9000, 15],
+      ['topArc_e1', -4000, 9400, 15],
+      ['topArc_mid', -4282.8427124746195, 9282.84271247462, 15],
+    ]
+    const snapV29 = Object.fromEntries(
+      await page.evaluate((cases) => cases.map(([name, x, y, tol]) => [name, window.__ttakdomyeon.snapAtWorld(x, y, tol)]), snapCasesV29)
+    )
+    check(
+      'v2.9 초록 서포트/볼트 블록(B_BOLT @5000,2000): 원 중심+수평선 교차점 (5000,2000) 스냅(자유점 아님) · 선 끝 (4600,2000)·(5000,2400)',
+      isHit(snapV29.bolt, 5000, 2000) && snapV29.bolt.kind !== 'free' && isHit(snapV29.boltEndL, 4600, 2000, 'end') && isHit(snapV29.boltEndB, 5000, 2400, 'end'),
+      JSON.stringify({ bolt: snapV29.bolt, e1: snapV29.boltEndL, e2: snapV29.boltEndB })
+    )
+    check(
+      'v2.9 OCS(210=(0,0,-1)) 미러 INSERT(B_TEE @-15000,4000): 중심 (14500,4250)○ · 교차 (14700,4100)⊗ · (14300,4100)⊗ · 끝 (15000,4000) · (14000,4500) · 중간 (14000,4250)',
+      isHit(snapV29.teeM_center, 14500, 4250, 'center') &&
+        isHit(snapV29.teeM_inter, 14700, 4100, 'intersection') &&
+        isHit(snapV29.teeM_inter2, 14300, 4100, 'intersection') &&
+        isHit(snapV29.teeM_end, 15000, 4000, 'end') &&
+        isHit(snapV29.teeM_end2, 14000, 4500, 'end') &&
+        isHit(snapV29.teeM_mid, 14000, 4250, 'mid'),
+      JSON.stringify({ c: snapV29.teeM_center, i1: snapV29.teeM_inter, i2: snapV29.teeM_inter2, e1: snapV29.teeM_end, e2: snapV29.teeM_end2, m: snapV29.teeM_mid })
+    )
+    check(
+      'v2.9 OCS 미러+회전 90° INSERT(B_TEE @-45000,4000 rot90): 중심 (45250,4500)○ · 교차 (45100,4300)⊗ · 끝 (45500,5000)·(45000,4000) — OCS·T·R 합성 순서 dxf-viewer 와 일치',
+      isHit(snapV29.teeR_center, 45250, 4500, 'center') && isHit(snapV29.teeR_inter, 45100, 4300, 'intersection') && isHit(snapV29.teeR_end, 45500, 5000, 'end') && isHit(snapV29.teeR_end2, 45000, 4000, 'end'),
+      JSON.stringify({ c: snapV29.teeR_center, i: snapV29.teeR_inter, e1: snapV29.teeR_end, e2: snapV29.teeR_end2 })
+    )
+    check(
+      'v2.9 대조군 — OCS 없는 평면 INSERT(B_TEE @25000,4000): 중심 (25500,4250)○ · 교차 (25700,4100)⊗ · 끝 (26000,4500) — 미러가 아닐 땐 그대로',
+      isHit(snapV29.teeN_center, 25500, 4250, 'center') && isHit(snapV29.teeN_inter, 25700, 4100, 'intersection') && isHit(snapV29.teeN_end, 26000, 4500, 'end'),
+      JSON.stringify({ c: snapV29.teeN_center, i: snapV29.teeN_inter, e: snapV29.teeN_end })
+    )
+    check(
+      'v2.9 중첩 INSERT 안 OCS 미러(B_NEST @35000,9000 → B_BOLT 0.5× OCS): 중심+교차 (34500,9000)⊗ · 선 끝 (34700,9000)·(34300,9000)·(34500,9200) · 바깥 끝 (36000,9000)',
+      isHit(snapV29.nest_center, 34500, 9000, 'intersection') &&
+        isHit(snapV29.nest_endR, 34700, 9000, 'end') &&
+        isHit(snapV29.nest_endL, 34300, 9000, 'end') &&
+        isHit(snapV29.nest_endT, 34500, 9200, 'end') &&
+        isHit(snapV29.outer_end, 36000, 9000, 'end'),
+      JSON.stringify({ c: snapV29.nest_center, r: snapV29.nest_endR, l: snapV29.nest_endL, t: snapV29.nest_endT, o: snapV29.outer_end })
+    )
+    check(
+      'v2.9 2D POLYLINE(VERTEX/SEQEND) 블록(B_POLY @30000,4000): 끝 (30200,4300)·(31200,5100) · 중간 (31200,4700) — 헤더 10/20=(0,0) 자리표시가 정점으로 새지 않아 가짜 중간점 (30100,4150) 없음',
+      isHit(snapV29.poly_end, 30200, 4300, 'end') && isHit(snapV29.poly_mid, 31200, 4700, 'mid') && snapV29.poly_phantomMid === null,
+      JSON.stringify({ e: snapV29.poly_end, m: snapV29.poly_mid, phantom: snapV29.poly_phantomMid })
+    )
+    check(
+      'v2.9 대소문자 블록명: BLOCK "B_LOWER" ↔ INSERT "b_lower" 매칭 — 끝 (20000,8000) · (20400,8000)',
+      isHit(snapV29.lower_end, 20400, 8000, 'end'),
+      JSON.stringify(snapV29.lower_end)
+    )
+    check(
+      'v2.9 최상위 OCS POLYLINE: 끝 (-1000,3000)·(-3000,4000) · 중간 (-3000,3500) · 원점 (0,0) 가짜 정점 없음(null)',
+      isHit(snapV29.topPoly_end1, -1000, 3000, 'end') && isHit(snapV29.topPoly_end2, -3000, 4000, 'end') && isHit(snapV29.topPoly_mid, -3000, 3500, 'mid') && snapV29.occ_phantom === null,
+      JSON.stringify({ e1: snapV29.topPoly_end1, e2: snapV29.topPoly_end2, m: snapV29.topPoly_mid, occ: snapV29.occ_phantom })
+    )
+    check(
+      'v2.9 최상위 OCS LWPOLYLINE: 끝 (-1000,6000)·(-3000,7000) · 중간 (-3000,6500)',
+      isHit(snapV29.topLw_end1, -1000, 6000, 'end') && isHit(snapV29.topLw_end2, -3000, 7000, 'end') && isHit(snapV29.topLw_mid, -3000, 6500, 'mid'),
+      JSON.stringify({ e1: snapV29.topLw_end1, e2: snapV29.topLw_end2, m: snapV29.topLw_mid })
+    )
+    check(
+      'v2.9 최상위 OCS CIRCLE: 중심 (-2000,9000)○ · 사분점 (-2500,9000) 끝',
+      isHit(snapV29.topCirc_center, -2000, 9000, 'center') && isHit(snapV29.topCirc_q, -2500, 9000, 'end'),
+      JSON.stringify({ c: snapV29.topCirc_center, q: snapV29.topCirc_q })
+    )
+    check(
+      'v2.9 최상위 OCS ARC(0°~90°): 중심 (-4000,9000)○ · 끝 (-4400,9000)·(-4000,9400) · 중간 (-4282.84,9282.84) — 미러로 뒤집힌 호 방향 정규화',
+      isHit(snapV29.topArc_center, -4000, 9000, 'center') &&
+        isHit(snapV29.topArc_e0, -4400, 9000, 'end') &&
+        isHit(snapV29.topArc_e1, -4000, 9400, 'end') &&
+        isHit(snapV29.topArc_mid, -4282.8427124746195, 9282.84271247462, 'mid'),
+      JSON.stringify({ c: snapV29.topArc_center, e0: snapV29.topArc_e0, e1: snapV29.topArc_e1, m: snapV29.topArc_mid })
+    )
+
+    // ---- (C) 렌더 씬 교차 검증: dxf-viewer 가 실제로 그린 정점(+GetOrigin) == SnapIndex 월드 좌표 ----
+    const sceneV29 = await page.evaluate(() => {
+      const v = window.__ttakdomyeon.getViewer()
+      const o = v.GetOrigin()
+      const pts = []
+      v.GetScene().children.forEach((obj) => {
+        const ln = obj._dxfViewerLayer?.name
+        const geo = obj.geometry
+        const pos = geo?.attributes?.position
+        if (!ln || !pos) return
+        const arr = pos.array
+        const size = pos.itemSize
+        const t0 = geo.attributes.instanceTransform0
+        if (t0) {
+          const t1 = geo.attributes.instanceTransform1
+          for (let k = 0; k < t0.count; k++) {
+            const a = t0.getX(k), b = t0.getY(k), tx = t0.getZ(k)
+            const c = t1.getX(k), d = t1.getY(k), ty = t1.getZ(k)
+            for (let i = 0; i < pos.count; i++) {
+              const x = arr[i * size], y = arr[i * size + 1]
+              pts.push([ln, a * x + b * y + tx + o.x, c * x + d * y + ty + o.y])
+            }
+          }
+        } else {
+          for (let i = 0; i < pos.count; i++) pts.push([ln, arr[i * size] + o.x, arr[i * size + 1] + o.y])
+        }
+      })
+      return { origin: { x: o.x, y: o.y }, pts }
+    })
+    const sceneHasV29 = (layer, x, y, tol = 0.01) => sceneV29.pts.some((p) => p[0] === layer && Math.abs(p[1] - x) <= tol && Math.abs(p[2] - y) <= tol)
+    check(
+      'v2.9 렌더 씬 교차 검증(v29-display): dxf-viewer 가 그린 V29-MAIN OCS 정점 — POLYLINE (-3000,4000) · LWPOLYLINE (-3000,7000)·(-1000,6000) 이 SnapIndex 좌표와 일치',
+      sceneHasV29('V29-MAIN', -3000, 4000) && sceneHasV29('V29-MAIN', -3000, 7000) && sceneHasV29('V29-MAIN', -1000, 6000) && sceneHasV29('V29-MAIN', -3000, 3000),
+      JSON.stringify(sceneV29.pts.filter((p) => p[0] === 'V29-MAIN').slice(0, 8))
+    )
+    check(
+      'v2.9 렌더 씬 교차 검증(v29-display): dxf-viewer 가 그린 V29-BLK 블록 정점 — OCS 미러 B_TEE (15000,4000)·(14000,4500) · 회전 OCS (45500,5000) · 중첩 OCS (34700,9000) 이 SnapIndex 좌표와 일치',
+      sceneHasV29('V29-BLK', 15000, 4000) && sceneHasV29('V29-BLK', 14000, 4500) && sceneHasV29('V29-BLK', 45500, 5000) && sceneHasV29('V29-BLK', 34700, 9000) && sceneHasV29('V29-BLK', 36000, 9000),
+      JSON.stringify(sceneV29.pts.filter((p) => p[0] === 'V29-BLK' && p[1] > 30000).slice(0, 6))
+    )
+
+    // ---- (D) v2.9 상태 1줄 서식(빌드 중·상한·실패·쉼표) + 예외 방어 + truncated + 복구 ----
+    const fmt = await page.evaluate(() => ({
+      idle: window.__ttakdomyeon.formatSnapStatus({ status: 'idle' }),
+      building: window.__ttakdomyeon.formatSnapStatus({ status: 'building', progress: 0.42 }),
+      buildingNoP: window.__ttakdomyeon.formatSnapStatus({ status: 'building', progress: null }),
+      ready: window.__ttakdomyeon.formatSnapStatus({ status: 'ready', points: 142300, segs: 85200, arcs: 4120 }),
+      truncated: window.__ttakdomyeon.formatSnapStatus({ status: 'truncated', points: 142300, segs: 85200, arcs: 4120 }),
+      error: window.__ttakdomyeon.formatSnapStatus({ status: 'error', error: '메모리 부족' }),
+    }))
+    check(
+      'v2.9 상태 1줄 서식: "v2.9 · 스냅 대기" / "v2.9 · 스냅 생성 중... 42%" / "v2.9 · 스냅 생성 중..." / "v2.9 · 스냅 준비됨 · 점 142,300 · 선 85,200 · 원 4,120" / "v2.9 · 스냅 상한 초과(일부 생략) · …" / "v2.9 · 스냅 빌드 실패: 메모리 부족"',
+      fmt.idle === 'v2.9 · 스냅 대기' &&
+        fmt.building === 'v2.9 · 스냅 생성 중... 42%' &&
+        fmt.buildingNoP === 'v2.9 · 스냅 생성 중...' &&
+        fmt.ready === 'v2.9 · 스냅 준비됨 · 점 142,300 · 선 85,200 · 원 4,120' &&
+        fmt.truncated === 'v2.9 · 스냅 상한 초과(일부 생략) · 점 142,300 · 선 85,200 · 원 4,120' &&
+        fmt.error === 'v2.9 · 스냅 빌드 실패: 메모리 부족',
+      JSON.stringify(fmt)
+    )
+
+    // (D-1) 상한 초과(truncated): 블록 기하 3개로 제한해 재빌드
+    const trRes = await page.evaluate(() => window.__ttakdomyeon.debugSnapBuild({ limits: { maxBlockEntities: 3 } }))
+    await page.waitForFunction(() => document.querySelector('[data-testid="snap-status-line"]')?.getAttribute('data-status') === 'truncated', null, { timeout: 5000 })
+    const trDom = await page.evaluate(() => {
+      const el = document.querySelector('[data-testid="snap-status-line"]')
+      return { text: el?.textContent ?? null, status: el?.getAttribute('data-status') ?? null }
+    })
+    check(
+      'v2.9 상한 초과(truncated) 상태: debugSnapBuild(maxBlockEntities=3) → state=truncated · reasons=["block-entities"] · DOM "v2.9 · 스냅 상한 초과(일부 생략) · 점 37 · 선 6 · 원 3" · data-status=truncated',
+      trRes.state.status === 'truncated' &&
+        trRes.state.stats?.truncated === true &&
+        (trRes.state.stats?.truncationReasons ?? []).includes('block-entities') &&
+        trDom.status === 'truncated' &&
+        /^v2\.9 · 스냅 상한 초과\(일부 생략\) · 점 37 · 선 6 · 원 3$/.test(trDom.text ?? ''),
+      JSON.stringify({ state: trRes.state.status, reasons: trRes.state.stats?.truncationReasons, dom: trDom })
+    )
+    await page.locator('[data-testid="header-settings"]').click()
+    await page.waitForSelector('[data-testid="settings-modal"]')
+    const setTrunc = await page.evaluate(() => ({
+      line: document.querySelector('[data-testid="settings-snap-status"]')?.textContent ?? null,
+      status: document.querySelector('[data-testid="settings-snap-status"]')?.getAttribute('data-status') ?? null,
+      detail: document.querySelector('[data-testid="settings-snap-truncation"]')?.textContent ?? null,
+    }))
+    await page.locator('[data-testid="settings-modal"] button[aria-label="닫기"]').click()
+    await page.waitForSelector('[data-testid="settings-modal"]', { state: 'detached' })
+    check(
+      'v2.9 설정 창 truncated 상세: "v2.9 · 스냅 상한 초과(일부 생략) …" · 생략 사유 "블록 기하 상한" 노출',
+      setTrunc.status === 'truncated' && /^v2\.9 · 스냅 상한 초과\(일부 생략\)/.test(setTrunc.line ?? '') && /생략 사유: 블록 기하 상한/.test(setTrunc.detail ?? ''),
+      JSON.stringify(setTrunc)
+    )
+
+    // (D-2) 예외 방어: 빌드가 던져도 조용히 null 로 남지 않고 error 상태 + 1줄 표시
+    const errRes = await page.evaluate(() => window.__ttakdomyeon.debugSnapBuild({ debugFail: '메모리 부족(테스트)' }))
+    await page.waitForFunction(() => document.querySelector('[data-testid="snap-status-line"]')?.getAttribute('data-status') === 'error', null, { timeout: 5000 })
+    const errDom = await page.evaluate(() => {
+      const el = document.querySelector('[data-testid="snap-status-line"]')
+      return { text: el?.textContent ?? null, status: el?.getAttribute('data-status') ?? null, idx: window.__ttakdomyeon.getIndexState(), state: window.__ttakdomyeon.getSnapState() }
+    })
+    check(
+      'v2.9 예외 방어: buildSnapIndexFromDxf 예외 → state=error · 오류 메시지·스택 요약 기록 · DOM "v2.9 · 스냅 빌드 실패: 메모리 부족(테스트)" · data-status=error · snap=false',
+      errRes.ok === false &&
+        errRes.state.status === 'error' &&
+        errRes.state.error === '메모리 부족(테스트)' &&
+        typeof errRes.state.errorDetail === 'string' &&
+        errRes.state.errorDetail.length > 0 &&
+        errDom.status === 'error' &&
+        errDom.text === 'v2.9 · 스냅 빌드 실패: 메모리 부족(테스트)' &&
+        errDom.idx.snap === false,
+      JSON.stringify({ state: errRes.state.status, error: errRes.state.error, detail: (errRes.state.errorDetail ?? '').slice(0, 80), dom: errDom.text })
+    )
+    await page.locator('[data-testid="header-settings"]').click()
+    await page.waitForSelector('[data-testid="settings-modal"]')
+    const setErr = await page.evaluate(() => ({
+      line: document.querySelector('[data-testid="settings-snap-status"]')?.textContent ?? null,
+      detail: document.querySelector('[data-testid="settings-snap-error-detail"]')?.textContent ?? null,
+    }))
+    await page.locator('[data-testid="settings-modal"] button[aria-label="닫기"]').click()
+    await page.waitForSelector('[data-testid="settings-modal"]', { state: 'detached' })
+    check(
+      'v2.9 설정 창 error 상세: 실패 1줄 + 스택 요약 노출',
+      setErr.line === 'v2.9 · 스냅 빌드 실패: 메모리 부족(테스트)' && typeof setErr.detail === 'string' && setErr.detail.length > 0,
+      JSON.stringify(setErr)
+    )
+
+    // (D-3) 정상 재빌드로 복구
+    const restore = await page.evaluate(() => window.__ttakdomyeon.debugSnapBuild())
+    await page.waitForFunction(() => document.querySelector('[data-testid="snap-status-line"]')?.getAttribute('data-status') === 'ready', null, { timeout: 5000 })
+    const restoreDom = await page.locator('[data-testid="snap-status-line"]').innerText()
+    check(
+      'v2.9 스냅 빌드 복구: 다시 빌드 → ready · 점 98 · 선 21 · 원 7 · 상태 1줄 복귀',
+      restore.ok === true && restore.state.status === 'ready' && restore.state.points === 98 && restore.state.segs === 21 && restore.state.arcs === 7 && restoreDom === 'v2.9 · 스냅 준비됨 · 점 98 · 선 21 · 원 7',
+      JSON.stringify({ status: restore.state.status, p: restore.state.points, dom: restoreDom })
+    )
+
+    // ---- (E) 측정 라벨 겹침 방지: 짧은 가로·세로·자유점·화면 하단 경계 ----
+    const readLabelBoxes = () =>
+      page.evaluate(() => {
+        const box = (sel) => {
+          const el = document.querySelector(sel)
+          if (!el) return null
+          const r = el.getBoundingClientRect()
+          return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height, text: (el.textContent || '').trim() }
+        }
+        const host = document.querySelector('[data-testid="viewer-host"]').getBoundingClientRect()
+        return {
+          pending: box('[data-testid="measure-pending-label"]'),
+          live: box('[data-testid="measure-live-label"]'),
+          host: { left: host.left, top: host.top, right: host.right, bottom: host.bottom },
+        }
+      })
+    const overlaps = (a, b) => !!a && !!b && !(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top)
+    const inHost = (b, host) => !!b && b.left >= host.left - 1 && b.right <= host.right + 1 && b.top >= host.top - 1 && b.bottom <= host.bottom + 1
+    const labelGeom = async (cx, cy, width) => {
+      await setWorldView(page, cx, cy, width)
+      return page.evaluate(() => {
+        const v = window.__ttakdomyeon.getViewer()
+        const o = v.GetOrigin()
+        const rect = v.GetCanvas().getBoundingClientRect()
+        const s0 = v.CanvasToSceneCoord(0, 0)
+        const s1 = v.CanvasToSceneCoord(1, 1)
+        const P = (x, y) => {
+          const c = v.SceneToCanvasCoord(x - o.x, y - o.y)
+          return { x: rect.left + c.x, y: rect.top + c.y }
+        }
+        return { upp: Math.max(Math.abs(s1.x - s0.x), Math.abs(s1.y - s0.y)), P: null, pBolt: P(5000, 2000), pBoltR: P(5400, 2000), pBoltT: P(5000, 2400), pFree: P(5300, 2300), pFree2: P(5430, 2340) }
+      })
+    }
+    const runLabelScenario = async (p1, p2) => {
+      const clearBtn = page.locator('[data-testid="measure-clear"]')
+      if (await clearBtn.isEnabled()) {
+        await clearBtn.click()
+        await page.waitForTimeout(120)
+      }
+      await page.mouse.click(p1.x, p1.y)
+      await page.waitForTimeout(180)
+      await page.mouse.move(p2.x, p2.y)
+      await page.mouse.down()
+      await page.waitForTimeout(260)
+      const boxes = await readLabelBoxes()
+      return boxes
+    }
+    // (E-1) 짧은 가로 (400 mm ≈ 102 px)
+    let g29 = await labelGeom(5000, 2000, 5000)
+    let b1 = await runLabelScenario(g29.pBolt, g29.pBoltR)
+    const b1pendingBelowOrLeft = !!b1.pending && (b1.pending.top >= g29.pBolt.y - 1 || b1.pending.right <= g29.pBolt.x + 1)
+    check(
+      'v2.9 라벨 비겹침 — 짧은 가로(400.0 mm) 측정: "1점 · …" 라벨(시작점 아래/왼쪽)과 "400.0 mm" 길이 라벨 바운딩 박스가 분리',
+      b1.pending && b1.live && !overlaps(b1.pending, b1.live) && /^1점 · /.test(b1.pending.text) && b1.live.text === '400.0 mm' && b1pendingBelowOrLeft && inHost(b1.pending, b1.host) && inHost(b1.live, b1.host),
+      JSON.stringify({ pending: b1.pending, live: b1.live, pt: g29.pBolt })
+    )
+    await page.screenshot({ path: path.join(DL, 'ttakdomyeon-v29-label-no-overlap.png') })
+    await page.mouse.up()
+    await page.waitForTimeout(150)
+
+    // (E-2) 짧은 세로 (400 mm)
+    g29 = await labelGeom(5000, 2000, 5000)
+    const b2 = await runLabelScenario(g29.pBolt, g29.pBoltT)
+    check(
+      'v2.9 라벨 비겹침 — 짧은 세로(400.0 mm) 측정: 1점 라벨과 길이 라벨 바운딩 박스 분리 · 화면 안',
+      b2.pending && b2.live && !overlaps(b2.pending, b2.live) && /^1점 · /.test(b2.pending.text) && b2.live.text === '400.0 mm' && inHost(b2.pending, b2.host) && inHost(b2.live, b2.host),
+      JSON.stringify({ pending: b2.pending, live: b2.live })
+    )
+    await page.mouse.up()
+    await page.waitForTimeout(150)
+
+    // (E-3) 아주 짧은 자유점-자유점 (약 136 mm ≈ 35 px) — "1점 · 자유점"과 길이 라벨이 정면으로 겹치던 경우
+    g29 = await labelGeom(5000, 2000, 5000)
+    const b3 = await runLabelScenario(g29.pFree, g29.pFree2)
+    check(
+      'v2.9 라벨 비겹침 — 아주 짧은 자유점 측정(136.0 mm ≈ 35 px): "1점 · 자유점" 라벨과 "136.0 mm" 라벨 바운딩 박스 분리',
+      b3.pending && b3.live && !overlaps(b3.pending, b3.live) && b3.pending.text === '1점 · 자유점' && b3.live.text === '136.0 mm' && inHost(b3.pending, b3.host) && inHost(b3.live, b3.host),
+      JSON.stringify({ pending: b3.pending, live: b3.live })
+    )
+    await page.mouse.up()
+    await page.waitForTimeout(150)
+
+    // (E-4) 화면 하단 경계 가까이: 라벨이 화면 밖으로 나가지 않고 서로 겹치지 않음
+    g29 = await labelGeom(5000, 1400, 3000)
+    const b4 = await runLabelScenario(g29.pBolt, g29.pBoltR)
+    check(
+      'v2.9 라벨 비겹침 — 화면 하단 경계: 라벨 두 개 모두 화면 안으로 클램프되고 서로 겹치지 않음',
+      b4.pending && b4.live && !overlaps(b4.pending, b4.live) && inHost(b4.pending, b4.host) && inHost(b4.live, b4.host) && b4.live.text === '400.0 mm',
+      JSON.stringify({ pending: b4.pending, live: b4.live, host: b4.host })
+    )
+    await page.mouse.up()
+    await page.waitForTimeout(150)
+
+    // ---- (F) OCS 미러 블록 스냅 UI(초록 ○ + 라벨 "중심") + 상태 1줄 캡처 ----
+    await page.locator('[data-testid="measure-clear"]').click()
+    await page.waitForTimeout(120)
+    g29 = await labelGeom(14500, 4250, 3000)
+    const pCenter = await page.evaluate(() => {
+      const v = window.__ttakdomyeon.getViewer()
+      const o = v.GetOrigin()
+      const rect = v.GetCanvas().getBoundingClientRect()
+      const c = v.SceneToCanvasCoord(14500 - o.x, 4250 - o.y)
+      return { x: rect.left + c.x, y: rect.top + c.y }
+    })
+    await page.mouse.move(pCenter.x, pCenter.y)
+    await page.mouse.down()
+    await page.waitForTimeout(280)
+    const ocsUI = await page.evaluate(() => {
+      const mk = document.querySelector('[data-testid="live-snap-marker"]')
+      const lb = document.querySelector('[data-testid="live-snap-label"]')
+      const lp = document.querySelector('[data-testid="measure-loupe"]')
+      const sl = document.querySelector('[data-testid="snap-status-line"]')
+      return {
+        snap: mk?.dataset.snap ?? null,
+        hasCircle: !!mk?.querySelector('circle'),
+        label: lb?.textContent?.trim() ?? null,
+        loupeSnap: lp?.dataset.snap ?? null,
+        loupeLabel: lp?.dataset.snapLabel ?? '',
+        statusLine: sl?.textContent ?? null,
+        statusState: sl?.getAttribute('data-status') ?? null,
+      }
+    })
+    await page.screenshot({ path: path.join(DL, 'ttakdomyeon-v29-status-bar.png') })
+    check(
+      'v2.9 OCS 미러 블록 UI: 210=(0,0,-1) B_TEE 원 중심 (14500,4250) 스냅 — 초록 ○ 마커 · 라벨 "중심" · 루페 data-snap=center/label=중심 · 상태 1줄 "v2.9 · 스냅 준비됨 · …"',
+      ocsUI.snap === 'center' && ocsUI.hasCircle && ocsUI.label === '중심' && ocsUI.loupeSnap === 'center' && ocsUI.loupeLabel === '중심' && ocsUI.statusState === 'ready' && /^v2\.9 · 스냅 준비됨 · 점 98 · 선 21 · 원 7$/.test(ocsUI.statusLine ?? ''),
+      JSON.stringify(ocsUI)
+    )
+    await page.mouse.up()
+    await page.waitForTimeout(200)
+    const centerPending = await page.evaluate(() => window.__ttakdomyeon.getMeasureState().pending)
+    check('v2.9 OCS 미러 블록 pointerup 확정: 첫 점 = 중심 (14500,4250) kind center', isHit(centerPending, 14500, 4250, 'center'), JSON.stringify(centerPending))
+
+    await ctx.close()
+  }
+
+  // ---- (G) v29-large-origin.dxf : 큰 원점(1,500,000 / 2,300,000)에서 GetOrigin 보정·OCS·렌더 씬 교차 검증 ----
+  {
+    const OX = 1500000
+    const OY = 2300000
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 })
+    const page = await ctx.newPage()
+    wire(page, bucket, 'v29-large-origin')
+    await page.goto(BASE, { waitUntil: 'load' })
+    await page.waitForSelector('[data-testid="empty-state"]', { timeout: 20000 })
+    await page.locator('[data-testid="file-input"]').setInputFiles(path.join(FIX, 'v29-large-origin.dxf'))
+    await waitLoaded(page)
+
+    const metaL = await page.evaluate(() => window.__ttakdomyeon.getMeta())
+    check(
+      'v2.9 큰 원점 픽스처 로드: 엔티티 5 · 문자 1 · 경고 없음 · bounds ≈ (1502000..1514000, 2302700..2306000)',
+      metaL &&
+        metaL.fileName === 'v29-large-origin.dxf' &&
+        metaL.entityCount === 5 &&
+        metaL.textCount === 1 &&
+        (metaL.warnings?.length ?? 0) === 0 &&
+        metaL.bounds &&
+        near(metaL.bounds.minX, OX + 2000, 2) &&
+        near(metaL.bounds.maxX, OX + 14000, 2) &&
+        near(metaL.bounds.minY, OY + 2700, 2) &&
+        near(metaL.bounds.maxY, OY + 6000, 2),
+      JSON.stringify({ ent: metaL?.entityCount, txt: metaL?.textCount, warn: metaL?.warnings, bounds: metaL?.bounds })
+    )
+
+    await page.locator('[data-testid="btn-measure"]').click()
+    await page.waitForSelector('[data-testid="measure-panel"]')
+    await page.waitForFunction(() => window.__ttakdomyeon.getIndexState().snap === true, null, { timeout: 60000 })
+    await page.waitForFunction(() => document.querySelector('[data-testid="snap-status-line"]')?.getAttribute('data-status') === 'ready', null, { timeout: 5000 })
+    await page.waitForTimeout(150)
+    const stL = await page.evaluate(() => window.__ttakdomyeon.getSnapState())
+    check(
+      'v2.9 큰 원점 스냅 상태 1줄: "v2.9 · 스냅 준비됨 · 점 48 · 선 15 · 원 2" · truncated=false',
+      stL.status === 'ready' && stL.points === 48 && stL.segs === 15 && stL.arcs === 2 && (await page.locator('[data-testid="snap-status-line"]').innerText()) === 'v2.9 · 스냅 준비됨 · 점 48 · 선 15 · 원 2',
+      JSON.stringify({ status: stL.status, points: stL.points, segs: stL.segs, arcs: stL.arcs })
+    )
+
+    const originL = await page.evaluate(() => {
+      const v = window.__ttakdomyeon.getViewer()
+      const o = v.GetOrigin()
+      const b = v.GetBounds()
+      return { origin: { x: o.x, y: o.y }, bounds: b }
+    })
+    check(
+      'v2.9 큰 원점 GetOrigin 보정: 원점이 큰 월드 좌표(1504700, 2302700)이고 GetBounds 도 월드 좌표(1502000..1514000, 2302700..2306000)',
+      near(originL.origin.x, OX + 4700, 2) &&
+        near(originL.origin.y, OY + 2700, 2) &&
+        originL.origin.x > 1000000 &&
+        near(originL.bounds.minX, OX + 2000, 2) &&
+        near(originL.bounds.maxX, OX + 14000, 2) &&
+        near(originL.bounds.minY, OY + 2700, 2) &&
+        near(originL.bounds.maxY, OY + 6000, 2),
+      JSON.stringify(originL)
+    )
+
+    const lcases = [
+      ['nCenter', OX + 5000 + 4, OY + 3000 + 4, 20],
+      ['nEnd', OX + 4700, OY + 3000, 8],
+      ['nEnd2', OX + 5300, OY + 3000, 8],
+      ['mCenter', OX + 9000 + 4, OY + 3000 + 4, 20],
+      ['mEnd', OX + 9300, OY + 3000, 8],
+      ['mEnd2', OX + 8700, OY + 3000, 8],
+      ['lwEnd', OX + 14000, OY + 6000, 8],
+      ['lwMid', OX + 13000, OY + 5000, 8],
+      ['lineMid', OX + 4000, OY + 6000, 8],
+    ]
+    const snapL = Object.fromEntries(
+      await page.evaluate((cases) => cases.map(([n, x, y, t]) => [n, window.__ttakdomyeon.snapAtWorld(x, y, t)]), lcases)
+    )
+    check(
+      'v2.9 큰 원점 스냅 좌표: 일반 블록 (1505000,2303000)·끝 (1504700/1505300,2303000) · OCS 미러 블록 (1509000,2303000)·끝 (1509300/1508700,2303000) · OCS LWPOLYLINE 끝 (1514000,2306000)·중간 (1513000,2305000)',
+      isHit(snapL.nCenter, OX + 5000, OY + 3000) &&
+        snapL.nCenter.kind !== 'free' &&
+        isHit(snapL.nEnd, OX + 4700, OY + 3000, 'end') &&
+        isHit(snapL.nEnd2, OX + 5300, OY + 3000, 'end') &&
+        isHit(snapL.mCenter, OX + 9000, OY + 3000) &&
+        snapL.mCenter.kind !== 'free' &&
+        isHit(snapL.mEnd, OX + 9300, OY + 3000, 'end') &&
+        isHit(snapL.mEnd2, OX + 8700, OY + 3000, 'end') &&
+        isHit(snapL.lwEnd, OX + 14000, OY + 6000, 'end') &&
+        isHit(snapL.lwMid, OX + 13000, OY + 5000, 'mid') &&
+        isHit(snapL.lineMid, OX + 4000, OY + 6000, 'mid'),
+      JSON.stringify(snapL)
+    )
+
+    const sceneL = await page.evaluate(() => {
+      const v = window.__ttakdomyeon.getViewer()
+      const o = v.GetOrigin()
+      const pts = []
+      v.GetScene().children.forEach((obj) => {
+        const ln = obj._dxfViewerLayer?.name
+        const geo = obj.geometry
+        const pos = geo?.attributes?.position
+        if (!ln || !pos) return
+        const arr = pos.array
+        const size = pos.itemSize
+        const t0 = geo.attributes.instanceTransform0
+        if (t0) {
+          const t1 = geo.attributes.instanceTransform1
+          for (let k = 0; k < t0.count; k++) {
+            const a = t0.getX(k), b = t0.getY(k), tx = t0.getZ(k)
+            const c = t1.getX(k), d = t1.getY(k), ty = t1.getZ(k)
+            for (let i = 0; i < pos.count; i++) {
+              const x = arr[i * size], y = arr[i * size + 1]
+              pts.push([ln, a * x + b * y + tx + o.x, c * x + d * y + ty + o.y])
+            }
+          }
+        } else {
+          for (let i = 0; i < pos.count; i++) pts.push([ln, arr[i * size] + o.x, arr[i * size + 1] + o.y])
+        }
+      })
+      return { pts }
+    })
+    const sceneHasL = (layer, x, y, tol = 1.0) => sceneL.pts.some((p) => p[0] === layer && Math.abs(p[1] - x) <= tol && Math.abs(p[2] - y) <= tol)
+    check(
+      'v2.9 큰 원점 렌더 씬 교차 검증: dxf-viewer 가 그린 정점(장면좌표+GetOrigin)이 SnapIndex 월드 좌표와 일치 — 일반 블록 (1505300,2303000)·(1504700,2303000), OCS 미러 블록 (1509300,2303000)·(1508700,2303000)·(1509000,2303300), OCS LWPOLYLINE (1514000,2306000), LINE (1506000,2306000)',
+      sceneHasL('V29L-BLK', OX + 5300, OY + 3000) &&
+        sceneHasL('V29L-BLK', OX + 4700, OY + 3000) &&
+        sceneHasL('V29L-BLK', OX + 9300, OY + 3000) &&
+        sceneHasL('V29L-BLK', OX + 8700, OY + 3000) &&
+        sceneHasL('V29L-BLK', OX + 9000, OY + 3300) &&
+        sceneHasL('V29L-MAIN', OX + 14000, OY + 6000) &&
+        sceneHasL('V29L-MAIN', OX + 6000, OY + 6000) &&
+        sceneHasL('V29L-MAIN', OX + 12000, OY + 5000),
+      JSON.stringify({ n: sceneL.pts.length, layers: [...new Set(sceneL.pts.map((p) => p[0]))] })
+    )
+
+    await ctx.close()
+  }
+}
+
+// ===========================================================================
 // 5) 전체 세션 실측: 외부 네트워크 요청 0 · POST/PUT 0 · 콘솔/페이지 에러 0
 // ===========================================================================
 {

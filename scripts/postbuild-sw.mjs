@@ -33,8 +33,13 @@ const all = walk(dist)
 
 const stamp = new Date().toISOString().replace(/[-:.TZ]/g, '').slice(0, 12)
 const cacheName = `ttakdomyeon-${stamp}`
+// src/config.ts 의 APP_RELEASE (예: v2.9) 를 sw.js 에도 박아 둔다 (진단·라이브 대조용)
+const configSrc = fs.readFileSync(path.join(root, 'src', 'config.ts'), 'utf8')
+const releaseMatch = configSrc.match(/APP_RELEASE\s*=\s*'([^']+)'/)
+const release = releaseMatch ? releaseMatch[1] : 'v?'
 
-const sw = `/* 딱도면 Service Worker — ${stamp} 자동 생성 (scripts/postbuild-sw.mjs) */
+const sw = `/* 딱도면 Service Worker — ${release} · ${stamp} 자동 생성 (scripts/postbuild-sw.mjs) */
+const RELEASE = ${JSON.stringify(release)}
 const CACHE = ${JSON.stringify(cacheName)}
 const PRECACHE = [
 ${all.map((p) => `  ${JSON.stringify(p)},`).join('\n')}
@@ -104,4 +109,4 @@ self.addEventListener('fetch', (event) => {
 
 fs.writeFileSync(path.join(dist, 'sw.js'), sw, 'utf8')
 const totalBytes = all.reduce((sum, p) => sum + fs.statSync(path.join(dist, p)).size, 0)
-console.log(`[postbuild-sw] dist/sw.js 생성 — ${all.length}개 파일 프리캐시 (${(totalBytes / 1024 / 1024).toFixed(1)} MB), cache=${cacheName}`)
+console.log(`[postbuild-sw] dist/sw.js 생성 — ${release} · ${all.length}개 파일 프리캐시 (${(totalBytes / 1024 / 1024).toFixed(1)} MB), cache=${cacheName}`)

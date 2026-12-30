@@ -65,6 +65,64 @@ function SnapMarker({ x, y, kind, testId, className = '' }: { x: number; y: numb
   )
 }
 
+/** v2.9 측정 라벨 배치 — 바운딩 박스가 서로 겹치지 않게 후보 위치를 골라 화면 안으로 자른다 */
+interface LabelBox {
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+const LABEL_GAP = 4
+
+function boxesOverlap(a: LabelBox, b: LabelBox, pad = LABEL_GAP): boolean {
+  return !(a.x + a.w + pad <= b.x || b.x + b.w + pad <= a.x || a.y + a.h + pad <= b.y || b.y + b.h + pad <= a.y)
+}
+
+function boxOverlapArea(a: LabelBox, b: LabelBox): number {
+  const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)
+  const h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y)
+  return w > 0 && h > 0 ? w * h : 0
+}
+
+function clampLabel(box: LabelBox, viewW: number, viewH: number): LabelBox {
+  let x = box.x
+  let y = box.y
+  if (viewW > 0) x = Math.max(4, Math.min(Math.max(4, viewW - box.w - 4), x))
+  if (viewH > 0) y = Math.max(4, Math.min(Math.max(4, viewH - box.h - 4), y))
+  return { x, y, w: box.w, h: box.h }
+}
+
+function fitsViewport(box: LabelBox, viewW: number, viewH: number): boolean {
+  if (viewW > 0 && (box.x < 4 || box.x + box.w > viewW - 4)) return false
+  if (viewH > 0 && (box.y < 4 || box.y + box.h > viewH - 4)) return false
+  return true
+}
+
+/** 화면 안에 다 들어가는 후보를 앞으로 (같은 순서 유지) */
+function preferOnScreen(cands: LabelBox[], viewW: number, viewH: number): LabelBox[] {
+  const fit = cands.filter((c) => fitsViewport(c, viewW, viewH))
+  const rest = cands.filter((c) => !fitsViewport(c, viewW, viewH))
+  return fit.concat(rest)
+}
+
+/** 이미 놓은 라벨(placed)과 겹치지 않는 첫 후보를 고른다 — 다 겹치면 겹침 면적이 가장 작은 후보 */
+function pickLabelBox(cands: LabelBox[], placed: LabelBox[], viewW: number, viewH: number): LabelBox {
+  let best: LabelBox | null = null
+  let bestArea = Infinity
+  for (const cand of cands) {
+    const box = clampLabel(cand, viewW, viewH)
+    let area = 0
+    for (const p of placed) if (boxesOverlap(box, p)) area += boxOverlapArea(box, p) + 1
+    if (area === 0) return box
+    if (area < bestArea) {
+      bestArea = area
+      best = box
+    }
+  }
+  return best ?? clampLabel(cands[0], viewW, viewH)
+}
+
 export function ViewerStage(props: ViewerStageProps) {
   const { containerRef, viewerRef, viewerReady } = props
   const [, setViewTick] = useState(0)
@@ -403,20 +461,65 @@ export function ViewerStage(props: ViewerStageProps) {
   const pendingPos = props.pending ? toCanvas(props.pending) : null
   const highlightPos = props.highlight ? toCanvas(props.highlight) : null
   const livePos = live ? toCanvas(live.b) : null
-  let liveLabel: { x: number; y: number; w: number; h: number; text: string } | null = null
+
+  // ---- v2.9 라벨 겹침 방지 배치 ----
+  //  1) 시작점 라벨 `1점 · ~` 는 시작점 아래/왼쪽 → 이후 놓는 길이 라벨들이 이 박스를 피해 간다
+  //  2) 길이 라벨은 측정선 중앙 위 → 겹치면 아래·양끝·좌우 순으로 자리를 바꾼다
+  const placedLabels: LabelBox[] = []
+  let pendingLabel: (LabelBox & { text: string }) | null = null
+  if (props.pending && pendingPos) {
+    const text = `1점 · ${snapKindLabel(props.pending.snap)}`
+    const w = Math.max(62, Math.round(text.length * 11.5 + 18))
+    const h = 20
+    const px = pendingPos.x
+    const py = pendingPos.y
+    const cands: LabelBox[] = [
+      { x: px - w + 8, y: py + 16, w, h }, // 시작점 아래(왼쪽으로 붙임)
+      { x: px - w - 14, y: py - h / 2, w, h }, // 시작점 왼쪽
+      { x: px - w / 2, y: py - h - 16, w, h }, // 시작점 위
+      { x: px + 14, y: py - h / 2, w, h }, // 시작점 오른쪽
+    ]
+    const box = pickLabelBox(preferOnScreen(cands, viewW, viewH), placedLabels, viewW, viewH)
+    placedLabels.push(box)
+    pendingLabel = { ...box, text }
+  }
+
+  const lineLabels: { key: string; box: LabelBox }[] = []
+  for (const l of lines) {
+    const w = Math.max(54, Math.round(l.label.length * 7.2 + 14))
+    const h = 22
+    const mx = l.mid.x
+    const my = l.mid.y
+    const cands: LabelBox[] = [
+      { x: mx - w / 2, y: my - h - 10, w, h }, // 측정선 중앙 위
+      { x: mx - w / 2, y: my + 10, w, h }, // 아래
+      { x: mx + 14, y: my - h / 2, w, h }, // 오른쪽
+      { x: mx - w - 14, y: my - h / 2, w, h }, // 왼쪽
+    ]
+    const box = pickLabelBox(preferOnScreen(cands, viewW, viewH), placedLabels, viewW, viewH)
+    placedLabels.push(box)
+    lineLabels.push({ key: l.key, box })
+  }
+
+  let liveLabel: (LabelBox & { text: string }) | null = null
   if (live && pendingPos && livePos) {
     const met = measureMetrics(props.pending as MeasurePoint, live.b)
     const text = formatDistance(met.length * unitInfo.factor, props.unit)
-    const w = Math.max(64, text.length * 8.4 + 16)
+    const w = Math.max(64, Math.round(text.length * 8.4 + 16))
     const h = 24
     const mx = (pendingPos.x + livePos.x) / 2
     const my = (pendingPos.y + livePos.y) / 2
-    let ly = my - h - 12
-    if (ly < 8) ly = my + 12
-    if (viewH > 0 && ly + h > viewH - 8) ly = Math.max(8, my - h - 12)
-    let lx = mx - w / 2
-    if (viewW > 0) lx = Math.max(4, Math.min(viewW - w - 4, lx))
-    liveLabel = { x: lx, y: ly, w, h, text }
+    const cands: LabelBox[] = [
+      { x: mx - w / 2, y: my - h - 12, w, h }, // 측정선 중앙 위 (기본)
+      { x: mx - w / 2, y: my + 12, w, h }, // 중앙 아래 (반대편)
+      { x: livePos.x - w / 2, y: livePos.y - h - 14, w, h }, // 현재 점 위
+      { x: livePos.x - w / 2, y: livePos.y + 14, w, h }, // 현재 점 아래
+      { x: mx + 14, y: my - h / 2, w, h }, // 중앙 오른쪽
+      { x: mx - w - 14, y: my - h / 2, w, h }, // 중앙 왼쪽
+    ]
+    const box = pickLabelBox(preferOnScreen(cands, viewW, viewH), placedLabels, viewW, viewH)
+    placedLabels.push(box)
+    liveLabel = { ...box, text }
   }
   const boxStyle: CSSProperties =
     loupeCorner === 'top-left'
@@ -439,18 +542,16 @@ export function ViewerStage(props: ViewerStageProps) {
           </g>
         )}
 
-        {lines.map((l) => {
-          const labelW = Math.max(54, l.label.length * 7.2 + 14)
-          const labelH = 22
-          let ly = l.mid.y - labelH - 10
-          if (ly < 4) ly = l.mid.y + 10
-          if (ly + labelH > viewH - 4 && viewH > 0) ly = Math.max(4, l.mid.y - labelH - 10)
-          let lx = l.mid.x - labelW / 2
-          if (viewW > 0) lx = Math.max(4, Math.min(viewW - labelW - 4, lx))
+        {lines.map((l, idx) => {
+          const lb = lineLabels[idx]?.box
+          const labelW = lb ? lb.w : Math.max(54, Math.round(l.label.length * 7.2 + 14))
+          const labelH = lb ? lb.h : 22
+          const lx = lb ? lb.x : l.mid.x - labelW / 2
+          const ly = lb ? lb.y : l.mid.y - labelH - 10
           return (
             <g key={l.key} className="ov-measure">
               <line x1={l.a.x} y1={l.a.y} x2={l.b.x} y2={l.b.y} />
-              <g className="ov-label" transform={`translate(${lx.toFixed(1)}, ${ly.toFixed(1)})`}>
+              <g className="ov-label" data-testid="measure-line-label" transform={`translate(${lx.toFixed(1)}, ${ly.toFixed(1)})`}>
                 <rect width={labelW} height={labelH} rx="6" />
                 <text x={labelW / 2} y="15" textAnchor="middle">
                   {l.label}
@@ -495,15 +596,19 @@ export function ViewerStage(props: ViewerStageProps) {
           </g>
         )}
 
-        {props.pending && pendingPos && (
+        {props.pending && pendingPos && pendingLabel && (
           <g transform={`translate(${pendingPos.x.toFixed(1)}, ${pendingPos.y.toFixed(1)})`} className="ov-point is-pending">
             <circle r="13" className="ov-pulse" />
             <circle r="5.5" className="ov-fill" />
             <circle r="10" className="ov-ring" />
-            <g className="ov-label" transform="translate(14, -28)">
-              <rect width={Math.max(46, snapKindLabel(props.pending.snap).length * 12 + 14)} height="20" rx="5" />
-              <text x="26" y="14" textAnchor="middle">
-                1점 · {snapKindLabel(props.pending.snap)}
+            <g
+              className="ov-label ov-label-pending"
+              data-testid="measure-pending-label"
+              transform={`translate(${(pendingLabel.x - pendingPos.x).toFixed(1)}, ${(pendingLabel.y - pendingPos.y).toFixed(1)})`}
+            >
+              <rect width={pendingLabel.w} height={pendingLabel.h} rx="5" />
+              <text x={pendingLabel.w / 2} y="14" textAnchor="middle">
+                {pendingLabel.text}
               </text>
             </g>
           </g>

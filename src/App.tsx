@@ -2,11 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
 import type { DxfViewer } from 'dxf-viewer'
 import { assetUrl, FONT_PATHS, SAMPLE_DXF_PATH, TTAKGONGSU_STORE_URL } from './config'
-import type { DrawingMeta, LayerInfo, LiveState, Measurement, MeasurePoint, Point2, SnapIndex, TextHit, TextIndex, Theme, Unit } from './types'
+import type { DrawingMeta, LayerInfo, LiveState, Measurement, MeasurePoint, Point2, SnapIndex, SnapStatusInfo, TextHit, TextIndex, Theme, Unit } from './types'
 import { setViewerPixelRatio, useDxfViewer } from './lib/useDxfViewer'
 import { convertDwgToDxf, createDxfWorker, drawingUnitToMm } from './lib/dwg'
 import { findAuxSnap, findNearestSnap, measureMetrics, resolveMeasurePoint, SNAP_RADIUS_PX } from './lib/snap'
-import { buildSnapIndexFromDxf, buildTextIndexFromDxf, readDxfHeaderQuick } from './lib/dxfScan'
+import { buildSnapIndexFromDxf, buildTextIndexFromDxf, readDxfHeaderQuick, type SnapLimits } from './lib/dxfScan'
+import { formatSnapStatusLine, IDLE_SNAP_STATUS } from './lib/snapStatus'
 import { detectDxfEncoding, looksLikeAsciiDxf, looksLikeDwg } from './lib/encoding'
 import {
   VAULT_LIMITS,
@@ -109,6 +110,9 @@ export function App() {
   const [textIndexState, setTextIndexState] = useState<'idle' | 'loading' | 'ready'>('idle')
   const [textProgress, setTextProgress] = useState(0)
   const [snapProgress, setSnapProgress] = useState<number | null>(null)
+  /** v2.9: 스냅 인덱스 빌드 상태 (idle/building/ready/truncated/error + 통계) */
+  const [snapState, setSnapState] = useState<SnapStatusInfo>(IDLE_SNAP_STATUS)
+  const snapStateRef = useRef<SnapStatusInfo>(IDLE_SNAP_STATUS)
   const [drawer, setDrawer] = useState<'layers' | 'search' | 'vault' | null>(null)
 
   // ---- 보관함(기기 내부 IndexedDB 전용) 상태 ----
@@ -201,34 +205,94 @@ export function App() {
   // ---------------------------------------------------------------------------
   // 스냅·문자 인덱스 — 처음 필요할 때만 만든다 (열 때 수십만 엔티티를 훑지 않는다)
   // ---------------------------------------------------------------------------
-  const ensureSnapIndex = useCallback(async (): Promise<SnapIndex | null> => {
-    if (snapRef.current) return snapRef.current
-    if (snapBuildingRef.current) return snapBuildingRef.current
-    const src = dxfSourceRef.current
-    if (!src) return null
-    const token = scanTokenRef.current
-    setSnapProgress(0)
-    const p = (async () => {
+  const updateSnapState = useCallback((next: SnapStatusInfo) => {
+    snapStateRef.current = next
+    setSnapState(next)
+  }, [])
+
+  /**
+   * v2.9: 스냅 인덱스 빌드 실행 — 예외를 반드시 붙잡아 상태(error)로 남기고,
+   * 결과가 상한에 걸렸으면 truncated 상태·통계를 표시한다. snapRef 가 조용히 null 로 남지 않는다.
+   */
+  const runSnapBuild = useCallback(
+    async (buildOpts?: { limits?: SnapLimits; debugFail?: string }): Promise<SnapIndex | null> => {
+      const src = dxfSourceRef.current
+      if (!src) return null
+      const token = scanTokenRef.current
+      updateSnapState({ status: 'building', progress: 0, error: null, errorDetail: null, stats: null, points: null, segs: null, arcs: null })
+      setSnapProgress(0)
       try {
         const snap = await buildSnapIndexFromDxf(src.bytes, src.encoding, {
           onProgress: (f) => {
-            if (scanTokenRef.current === token) setSnapProgress(f)
+            if (scanTokenRef.current !== token) return
+            setSnapProgress(f)
+            const prev = snapStateRef.current
+            if (prev.status === 'building') {
+              const next: SnapStatusInfo = { ...prev, progress: f }
+              snapStateRef.current = next
+              setSnapState(next)
+            }
           },
           isCancelled: () => scanTokenRef.current !== token,
+          limits: buildOpts?.limits,
+          debugFail: buildOpts?.debugFail,
         })
         if (scanTokenRef.current !== token) return null
         snapRef.current = snap
+        updateSnapState({
+          status: snap.truncated ? 'truncated' : 'ready',
+          progress: null,
+          error: null,
+          errorDetail: null,
+          stats: snap.stats,
+          points: snap.xs.length,
+          segs: snap.segLayer.length,
+          arcs: snap.arcLayer.length,
+        })
         return snap
+      } catch (err) {
+        if (scanTokenRef.current !== token) return null
+        const message = err instanceof Error ? err.message : String(err ?? '')
+        const detail =
+          err instanceof Error && err.stack
+            ? err.stack
+                .split('\n')
+                .slice(0, 3)
+                .map((s) => s.trim())
+                .join(' | ')
+            : null
+        console.warn('[딱도면] 스냅 인덱스 생성 실패:', err)
+        snapRef.current = null
+        updateSnapState({
+          status: 'error',
+          progress: null,
+          error: message || '알 수 없는 오류',
+          errorDetail: detail,
+          stats: null,
+          points: null,
+          segs: null,
+          arcs: null,
+        })
+        return null
       } finally {
-        if (scanTokenRef.current === token) {
-          setSnapProgress(null)
-          snapBuildingRef.current = null
-        }
+        if (scanTokenRef.current === token) setSnapProgress(null)
       }
-    })()
+    },
+    [updateSnapState]
+  )
+
+  const ensureSnapIndex = useCallback(async (): Promise<SnapIndex | null> => {
+    if (snapRef.current) return snapRef.current
+    if (snapBuildingRef.current) return snapBuildingRef.current
+    if (!dxfSourceRef.current) return null
+    const p = runSnapBuild()
     snapBuildingRef.current = p
-    return p
-  }, [])
+    try {
+      return await p
+    } finally {
+      if (snapBuildingRef.current === p) snapBuildingRef.current = null
+    }
+  }, [runSnapBuild])
 
   const ensureTextIndex = useCallback(async (): Promise<TextIndex | null> => {
     if (textIndexRef.current) return textIndexRef.current
@@ -275,7 +339,23 @@ export function App() {
         text: textIndexRef.current !== null ? 'ready' : textBuildingRef.current !== null ? 'loading' : 'idle',
         snapBuilding: snapBuildingRef.current !== null,
         textBuilding: textBuildingRef.current !== null,
+        snapStatus: snapStateRef.current.status,
       }),
+      /* v2.9 스냅 진단·오류 방어 검증용 */
+      getSnapState: () => snapStateRef.current,
+      getSnapStatusLine: () => formatSnapStatusLine(snapStateRef.current),
+      formatSnapStatus: (st: Partial<SnapStatusInfo>) => formatSnapStatusLine({ ...IDLE_SNAP_STATUS, ...st }),
+      debugSnapBuild: async (opts?: { limits?: SnapLimits; debugFail?: string }) => {
+        if (!dxfSourceRef.current) return { ok: false, state: snapStateRef.current }
+        const p = runSnapBuild(opts)
+        snapBuildingRef.current = p
+        try {
+          const snap = await p
+          return { ok: !!snap, state: snapStateRef.current }
+        } finally {
+          if (snapBuildingRef.current === p) snapBuildingRef.current = null
+        }
+      },
       getVaultId: () => currentVaultIdRef.current,
       getFitLog: () => fitLogRef.current.slice(-30),
       /* v2.7 정밀 측정 검증용 핸들 — 모두 기기 안 계산 */
@@ -300,6 +380,8 @@ export function App() {
           gridCells: s.grid.cols * s.grid.rows,
           offLayers: s.layerNames.filter((_, i) => s.layerOff[i] === 1),
           layers: s.layerNames,
+          truncated: s.truncated,
+          stats: s.stats,
         }
       },
       resolvePoint: (p1: Point2 | null, x: number, y: number, tol: number, orthoOn: boolean) =>
@@ -313,7 +395,7 @@ export function App() {
         updateView: updateViewState,
       },
     }
-  }, [viewerRef, ensureSnapIndex, ensureTextIndex])
+  }, [viewerRef, ensureSnapIndex, ensureTextIndex, runSnapBuild])
 
   const showToast = useCallback((msg: string) => {
     setToast(msg)
@@ -562,6 +644,8 @@ export function App() {
       setTextItems([])
       setTextIndexState('idle')
       setTextProgress(0)
+      snapStateRef.current = IDLE_SNAP_STATUS
+      setSnapState(IDLE_SNAP_STATUS)
       setSnapProgress(null)
 
       const blobUrl = URL.createObjectURL(new Blob([dxfBytes as unknown as BlobPart], { type: 'application/dxf' }))
@@ -1074,6 +1158,7 @@ export function App() {
   }
 
   const visibleLayers = layers.filter((l) => l.visible).length
+  const snapStatusLine = formatSnapStatusLine(snapState)
   const showMeasurePanel = !!drawing && (measureMode || measurements.length > 0)
   const currentVaultMeta = currentVaultId ? vaultItems.find((m) => m.id === currentVaultId) ?? null : null
   const currentFavorite = currentVaultMeta?.favorite ?? false
@@ -1166,6 +1251,8 @@ export function App() {
               readoutClosed={readoutClosed}
               measureMode={measureMode}
               snapProgress={snapProgress}
+              snapStatus={snapState}
+              snapStatusLine={snapStatusLine}
               onClear={handleClearMeasure}
               onCancel={handleMeasureCancel}
               onDone={handleMeasureDone}
@@ -1266,7 +1353,14 @@ export function App() {
         onToggleAutoSave={handleToggleAutoSave}
         onClearVault={() => setConfirmClear(true)}
       />
-      <SettingsModal open={showSettings} onClose={() => setShowSettings(false)} ortho={ortho} onToggleOrtho={handleToggleOrtho} />
+      <SettingsModal
+        open={showSettings}
+        onClose={() => setShowSettings(false)}
+        ortho={ortho}
+        onToggleOrtho={handleToggleOrtho}
+        snapStatus={snapState}
+        snapStatusLine={snapStatusLine}
+      />
       <TtakGongsuModal open={showTtak} onClose={() => setShowTtak(false)} onStoreClick={handleTtakStoreClick} />
       <TtakStoreNotice open={showNotice} onClose={() => setShowNotice(false)} />
 

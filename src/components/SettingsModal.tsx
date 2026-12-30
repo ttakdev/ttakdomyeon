@@ -1,15 +1,21 @@
 import { Modal } from './Modal'
+import type { SnapStatusInfo } from '../types'
+import { describeTruncationReasons } from '../lib/snapStatus'
 
 interface SettingsModalProps {
   open: boolean
   onClose: () => void
   ortho: boolean
   onToggleOrtho: (on: boolean) => void
+  /** v2.9: 스냅 인덱스 빌드 상태 (버전 + 상태 1줄 표시) */
+  snapStatus?: SnapStatusInfo
+  snapStatusLine?: string
 }
 
-/** 딱도면 v2.7 설정 창 — 직교(ORTHO) 스냅 등 측정 설정 */
-export function SettingsModal({ open, onClose, ortho, onToggleOrtho }: SettingsModalProps) {
+/** 딱도면 v2.9 설정 창 — 직교(ORTHO) 스냅 등 측정 설정 + 스냅 인덱스 진단 상태 */
+export function SettingsModal({ open, onClose, ortho, onToggleOrtho, snapStatus, snapStatusLine }: SettingsModalProps) {
   if (!open) return null
+  const st = snapStatus
   return (
     <Modal title="설정" onClose={onClose} testId="settings-modal">
       <div className="info-body settings-body">
@@ -34,8 +40,33 @@ export function SettingsModal({ open, onClose, ortho, onToggleOrtho }: SettingsM
             </label>
           </div>
           <p className="vault-warn" data-testid="settings-snap-note">
-            객체 스냅(OSNAP): 끝점 □ · 교차점 ⊗ · 중간점/중심 ○ · 수직 ⊥ · 최근접 ◇ — 포인터 32px 안에서 자동 포착, 블록(INSERT) 내부 기하 포함 · OFF 레이어·숨김(60=1) 객체는 제외.
+            객체 스냅(OSNAP): 끝점 □ · 교차점 ⊗ · 중간점/중심 ○ · 수직 ⊥ · 최근접 ◇ — 포인터 32px 안에서 자동 포착, 블록(INSERT) 내부 기하(중첩·MINSERT·OCS 미러 포함) 포함 · OFF 레이어·숨김(60=1) 객체는 제외.
           </p>
+        </div>
+        <div className="info-section-title">스냅 인덱스 진단</div>
+        <div className="info-vault" data-testid="settings-snap-info">
+          {snapStatusLine && (
+            <p className={`settings-snap-status is-${st?.status ?? 'idle'}`} data-testid="settings-snap-status" data-status={st?.status ?? 'idle'}>
+              {snapStatusLine}
+            </p>
+          )}
+          {st?.status === 'error' && st.errorDetail && (
+            <p className="vault-warn settings-snap-detail" data-testid="settings-snap-error-detail">
+              {st.errorDetail}
+            </p>
+          )}
+          {st?.status === 'truncated' && st.stats && (
+            <p className="vault-warn settings-snap-detail" data-testid="settings-snap-truncation">
+              생략 사유: {describeTruncationReasons(st.stats.truncationReasons)} · 블록 정의 {st.stats.blockDefs} · 펼친 인스턴스 {st.stats.blockInstances} · 블록 기하 {st.stats.blockEntities} · 최상위 기하 {st.stats.topLevelEntities}
+            </p>
+          )}
+          {st?.status === 'ready' && st.stats && (
+            <p className="vault-warn settings-snap-detail" data-testid="settings-snap-detail">
+              블록 정의 {st.stats.blockDefs} · 펼친 인스턴스 {st.stats.blockInstances} · 블록 기하 {st.stats.blockEntities} · 최상위 기하 {st.stats.topLevelEntities}
+              {st.stats.unmatchedInserts > 0 ? ` · 블록 미매칭 ${st.stats.unmatchedInserts}` : ''}
+              {` · ${Math.round(st.stats.buildMs)} ms`}
+            </p>
+          )}
         </div>
       </div>
     </Modal>

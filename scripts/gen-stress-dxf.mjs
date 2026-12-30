@@ -79,8 +79,11 @@ function circle(w, layer, cx, cy, r, opts = {}) {
   w.g(0, 'CIRCLE')
   writeCommon(w, { handle: opts.handle ?? w.nextHandle(), layer, color: opts.color, trueColor: opts.trueColor, hidden: opts.hidden, linetype: opts.linetype })
   w.g(100, 'AcDbCircle')
-  w.g(10, fmt(cx)); w.g(20, fmt(cy)); w.g(30, '0.0')
+  w.g(10, fmt(cx)); w.g(20, fmt(cy)); w.g(30, fmt(opts.z ?? 0))
   w.g(40, fmt(r))
+  if (opts.ocs) {
+    w.g(210, fmt(opts.ocs[0])); w.g(220, fmt(opts.ocs[1])); w.g(230, fmt(opts.ocs[2]))
+  }
 }
 // TEXT — opts: rot, width(widthFactor 41), flags(71), color, trueColor, linetype, hAlign(72), vAlign(73),
 // ax/ay(11/21 정렬점), ocs(210 법선: [x,y,z])
@@ -114,12 +117,41 @@ function lwpoly(w, layer, pts, closed, opts = {}) {
   w.g(90, pts.length)
   w.g(70, closed ? 1 : 0)
   w.g(43, fmt(opts.width ?? 0))
+  if (opts.elevation !== undefined) w.g(38, fmt(opts.elevation))
   for (const p of pts) {
     w.g(10, fmt(p[0])); w.g(20, fmt(p[1]))
     if (p[2] !== undefined) w.g(40, fmt(p[2]))
     if (p[3] !== undefined) w.g(41, fmt(p[3]))
     if (p[4] !== undefined) w.g(42, fmt(p[4]))
   }
+  if (opts.ocs) {
+    w.g(210, fmt(opts.ocs[0])); w.g(220, fmt(opts.ocs[1])); w.g(230, fmt(opts.ocs[2]))
+  }
+}
+// 2D POLYLINE + VERTEX + SEQEND — 헤더 그룹 10/20 은 항상 (0,0) 자리표시값 (DXF 규약)
+function polyline2d(w, layer, pts, closed, opts = {}) {
+  w.g(0, 'POLYLINE')
+  writeCommon(w, { handle: opts.handle ?? w.nextHandle(), layer, color: opts.color, hidden: opts.hidden, linetype: opts.linetype })
+  w.g(100, 'AcDb2dPolyline')
+  w.g(66, 1)
+  w.g(10, '0.0'); w.g(20, '0.0'); w.g(30, fmt(opts.elevation ?? 0))
+  w.g(70, closed ? 1 : 0)
+  if (opts.ocs) {
+    w.g(210, fmt(opts.ocs[0])); w.g(220, fmt(opts.ocs[1])); w.g(230, fmt(opts.ocs[2]))
+  }
+  for (const p of pts) {
+    w.g(0, 'VERTEX')
+    w.g(5, w.nextHandle())
+    w.g(100, 'AcDbEntity')
+    w.g(8, layer)
+    w.g(100, 'AcDbVertex')
+    w.g(100, 'AcDb2dVertex')
+    w.g(10, fmt(p[0])); w.g(20, fmt(p[1])); w.g(30, '0.0')
+  }
+  w.g(0, 'SEQEND')
+  w.g(5, w.nextHandle())
+  w.g(100, 'AcDbEntity')
+  w.g(8, layer)
 }
 function insert(w, layer, name, x, y, opts = {}) {
   const handle = opts.handle ?? w.nextHandle()
@@ -288,10 +320,13 @@ function arc(w, layer, cx, cy, r, startDeg, endDeg, opts = {}) {
   w.g(0, 'ARC')
   writeCommon(w, { handle: opts.handle ?? w.nextHandle(), layer, color: opts.color, trueColor: opts.trueColor, hidden: opts.hidden })
   w.g(100, 'AcDbCircle')
-  w.g(10, fmt(cx)); w.g(20, fmt(cy)); w.g(30, '0.0')
+  w.g(10, fmt(cx)); w.g(20, fmt(cy)); w.g(30, fmt(opts.z ?? 0))
   w.g(40, fmt(r))
   w.g(100, 'AcDbArc')
   w.g(50, fmt(startDeg)); w.g(51, fmt(endDeg))
+  if (opts.ocs) {
+    w.g(210, fmt(opts.ocs[0])); w.g(220, fmt(opts.ocs[1])); w.g(230, fmt(opts.ocs[2]))
+  }
 }
 // SOLID — 4개(또는 3개) 꼭짓점. DXF SOLID 순서는 Z 자 순서(1-2-4-3)다
 function solid(w, layer, pts, opts = {}) {
@@ -1538,6 +1573,125 @@ export function buildV28Display() {
   return w.text()
 }
 
+// 10) v29-display.dxf — 딱도면 v2.9 OCS(210/220/230) 미러 · 2D POLYLINE(VERTEX/SEQEND) · BLOCKS 가 ENTITIES 뒤 · 대소문자 블록명
+//    모든 좌표·이름은 익명(V29-…). OCS (0,0,-1) 은 OCS→WCS 가 (x,y)→(-x,y) 인 미러다.
+//      - B_BOLT(기준 0,0): CIRCLE(0,0) r200 · LINE(-400,0)-(400,0) · LINE(0,-400)-(0,400)
+//        INSERT @(5000,2000) → 초록 서포트/볼트 원 중심+수평선 교차점 (5000,2000), 선 끝 (4600/5400,2000)·(5000,1600/2400)
+//      - B_TEE(기준 0,0): LWPOLYLINE (0,0)-(1000,0)-(1000,500) · CIRCLE (500,250) r250 · LINE (0,100)-(1000,100)
+//        INSERT @(25000,4000) 평면 → 끝 (25000,4000)·(26000,4000)·(26000,4500) · 중심 (25500,4250) · 교차 (25700,4100)·(25300,4100)
+//        INSERT @(-15000,4000) OCS(0,0,-1) → 월드 (15000-x, 4000+y): 끝 (15000,4000)·(14000,4000)·(14000,4500) · 중심 (14500,4250) · 교차 (14700,4100)·(14300,4100)
+//        INSERT @(-45000,4000) OCS(0,0,-1)+rot90 → 월드 (45000+y, 4000+x): 끝 (45000,4000)·(45000,5000)·(45500,5000) · 중심 (45250,4500) · 교차 (45100,4300)·(45100,4700)
+//      - B_POLY: 2D POLYLINE (헤더 10/20=(0,0) 자리표시) 정점 (200,300)-(1200,300)-(1200,1100) → INSERT @(30000,4000): 끝 (30200,4300)·(31200,4300)·(31200,5100) · 중간 (30700,4300)·(31200,4700)
+//        (헤더의 (0,0) 이 정점으로 들어가면 (30000,4000) 에 가짜 끝점·가짜 변이 생긴다)
+//      - B_LOWER: LINE (0,0)-(400,0) → INSERT 이름을 소문자 'b_lower' @(20000,8000) 로 (대소문자 무시 매칭): 끝 (20000,8000)·(20400,8000)
+//      - B_NEST: LINE (0,0)-(1000,0) + 중첩 INSERT B_BOLT @(500,0) sx=sy=0.5 OCS(0,0,-1) → 바깥 INSERT @(35000,9000):
+//        바깥 끝 (35000,9000)·(36000,9000) · 중첩 원 중심/교차 (34500,9000) · 중첩 선 끝 (34700,9000)·(34300,9000)·(34500,8800)·(34500,9200)
+//      - 최상위(ENTITIES) OCS: POLYLINE OCS (1000,3000)-(3000,3000)-(3000,4000) → 월드 (-1000,3000)·(-3000,3000)·(-3000,4000)
+//        LWPOLYLINE OCS (1000,6000)-(3000,6000)-(3000,7000) → 월드 (-1000,6000)·(-3000,6000)·(-3000,7000)
+//        CIRCLE OCS 중심 (2000,9000) r500 → 월드 중심 (-2000,9000) · 사분점 (-2500,9000)·(-2000,9500)·(-1500,9000)·(-2000,8500)
+//        ARC OCS 중심 (4000,9000) r400 0°~90° → 월드 중심 (-4000,9000) · 끝 (-4400,9000)·(-4000,9400) · 중간 (-4282.842,9282.842)
+//    ※ BLOCKS 섭션을 ENTITIES 뒤에 둘었다 — 섭션 순서가 바뀐 파일도 블록을 펼치는지 검증.
+export function buildV29Display() {
+  const w = new DxfWriter()
+  writeHeader(w, { ltscale: 1 })
+  writeLayerTable(w, [
+    { name: '0', color: 7 },
+    { name: 'V29-MAIN', color: 7 },
+    { name: 'V29-BLK', color: 3 },
+    { name: 'V29-INNER', color: 4 },
+    { name: 'V29-OFF', color: -2 },
+    { name: 'V29-TXT', color: 2 },
+  ])
+
+  // 먼저 ENTITIES (BLOCKS 는 뒤에)
+  w.section('ENTITIES')
+  insert(w, 'V29-BLK', 'B_BOLT', 5000, 2000, { handle: 'E001' })
+  insert(w, 'V29-BLK', 'B_TEE', 25000, 4000, { handle: 'E002' })
+  insert(w, 'V29-BLK', 'B_TEE', -15000, 4000, { handle: 'E003', ocs: [0, 0, -1] })
+  insert(w, 'V29-BLK', 'B_TEE', -45000, 4000, { handle: 'E004', ocs: [0, 0, -1], rot: 90 })
+  insert(w, 'V29-BLK', 'B_POLY', 30000, 4000, { handle: 'E005' })
+  insert(w, 'V29-BLK', 'b_lower', 20000, 8000, { handle: 'E006' })
+  insert(w, 'V29-BLK', 'B_NEST', 35000, 9000, { handle: 'E007' })
+  // 최상위 OCS 엔티티 (렌더 씬 교차 검증용 — V29-MAIN 레이어)
+  polyline2d(w, 'V29-MAIN', [[1000, 3000], [3000, 3000], [3000, 4000]], false, { handle: 'E101', ocs: [0, 0, -1] })
+  lwpoly(w, 'V29-MAIN', [[1000, 6000], [3000, 6000], [3000, 7000]], false, { handle: 'E102', ocs: [0, 0, -1] })
+  circle(w, 'V29-MAIN', 2000, 9000, 500, { handle: 'E103', ocs: [0, 0, -1] })
+  arc(w, 'V29-MAIN', 4000, 9000, 400, 0, 90, { handle: 'E104', ocs: [0, 0, -1] })
+  textEnt(w, 'V29-TXT', 'V29-LABEL', 100, 100, 200, { handle: 'E105' })
+  w.endsec()
+
+  // BLOCKS 섭션을 ENTITIES 뒤에 둔다
+  w.section('BLOCKS')
+  beginBlock(w, 'B_BOLT', [0, 0])
+  circle(w, '0', 0, 0, 200)
+  line(w, '0', -400, 0, 400, 0)
+  line(w, '0', 0, -400, 0, 400)
+  endBlock(w)
+
+  beginBlock(w, 'B_TEE', [0, 0])
+  lwpoly(w, '0', [[0, 0], [1000, 0], [1000, 500]], false)
+  circle(w, '0', 500, 250, 250)
+  line(w, '0', 0, 100, 1000, 100)
+  endBlock(w)
+
+  beginBlock(w, 'B_POLY', [0, 0])
+  polyline2d(w, '0', [[200, 300], [1200, 300], [1200, 1100]], false)
+  endBlock(w)
+
+  beginBlock(w, 'B_LOWER', [0, 0])
+  line(w, '0', 0, 0, 400, 0)
+  endBlock(w)
+
+  beginBlock(w, 'B_NEST', [0, 0])
+  line(w, '0', 0, 0, 1000, 0)
+  insert(w, '0', 'B_BOLT', 500, 0, { sx: 0.5, sy: 0.5, ocs: [0, 0, -1] })
+  endBlock(w)
+  w.endsec()
+
+  w.g(0, 'EOF')
+  return w.text()
+}
+
+// 11) v29-large-origin.dxf — 실제 현장 좌표처럼 큰 원점(1,500,000 / 2,300,000)에서도
+//     dxf-viewer 의 GetOrigin() 장면 좌표 보정과 스냅 인덱스 월드 좌표가 일치하는지 교차 검증용.
+//      - BL_BOLT: CIRCLE(0,0) r150 · LINE(-300,0)-(300,0) · LINE(0,-300)-(0,300) · LWPOLYLINE (-200,-200)~(200,200) 닫힘
+//      - INSERT BL_BOLT @(OX+5000, OY+3000) 평면 → 중심 (OX+5000, OY+3000) · 선 끝 (OX+4700/5300, OY+3000)
+//      - INSERT BL_BOLT @(-(OX+9000), OY+3000) OCS(0,0,-1) → 월드 (OX+9000-x, OY+3000+y): 중심 (OX+9000, OY+3000) · 선 끝 (OX+8700/9300, OY+3000)
+//      - LINE (OX+2000, OY+6000)-(OX+6000, OY+6000) (V29L-MAIN)
+//      - LWPOLYLINE OCS (0,0,-1) 정점 (-(OX+12000),OY+5000)~(-(OX+14000),OY+6000) → 월드 (OX+12000,OY+5000)·(OX+14000,OY+5000)·(OX+14000,OY+6000)
+//      - TEXT (OX+2000, OY+3000) 'V29L-ORIGIN'
+export function buildV29LargeOrigin() {
+  const OX = 1500000
+  const OY = 2300000
+  const w = new DxfWriter()
+  writeHeader(w, { ltscale: 1 })
+  writeLayerTable(w, [
+    { name: '0', color: 7 },
+    { name: 'V29L-MAIN', color: 7 },
+    { name: 'V29L-BLK', color: 3 },
+    { name: 'V29L-TXT', color: 2 },
+  ])
+
+  w.section('BLOCKS')
+  beginBlock(w, 'BL_BOLT', [0, 0])
+  circle(w, '0', 0, 0, 150)
+  line(w, '0', -300, 0, 300, 0)
+  line(w, '0', 0, -300, 0, 300)
+  lwpoly(w, '0', [[-200, -200], [200, -200], [200, 200], [-200, 200]], true)
+  endBlock(w)
+  w.endsec()
+
+  w.section('ENTITIES')
+  insert(w, 'V29L-BLK', 'BL_BOLT', OX + 5000, OY + 3000, { handle: 'F001' })
+  insert(w, 'V29L-BLK', 'BL_BOLT', -(OX + 9000), OY + 3000, { handle: 'F002', ocs: [0, 0, -1] })
+  line(w, 'V29L-MAIN', OX + 2000, OY + 6000, OX + 6000, OY + 6000, { handle: 'F101' })
+  lwpoly(w, 'V29L-MAIN', [[-(OX + 12000), OY + 5000], [-(OX + 14000), OY + 5000], [-(OX + 14000), OY + 6000]], false, { handle: 'F102', ocs: [0, 0, -1] })
+  textEnt(w, 'V29L-TXT', 'V29L-ORIGIN', OX + 2000, OY + 3000, 200, { handle: 'F103' })
+  w.endsec()
+  w.g(0, 'EOF')
+  return w.text()
+}
+
 // CLI
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const a = buildXclipBasic()
@@ -1558,6 +1712,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   fs.writeFileSync(path.join(FIX, 'v27-display.dxf'), i)
   const j = buildV28Display()
   fs.writeFileSync(path.join(FIX, 'v28-display.dxf'), j)
+  const k29 = buildV29Display()
+  fs.writeFileSync(path.join(FIX, 'v29-display.dxf'), k29)
+  const l29 = buildV29LargeOrigin()
+  fs.writeFileSync(path.join(FIX, 'v29-large-origin.dxf'), l29)
   console.log(`[gen-stress-dxf] xclip-basic.dxf ${(a.length / 1024).toFixed(1)} KB`)
   console.log(`[gen-stress-dxf] stress-135layers.dxf ${(b.length / 1024 / 1024).toFixed(2)} MB`)
   console.log(`[gen-stress-dxf] v22-display.dxf ${(d.length / 1024).toFixed(1)} KB`)
@@ -1567,6 +1725,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   console.log(`[gen-stress-dxf] v26-display.dxf ${(h.length / 1024).toFixed(1)} KB`)
   console.log(`[gen-stress-dxf] v27-display.dxf ${(i.length / 1024).toFixed(1)} KB`)
   console.log(`[gen-stress-dxf] v28-display.dxf ${(j.length / 1024).toFixed(1)} KB`)
+  console.log(`[gen-stress-dxf] v29-display.dxf ${(k29.length / 1024).toFixed(1)} KB`)
+  console.log(`[gen-stress-dxf] v29-large-origin.dxf ${(l29.length / 1024).toFixed(1)} KB`)
   // --big: 성능 실측용 대형 변형(약 27만 엔티티, 21MB급 현장 DWG 의 DXF 규모에 가깝게)
   if (process.argv.includes('--big')) {
     const c = buildStress135(10)

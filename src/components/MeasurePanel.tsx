@@ -1,4 +1,4 @@
-import type { LiveState, Measurement, MeasurePoint, Unit } from '../types'
+import type { LiveState, Measurement, MeasurePoint, SnapStatusInfo, Unit } from '../types'
 import { drawingUnitToMm, formatAngle, formatDelta, formatDistance, measureMetrics } from '../lib/dwg'
 import { IconTrash } from './Icons'
 
@@ -16,6 +16,10 @@ interface MeasurePanelProps {
   measureMode: boolean
   /** 스냅 포인트 인덱스를 처음 만들고 있는 동안 진행률(0~1), 아니면 null */
   snapProgress?: number | null
+  /** v2.9: 스냅 인덱스 빌드 상태 (idle/building/ready/truncated/error) */
+  snapStatus?: SnapStatusInfo
+  /** v2.9: `v2.9 · 스냅 준비됨 · 점 … · 선 … · 원 …` 1줄 상태 */
+  snapStatusLine?: string
   onClear: () => void
   onCancel: () => void
   onDone: () => void
@@ -27,7 +31,7 @@ const UNITS: { key: Unit; label: string }[] = [
   { key: 'in', label: 'in' },
 ]
 
-export function MeasurePanel({ unit, onUnit, insunits, measurements, pending, live, readoutClosed, measureMode, snapProgress = null, onClear, onCancel, onDone }: MeasurePanelProps) {
+export function MeasurePanel({ unit, onUnit, insunits, measurements, pending, live, readoutClosed, measureMode, snapProgress = null, snapStatus, snapStatusLine, onClear, onCancel, onDone }: MeasurePanelProps) {
   const unitInfo = drawingUnitToMm(insunits)
   const rows = measurements.map((m) => {
     const dUnits = Math.hypot(m.b.x - m.a.x, m.b.y - m.a.y)
@@ -132,6 +136,18 @@ export function MeasurePanel({ unit, onUnit, insunits, measurements, pending, li
       {snapProgress !== null && (
         <div className="measure-hint measure-hint-snap" role="status" data-testid="snap-progress">
           스냅 포인트를 준비하는 중… {Math.round(Math.max(0, Math.min(1, snapProgress)) * 100)}%
+        </div>
+      )}
+      {/* v2.9: 버전 + 스냅 인덱스 상태 1줄 — 캐시/빌드 실패/0점/상한 초과/좌표 어긋남을 화면만으로 판단 */}
+      {snapStatusLine && (
+        <div
+          className={`measure-snap-status is-${snapStatus?.status ?? 'idle'}`}
+          role="status"
+          data-testid="snap-status-line"
+          data-status={snapStatus?.status ?? 'idle'}
+          title={snapStatus?.errorDetail ?? undefined}
+        >
+          {snapStatusLine}
         </div>
       )}
       {!measureMode && <div className="measure-hint measure-hint-warn">측정 모드가 꺼져 있어요 · 아래 ‘측정’ 버튼을 눌러 계속하세요</div>}

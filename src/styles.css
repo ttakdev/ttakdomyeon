@@ -2508,3 +2508,47 @@ p {
 .measure-hint-snap {
   color: var(--accent);
 }
+
+/* --------------- v2.9: 버전 + 스냅 인덱스 상태 1줄 (측정 패널·설정 창) --------------- */
+.measure-snap-status {
+  margin-top: 5px;
+  padding-top: 5px;
+  border-top: 1px dashed var(--border);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.measure-snap-status.is-ready {
+  color: var(--accent);
+}
+.measure-snap-status.is-truncated {
+  color: var(--warn);
+}
+.measure-snap-status.is-error {
+  color: #ff6b6b;
+  white-space: normal;
+  word-break: break-word;
+}
+.measure-snap-status.is-building {
+  color: var(--text-dim);
+}
+.settings-snap-status {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.settings-snap-status.is-truncated {
+  color: var(--warn);
+}
+.settings-snap-status.is-error {
+  color: #ff6b6b;
+}
+.settings-snap-detail {
+  margin-top: 6px;
+}
