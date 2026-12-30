@@ -16,9 +16,6 @@ interface SettingsModalProps {
   snapStrength: SnapStrength
   snapRadiusPx: number
   onChangeSnapStrength: (s: SnapStrength) => void
-  /** v2.12: 얇은 선 — 굵은 폴리라인을 헤어라인 중심선으로 (기본 ON) */
-  thinLines: boolean
-  onToggleThinLines: (on: boolean) => void
   /** v2.9: 스냅 인덱스 빌드 상태 (버전 + 상태 1줄 표시) */
   snapStatus?: SnapStatusInfo
   snapStatusLine?: string
@@ -30,7 +27,7 @@ const STRENGTH_OPTIONS: { value: SnapStrength; label: string; px: number }[] = [
   { value: 'high', label: '강', px: 18 },
 ]
 
-/** 딱도면 v2.13 설정 창 — UI 포인트 색상 4종 · 직교(ORTHO)·스냅 자력(약/보통/강)·얇은 선 + 스냅 인덱스 진단 상태 */
+/** 딱도면 v2.14 설정 창 — UI 포인트 색상 4종 · 직교(ORTHO)·스냅 자력(약/보통/강) + 스냅 인덱스 진단 상태 (v2.14: 얇은 선 토글 제거 — 항상 ON) */
 export function SettingsModal({
   open,
   onClose,
@@ -41,8 +38,6 @@ export function SettingsModal({
   snapStrength,
   snapRadiusPx,
   onChangeSnapStrength,
-  thinLines,
-  onToggleThinLines,
   snapStatus,
   snapStatusLine,
 }: SettingsModalProps) {
@@ -125,24 +120,6 @@ export function SettingsModal({
                 </button>
               ))}
             </div>
-          </div>
-          <div className="vault-setting-row">
-            <div>
-              <b>얇은 선</b>
-              <span>굵은 폴리라인(LWPOLYLINE·POLYLINE 폭)을 헤어라인 중심선으로 표시 — 빨간 구조물 등 굵은 선이 서로 뭉치지 않습니다. 끄면 도면에 지정된 폭(리본)대로 보입니다.</span>
-            </div>
-            <label className="vault-switch" data-testid="thin-lines-switch">
-              <input
-                type="checkbox"
-                checked={thinLines}
-                onChange={(e) => onToggleThinLines(e.target.checked)}
-                aria-label="얇은 선"
-                data-testid="thin-lines-toggle"
-              />
-              <span className="switch" aria-hidden>
-                <span className="switch-knob" />
-              </span>
-            </label>
           </div>
           <p className="vault-warn" data-testid="settings-snap-note">
             객체 스냅(OSNAP): 끝점 □ · 교차점 ⊗ · 중간점/중심 ○ · 수직 ⊥ · 최근접 ◇ — 포인터 {snapRadiusPx}px 안에서 자동 포착, 보조 스냅(수직·최근접)은 그 60%. 블록(INSERT) 내부 기하(중첩·MINSERT·OCS 미러 포함) 포함 · OFF 레이어·숨김(60=1) 객체는 제외.

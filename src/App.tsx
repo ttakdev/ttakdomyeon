@@ -197,16 +197,8 @@ export function App() {
   const snapRadiusPx = snapStrengthRadiusPx(snapStrength)
   const snapRadiusPxRef = useRef(snapRadiusPx)
   snapRadiusPxRef.current = snapRadiusPx
-  /** v2.12 얇은 선 — 굵은 폴리라인(LWPOLYLINE/POLYLINE 폭)을 헤어라인 중심선으로 (기본 ON) */
-  const [thinLines, setThinLines] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem('ttakdomyeon.thinLines') !== '0'
-    } catch {
-      return true
-    }
-  })
-  const thinLinesRef = useRef(thinLines)
-  thinLinesRef.current = thinLines
+  /** v2.14: 얇은 선 — 항상 ON 고정 (과거 localStorage 값이 남아 있어도 무시 · 설정 창 토글 제거) */
+  const thinLinesRef = useRef(true)
   const measureModeRef = useRef(measureMode)
   measureModeRef.current = measureMode
   const measurementsRef = useRef(measurements)
@@ -928,8 +920,7 @@ export function App() {
       /* v2.12: 스냅 자력(약/보통/강) · 얇은 선 모드 */
       getSnapStrength: () => snapStrengthRef.current,
       setSnapStrength: (s: SnapStrength) => handleChangeSnapStrength(s),
-      getThinLines: () => thinLinesRef.current,
-      setThinLines: (on: boolean) => handleToggleThinLines(on),
+      getThinLines: () => true,
       /* v2.11: 1손가락 제스처 설정값 (롱프레스 ms · 이동 허용 px) */
       getGestureConfig: () => ({ longPressMs: LONG_PRESS_MS, moveTolPx: LONG_PRESS_MOVE_TOL }),
       /* v2.11: 현재 뷰포트 영역(여유 마진 포함) */
@@ -1980,35 +1971,12 @@ export function App() {
     }
   }, [])
 
-  /** v2.12: 얇은 선 ON/OFF — 즉시 씬 가시성만 바꾸므로 재로드 없음 */
-  const handleToggleThinLines = useCallback(
-    (on: boolean) => {
-      setThinLines(on)
-      try {
-        localStorage.setItem('ttakdomyeon.thinLines', on ? '1' : '0')
-      } catch {
-        /* 무시 */
-      }
-      try {
-        viewerRef.current?.SetThinLines(on)
-      } catch {
-        /* 무시 */
-      }
-      try {
-        subViewerRef.current?.SetThinLines(on)
-      } catch {
-        /* 무시 */
-      }
-    },
-    [viewerRef]
-  )
-
-  /** 뷰어가 준비되면 저장된 얇은 선 모드를 적용한다 (기본 ON) */
+  /** v2.14: 얇은 선은 항상 ON 고정 — 토글·localStorage 저장 없음. 과거 저장값(false)도 무시한다 */
   useEffect(() => {
     const v = viewerRef.current
     if (!v || !viewerReady) return
     try {
-      v.SetThinLines(thinLinesRef.current)
+      v.SetThinLines(true)
     } catch {
       /* 무시 */
     }
@@ -2375,8 +2343,6 @@ export function App() {
         snapStrength={snapStrength}
         snapRadiusPx={snapRadiusPx}
         onChangeSnapStrength={handleChangeSnapStrength}
-        thinLines={thinLines}
-        onToggleThinLines={handleToggleThinLines}
         snapStatus={activeSnapState}
         snapStatusLine={activeSnapStatusLine}
       />

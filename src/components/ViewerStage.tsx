@@ -31,8 +31,8 @@ interface Marker {
   snap: SnapKind
 }
 
-/** v2.11: 측정 모드 1손가락 터치 제스처 — 제자리 길게 누르기(ms) → 루페 활성 (사용자 확정 "1초오") */
-export const LONG_PRESS_MS = 1000
+/** v2.14: 측정 모드 1손가락 터치 제스처 — 제자리 길게 누르기(ms) → 루페 활성 (v2.11 1초 → v2.14 0.5초 단축) */
+export const LONG_PRESS_MS = 500
 /** v2.11: 롱프레스 전에 이만큼(CSS px) 움직이면 롱프레스 취소 + 1손가락 도면 이동(Pan) */
 export const LONG_PRESS_MOVE_TOL = 10
 
