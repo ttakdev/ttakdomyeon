@@ -13,3 +13,9 @@ public/samples/piping-sample.dxf
 # E2E 전용 공개 테스트 DWG (용량·라이선스 — test-fixtures/README.md 참고)
 test-fixtures/*.dwg
 test-fixtures/*.dxf
+
+# v1.0.0 Android 서명·로컬 설정 — 절대 커밋 금지
+android/keystore.properties
+android/local.properties
+*.jks
+*.keystore

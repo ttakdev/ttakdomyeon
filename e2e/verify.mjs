@@ -486,6 +486,14 @@ const bucket = { consoleErrors: [], consoleWarnings: [], pageErrors: [], failedR
   const infoPromo = await page.locator('[data-testid="promo-info-card"]').innerText()
   check('정보 모달: 딱공수 카드(③) 노출', /딱공수 - 공수계산기·실수령 계산/.test(infoPromo) && /Google Play 출시 준비 중/.test(infoPromo))
   check('정보 모달: GitHub 소스 코드 링크(ttakdev/ttakdomyeon)', (await page.locator('[data-testid="info-modal"] a[href="https://github.com/ttakdev/ttakdomyeon"]').count()) === 1)
+  const infoFieldTip = page.locator('[data-testid="info-modal"] [data-testid="info-fieldtip-link"]')
+  const infoFieldTipHref = (await infoFieldTip.count()) === 1 ? await infoFieldTip.getAttribute('href') : null
+  const infoFieldTipText = (await infoFieldTip.count()) === 1 ? await infoFieldTip.innerText() : ''
+  check(
+    'v1.0.0 정보(i) 창: 딱공수 소개 카드 옆(바로 아래) 현장꿀팁연구소 유튜브 1줄 링크 — @fieldtip_lab',
+    (await infoFieldTip.count()) === 1 && infoFieldTipHref === 'https://www.youtube.com/@fieldtip_lab' && /현장꿀팁연구소/.test(infoFieldTipText) && /@fieldtip_lab/.test(infoFieldTipText) && infoText.includes('딱도면 v1.0.0'),
+    JSON.stringify({ href: infoFieldTipHref, text: infoFieldTipText, hasVersion: infoText.includes('딱도면 v1.0.0') })
+  )
   await page.waitForTimeout(350)
   await page.screenshot({ path: path.join(OUT, 'info-modal.png') })
   // 정보 모달 → 딱공수 소개 팝업
@@ -4701,7 +4709,7 @@ print(json.dumps(res))
     await mpage.waitForTimeout(260)
     const heldEnd = await readM()
     check(
-      'v2.16[v2.11 갱신] 루페 활성 후 미세 이동: 3px·2px → 0.5× 감속 커서 1.5px·1px(고정 6px 안) 이동에도 카메라 고정 · 루페 유지(후보 교차점 2000,0) · 손을 떼면 그 점 확정(pending=(2000,0) intersection) · 루페 닫힘',
+      'v1.0.0[v2.16/v2.11 갱신] 루페 활성 후 미세 이동: 3px·2px → 0.75× 감속 커서 2.25px·1.5px(고정 6px 안) 이동에도 카메라 고정 · 루페 유지(후보 교차점 2000,0) · 손을 떼면 그 점 확정(pending=(2000,0) intersection) · 루페 닫힘',
       nudged.loupe === '1' && nudged.live && Math.abs(nudged.live.x - 2000) < 1e-6 && Math.abs(nudged.live.y) < 1e-6 && Math.abs(nudged.cam.x - mg.cam.x) < 1e-6 && heldEnd.loupe === '0' && isHit211(heldEnd.pending, 2000, 0, 'intersection'),
       JSON.stringify({ nudged, heldEnd })
     )
@@ -6568,15 +6576,15 @@ print(json.dumps({'thicknessPx':int(col.sum()),'totalRed':int(red.sum())}))
 }
 
 // ===========================================================================
-// 4.20) v2.16 — 터치 롱프레스 커서 위쪽 오프셋(TOUCH_OFFSET_Y=52) · ×5 루페 0.5× 미세 조작 감속
-//        (LOUPE_DRAG_SCALE=0.5) — 스냅 탐색·진행선 끝점·루페 중심·확정점 4곳 동일 좌표 · 마우스/펜 0px·1.0×
+// 4.20) v2.16 — 터치 롱프레스 커서 위쪽 오프셋(TOUCH_OFFSET_Y=52) · ×5 루페 미세 조작 감속
+//        (LOUPE_DRAG_SCALE=0.75 — v1.0.0 에서 0.5→0.75 완화) — 스냅 탐색·진행선 끝점·루페 중심·확정점 4곳 동일 좌표 · 마우스/펜 0px·1.0×
 //        · 상단/좌우 경계 클램핑 — 익명 픽스처 v27-display.dxf
 // ===========================================================================
 {
   const near = (a, b, tol = 1e-3) => typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) <= tol
   const isHit216 = (h, x, y, kind, tol = 1e-4) => !!h && Math.abs(h.x - x) <= tol && Math.abs(h.y - y) <= tol && (h.kind ?? h.snap) === kind
 
-  // ---- (A) 모바일 390×844 dpr2 터치: 오프셋 · 0.5× 감속 · 4곳 일치 · 클램핑 · 캡처 ----
+  // ---- (A) 모바일 390×844 dpr2 터치: 오프셋 · 0.75× 감속 · 4곳 일치 · 클램핑 · 캡처 ----
   {
     const mctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true })
     const mpage = await mctx.newPage()
@@ -6593,8 +6601,8 @@ print(json.dumps({'thicknessPx':int(col.sum()),'totalRed':int(red.sum())}))
 
     const g216 = await mpage.evaluate(() => window.__ttakdomyeon.getGestureConfig())
     check(
-      'v2.16 제스처 상수: LONG_PRESS_MS=500 · MOVE_TOL=10 유지 · TOUCH_OFFSET_Y=52 · LOUPE_DRAG_SCALE=0.5',
-      !!g216 && g216.longPressMs === 500 && g216.moveTolPx === 10 && g216.touchOffsetY === 52 && g216.loupeDragScale === 0.5,
+      'v1.0.0[v2.16 갱신] 제스처 상수: LONG_PRESS_MS=500 · MOVE_TOL=10 유지 · TOUCH_OFFSET_Y=52 · LOUPE_DRAG_SCALE=0.75(0.5→0.75 완화)',
+      !!g216 && g216.longPressMs === 500 && g216.moveTolPx === 10 && g216.touchOffsetY === 52 && g216.loupeDragScale === 0.75,
       JSON.stringify(g216)
     )
 
@@ -6679,7 +6687,7 @@ print(json.dumps({'thicknessPx':int(col.sum()),'totalRed':int(red.sum())}))
     check(
       'v2.16 터치 롱프레스 커서 위쪽 52px 오프셋: 자유점 (4300,3000) 화면 좌표 52px 아래 롱프레스 → 0.5초 후 루페 active=1 · data-snap=free · live=(4300,3000) · anchor pointerY-cursorY=52 · lastCursor=포인터-52 · 루페 중심=커서 씬좌표 · 메인 스냅 마커=커서 화면좌표 (스냅 탐색·루페·메인 3곳 일치)',
       off.loupe === '1' && off.loupeSnap === 'free' &&
-        off.diag.lastPointerType === 'touch' && near(off.diag.lastDragScale, 0.5, 1e-9) &&
+        off.diag.lastPointerType === 'touch' && near(off.diag.lastDragScale, 0.75, 1e-9) &&
         !!off.diag.lastAnchor && near(off.diag.lastAnchor.pointerY - off.diag.lastAnchor.cursorY, 52, 1e-6) &&
         near(off.diag.lastAnchor.cursorX, mg.free.cx, 0.6) && near(off.diag.lastAnchor.cursorY, mg.free.cy, 0.6) &&
         near(offCur.x, mg.free.cx, 0.6) && near(offCur.y, mg.free.cy, 0.6) &&
@@ -6689,17 +6697,17 @@ print(json.dumps({'thicknessPx':int(col.sum()),'totalRed':int(red.sum())}))
       JSON.stringify({ off: { loupe: off.loupe, snap: off.loupeSnap, live: off.live, cur: offCur, anchor: off.diag.lastAnchor, center: off.loupeCenterWorld, marker: off.markerPos, scale: off.diag.lastDragScale }, expOff, expOffProj, free: mg.free })
     )
 
-    // ② 드래그 +40px,+20px → 커서는 0.5× = +20px,+10px 만 이동
+    // ② 드래그 +40px,+20px → 커서는 0.75× = +30px,+15px 만 이동
     await touch216('touchMove', mg.free.x + 40, mg.free.y + 52 + 20)
     await mpage.waitForTimeout(260)
     const drag = await read216()
     const dragCur = drag.diag.lastCursor
-    const expDragCur = { x: offCur.x + 20, y: offCur.y + 10 }
+    const expDragCur = { x: offCur.x + 30, y: offCur.y + 15 }
     const expDrag = await worldAt216(expDragCur.x, expDragCur.y)
     const expDragProj = await proj216(expDrag.x, expDrag.y)
     check(
-      'v2.16 ×5 루페 드래그 0.5× 미세 조작 감속: 손가락 +40px,+20px → 커서 +20px,+10px(0.5×) · 1.0× 였다면 +40,+20 이 될 자리와 다름 · live=자유점(커서 씬좌표) · 루페 중심=커서 · 메인 마커=커서 화면좌표',
-      near(dragCur.x - offCur.x, 20, 0.05) && near(dragCur.y - offCur.y, 10, 0.05) &&
+      'v1.0.0[v2.16 갱신] ×5 루페 드래그 0.75× 미세 조작 감속: 손가락 +40px,+20px → 커서 +30px,+15px(0.75×) · 1.0× 였다면 +40,+20 이 될 자리와 다름 · live=자유점(커서 씬좌표) · 루페 중심=커서 · 메인 마커=커서 화면좌표',
+      near(dragCur.x - offCur.x, 30, 0.05) && near(dragCur.y - offCur.y, 15, 0.05) &&
         drag.loupeSnap === 'free' && isHit216(drag.live, expDrag.x, expDrag.y, 'free', Math.max(1e-3, mg.upp * 0.05)) &&
         near(drag.loupeCenterWorld.x, drag.live.x, 1e-2) && near(drag.loupeCenterWorld.y, drag.live.y, 1e-2) &&
         near(drag.loupeCenterWorld.x, expDrag.x, 1e-2) && near(drag.loupeCenterWorld.y, expDrag.y, 1e-2) &&
@@ -6737,7 +6745,7 @@ print(json.dumps({'thicknessPx':int(col.sum()),'totalRed':int(red.sum())}))
       JSON.stringify({ snapI: { live: snapI.live, cur: iCur, lineEnd: snapI.lineEnd, center: snapI.loupeCenterWorld, marker: snapI.markerPos }, expI, p2000: mg.p2000 })
     )
 
-    // ⑤ 미세 이동 4px(0.5×=2px)은 고정 6px 안 → 교차점 유지 / 대각 +30,+30(0.5×=15px)은 이탈 → 자유점
+    // ⑤ 미세 이동 4px(0.75×=3px)은 고정 6px 안 → 교차점 유지 / 대각 +30,+30(0.75×=22.5px)은 이탈 → 자유점
     await touch216('touchMove', mg.p2000.x + 4, mg.p2000.y + 52)
     await mpage.waitForTimeout(220)
     const tiny = await read216()
@@ -6745,12 +6753,12 @@ print(json.dumps({'thicknessPx':int(col.sum()),'totalRed':int(red.sum())}))
     await mpage.waitForTimeout(240)
     const far = await read216()
     const farCur = far.diag.lastCursor
-    const expFarCur = { x: iCur.x + 17, y: iCur.y + 15 }
+    const expFarCur = { x: iCur.x + 25.5, y: iCur.y + 22.5 }
     const expFar = await worldAt216(expFarCur.x, expFarCur.y)
     const expFarProj = await proj216(expFar.x, expFar.y)
     check(
-      'v2.16 0.5× 감속이 스냅에도 동일 적용: 4px 이동(0.5×=2px, 6px 안)은 교차점 (2000,0) 유지 · 대각 +30,+30(0.5×=15px)은 교차점 이탈 → 자유점 live=커서 씬좌표 · 진행선 끝점·루페 중심·마커 모두 커서 좌표',
-      tiny.loupeSnap === 'intersection' && isHit216(tiny.live, 2000, 0, 'intersection', 1e-4) && near(tiny.diag.lastCursor.x - iCur.x, 2, 0.05) && near(tiny.diag.lastCursor.y - iCur.y, 0, 0.05) &&
+      'v1.0.0[v2.16 갱신] 0.75× 감속이 스냅에도 동일 적용: 4px 이동(0.75×=3px, 6px 안)은 교차점 (2000,0) 유지 · 대각 +30,+30(0.75×=22.5px)은 교차점 이탈 → 자유점 live=커서 씬좌표 · 진행선 끝점·루페 중심·마커 모두 커서 좌표',
+      tiny.loupeSnap === 'intersection' && isHit216(tiny.live, 2000, 0, 'intersection', 1e-4) && near(tiny.diag.lastCursor.x - iCur.x, 3, 0.05) && near(tiny.diag.lastCursor.y - iCur.y, 0, 0.05) &&
         far.loupeSnap === 'free' && near(farCur.x, expFarCur.x, 0.05) && near(farCur.y, expFarCur.y, 0.05) &&
         isHit216(far.live, expFar.x, expFar.y, 'free', Math.max(1e-3, mg.upp * 0.05)) &&
         near(far.loupeCenterWorld.x, far.live.x, 1e-2) && near(far.loupeCenterWorld.y, far.live.y, 1e-2) &&
@@ -6790,14 +6798,14 @@ print(json.dumps({'thicknessPx':int(col.sum()),'totalRed':int(red.sum())}))
         near(top.loupeCenterWorld.x, top.live.x, 1e-2) && near(top.loupeCenterWorld.y, top.live.y, 1e-2),
       JSON.stringify({ top: { cur: topCur, anchor: top.diag.lastAnchor, live: top.live, snap: top.loupeSnap, center: top.loupeCenterWorld }, expTop, topX })
     )
-    // 상단 클램프 뒤 아래로 +40px → 커서 y = 0 + 40×0.5 = +20px
+    // 상단 클램프 뒤 아래로 +40px → 커서 y = 0 + 40×0.75 = +30px
     await touch216('touchMove', mg.rect.left + topX, mg.rect.top + 80)
     await mpage.waitForTimeout(220)
     const topDrag = await read216()
-    const expTopDrag = await worldAt216(top.diag.lastAnchor.cursorX, 20)
+    const expTopDrag = await worldAt216(top.diag.lastAnchor.cursorX, 30)
     check(
-      'v2.16 상단 클램핑 뒤 드래그: 클램프된 anchor cursorY=0 에서 +40px → 커서 y=+20px(0.5×) · live=커서 씬좌표 · 1.0× 였다면 +40px 가 될 자리와 다름',
-      near(topDrag.diag.lastCursor.x - top.diag.lastAnchor.cursorX, 0, 0.05) && near(topDrag.diag.lastCursor.y, 20, 0.05) &&
+      'v1.0.0[v2.16 갱신] 상단 클램핑 뒤 드래그: 클램프된 anchor cursorY=0 에서 +40px → 커서 y=+30px(0.75×) · live=커서 씬좌표 · 1.0× 였다면 +40px 가 될 자리와 다름',
+      near(topDrag.diag.lastCursor.x - top.diag.lastAnchor.cursorX, 0, 0.05) && near(topDrag.diag.lastCursor.y, 30, 0.05) &&
         topDrag.loupeSnap === 'free' && isHit216(topDrag.live, expTopDrag.x, expTopDrag.y, 'free', Math.max(1e-3, mg.upp * 0.05)) &&
         near(topDrag.loupeCenterWorld.x, topDrag.live.x, 1e-2) && near(topDrag.loupeCenterWorld.y, topDrag.live.y, 1e-2),
       JSON.stringify({ topDrag: { cur: topDrag.diag.lastCursor, live: topDrag.live, snap: topDrag.loupeSnap, center: topDrag.loupeCenterWorld }, anchor: top.diag.lastAnchor, expTopDrag })
@@ -6827,7 +6835,7 @@ print(json.dumps({'thicknessPx':int(col.sum()),'totalRed':int(red.sum())}))
     const expRightCenter = await worldAt216(rightClamp.diag.lastCursor.x, rightClamp.diag.lastCursor.y)
     const expLeftCenter = await worldAt216(0, leftClamp.diag.lastCursor.y)
     check(
-      'v2.16 좌우 경계 클램핑: 오른쪽 끝(폭-6)에서 +30px drag → anchor+18 가 폭을 넘지만 lastCursor.x=폭(클램프) · 왼쪽 끝(4)에서 -30px drag → lastCursor.x=0(클램프, 음수 안 나감) · 루페 중심=클램프된 커서 씬좌표',
+      'v1.0.0[v2.16 갱신] 좌우 경계 클램핑: 오른쪽 끝(폭-6)에서 +30px drag → anchor+22.5 가 폭을 넘지만 lastCursor.x=폭(클램프) · 왼쪽 끝(4)에서 -30px drag → lastCursor.x=0(클램프, 음수 안 나감) · 루페 중심=클램프된 커서 씬좌표',
       rightClamp.loupe === '1' && !!rightClamp.diag.lastAnchor && near(rightClamp.diag.lastAnchor.cursorX, mg.rect.w - 6, 0.6) &&
         near(rightClamp.diag.lastCursor.x, mg.rect.w, 1e-6) && near(rightClamp.loupeCenterWorld.x, expRightCenter.x, 1e-2) && near(rightClamp.loupeCenterWorld.y, expRightCenter.y, 1e-2) &&
         leftAnchor.loupe === '1' && !!leftAnchor.diag.lastAnchor && near(leftAnchor.diag.lastAnchor.cursorX, 4, 0.6) &&
@@ -6933,6 +6941,239 @@ print(json.dumps({'thicknessPx':int(col.sum()),'totalRed':int(red.sum())}))
     )
     await ctx.close()
   }
+}
+
+// ===========================================================================
+// 4.21) v1.0.0 — Android Capacitor 앱화: ACTION_VIEW launch 파일 · 도면 폴더(SAF 목) ·
+//        수정 날짜/용량 · ★ 즐겨찾기 상단 고정(로컬 저장) · 확인 팝업 원본 삭제 · 최근 도면 자동 저장
+//        (브라우저에서는 window.__ttakNativeMock 으로 TtakFileBridge 를 대신한다 — 웹 PWA 는 섹션 미노출)
+// ===========================================================================
+{
+  const t = (y, mo, d, h, mi) => new Date(y, mo - 1, d, h, mi, 0).getTime()
+  const folder = { uri: 'content://com.android.externalstorage.documents/tree/primary%3ADownload%2Fdrawings', name: 'Download/drawings' }
+  const seedItems = [
+    { uri: 'content://com.android.externalstorage.documents/tree/primary%3ADownload%2Fdrawings/document/primary%3ADownload%2Fdrawings%2Fb-plan.dwg', name: 'b-plan.dwg', size: 2 * 1024 * 1024, lastModified: t(2026, 12, 30, 2, 0) },
+    { uri: 'samples/piping-sample.dxf', name: 'a-old.dxf', size: 8414, lastModified: t(2026, 12, 29, 5, 30) },
+    { uri: 'content://com.android.externalstorage.documents/tree/primary%3ADownload%2Fdrawings/document/primary%3ADownload%2Fdrawings%2Fc-new.dwg', name: 'c-new.dwg', size: 512 * 1024, lastModified: t(2026, 12, 30, 8, 15) },
+  ]
+  const launch = { uri: 'samples/piping-sample.dxf', name: 'launch-sample.dxf', size: 8414, lastModified: t(2026, 12, 30, 9, 0) }
+  const mockCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true })
+  await mockCtx.addInitScript(
+    ({ folder, seedItems, launch }) => {
+      let consumed = false
+      try {
+        consumed = sessionStorage.getItem('ttak-v100-launch') === '1'
+      } catch {
+        /* 무시 */
+      }
+      const state = { folder: null, items: seedItems.map((x) => ({ ...x })), deleted: [], convertCalls: 0, launch: consumed ? null : launch }
+      window.__ttakNativeState = state
+      window.__ttakNativeMock = {
+        async getFolder() {
+          return state.folder ? { connected: true, ...state.folder } : { connected: false }
+        },
+        async pickFolder() {
+          state.folder = { ...folder }
+          return { connected: true, ...state.folder }
+        },
+        async listFolder() {
+          return state.folder ? { connected: true, ...state.folder, items: state.items.map((x) => ({ ...x })), truncated: false } : { connected: false, items: [] }
+        },
+        async clearFolder() {
+          state.folder = null
+          return { ok: true }
+        },
+        async deleteDocument({ uri }) {
+          state.deleted.push(uri)
+          state.items = state.items.filter((x) => x.uri !== uri)
+          return { deleted: true }
+        },
+        async addListener(eventName, cb) {
+          if (eventName === 'fileOpened' && state.launch) {
+            const f = state.launch
+            state.launch = null
+            try {
+              sessionStorage.setItem('ttak-v100-launch', '1')
+            } catch {
+              /* 무시 */
+            }
+            setTimeout(() => cb(f), 30)
+          }
+          return { remove() {} }
+        },
+        convertFileSrc(url) {
+          state.convertCalls += 1
+          return url
+        },
+      }
+    },
+    { folder, seedItems, launch }
+  )
+
+  const page = await mockCtx.newPage()
+  wire(page, bucket, 'v100-native')
+  await page.goto(BASE, { waitUntil: 'load' })
+  // ① ACTION_VIEW 로 전달된 파일(콜드 스타트) → fileOpened 이벤트 → 자동 열기
+  await waitLoaded(page)
+  const launchMeta = await page.evaluate(() => window.__ttakdomyeon.getMeta())
+  check(
+    'v1.0.0 ACTION_VIEW 수신: 파일 관리자에서 .dwg/.dxf 탭(콜드 스타트) → TtakFileBridge fileOpened → 네이티브 파일을 읽어 자동 열기 (launch-sample.dxf)',
+    !!launchMeta && launchMeta.fileName === 'launch-sample.dxf' && launchMeta.kind === 'dxf' && launchMeta.entityCount > 0,
+    JSON.stringify(launchMeta && { fileName: launchMeta.fileName, kind: launchMeta.kind, entityCount: launchMeta.entityCount })
+  )
+  await page.screenshot({ path: path.join(OUT, 'v100-launch-open.png') })
+
+  // ② 새로고침(런치 1회 소비 후) → 빈 화면에 Android 앱 전용 「도면 폴더」 섹션
+  await page.goto(BASE, { waitUntil: 'load' })
+  await page.waitForSelector('[data-testid="empty-state"]', { timeout: 20000 })
+  await page.waitForSelector('[data-testid="folder-panel"]', { timeout: 10000 })
+  const folderIdle = await page.locator('[data-testid="folder-panel"]').innerText()
+  check(
+    'v1.0.0 도면 폴더 섹션(Android 앱): 빈 화면에 「도면 폴더」 · Android 앱 배지 · 도면 폴더 선택 버튼 · 전체 저장소 권한 없음 안내 노출',
+    /도면 폴더/.test(folderIdle) && /Android 앱/.test(folderIdle) && (await page.locator('[data-testid="folder-pick"]').count()) === 1 && /전체 저장소 권한 없음/.test(folderIdle),
+    folderIdle.replace(/\n/g, ' | ').slice(0, 200)
+  )
+
+  // ③ 도면 폴더 1회 선택 → .dwg/.dxf 모아 보기 · 수정 날짜 + 용량 · 최신순 기본 정렬
+  await page.locator('[data-testid="folder-pick"]').tap()
+  await page.waitForSelector('[data-testid="folder-row"]', { timeout: 10000 })
+  const rows1 = await page.locator('[data-testid="folder-row"]').evaluateAll((els) => els.map((e) => ({ name: e.getAttribute('data-name'), fav: e.getAttribute('data-favorite'), text: e.innerText })))
+  check(
+    'v1.0.0 도면 폴더 선택(ACTION_OPEN_DOCUMENT_TREE 목): 폴더 안 .dwg/.dxf 3개 자동 수집 · 최신순 기본 정렬 c-new.dwg(08:15) → b-plan.dwg(02:00) → a-old.dxf(전날)',
+    rows1.length === 3 && rows1.map((r) => r.name).join(',') === 'c-new.dwg,b-plan.dwg,a-old.dxf' && rows1.every((r) => r.fav === '0'),
+    JSON.stringify(rows1.map((r) => r.name))
+  )
+  const currentText = await page.locator('[data-testid="folder-current"]').innerText()
+  const countText = await page.locator('[data-testid="folder-count"]').innerText()
+  check(
+    'v1.0.0 파일 정보 표시: 수정한 날짜(YYYY.MM.DD HH:mm) + 용량(512 KB · 2.0 MB · 8 KB) · DWG/DXF 배지 · 폴더 이름/개수',
+    /2026\.12\.30 08:15/.test(rows1[0].text) && /512 KB/.test(rows1[0].text) && /2026\.12\.30 02:00/.test(rows1[1].text) && /2\.0 MB/.test(rows1[1].text) && /2026\.12\.29 05:30/.test(rows1[2].text) && /8 KB/.test(rows1[2].text) && /DWG/.test(rows1[0].text) && /DXF/.test(rows1[2].text) && /Download\/drawings/.test(currentText) && /3개/.test(countText),
+    JSON.stringify({ texts: rows1.map((r) => r.text.replace(/\n/g, ' | ')), currentText, countText })
+  )
+  await page.screenshot({ path: path.join(OUT, 'v100-folder-list.png') })
+
+  // ④ 오른쪽 ★ 즐겨찾기 → 별도 탭 없이 맨 위 고정 · localStorage 로컬 저장
+  await page.locator('[data-testid="folder-row"][data-name="a-old.dxf"] [data-testid="folder-star"]').tap()
+  await page.waitForTimeout(200)
+  const rows2 = await page.locator('[data-testid="folder-row"]').evaluateAll((els) =>
+    els.map((e) => ({ name: e.getAttribute('data-name'), fav: e.getAttribute('data-favorite'), on: e.querySelector('[data-testid="folder-star"]')?.getAttribute('aria-pressed') }))
+  )
+  const favStored = await page.evaluate(() => {
+    try {
+      return JSON.parse(localStorage.getItem('ttakdomyeon.folder.favorites') || '[]')
+    } catch {
+      return null
+    }
+  })
+  check(
+    'v1.0.0 ★ 즐겨찾기(오른쪽 · 상단 고정): a-old.dxf ★ → 별도 탭 없이 목록 맨 위로 고정 · aria-pressed=true · localStorage ttakdomyeon.folder.favorites 에 URI 저장(권한 0)',
+    rows2[0].name === 'a-old.dxf' && rows2[0].fav === '1' && rows2[0].on === 'true' && rows2[1].name === 'c-new.dwg' && Array.isArray(favStored) && favStored.includes('samples/piping-sample.dxf'),
+    JSON.stringify({ rows2, favStored })
+  )
+  await page.locator('[data-testid="folder-row"][data-name="a-old.dxf"] [data-testid="folder-star"]').tap()
+  await page.waitForTimeout(150)
+  const rows2b = await page.locator('[data-testid="folder-row"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-name')))
+  check('v1.0.0 ★ 해제: 즐겨찾기 해제 → 최신순 기본 자리(c-new.dwg → b-plan.dwg → a-old.dxf)로 복귀', rows2b.join(',') === 'c-new.dwg,b-plan.dwg,a-old.dxf', rows2b.join(','))
+  await page.locator('[data-testid="folder-row"][data-name="a-old.dxf"] [data-testid="folder-star"]').tap()
+  await page.waitForTimeout(150)
+
+  // ⑤ 원본 파일 삭제 → 확인 팝업 필수 → 취소/삭제
+  const delUri = seedItems[0].uri
+  await page.locator('[data-testid="folder-row"][data-name="b-plan.dwg"] [data-testid="folder-delete"]').tap()
+  await page.waitForSelector('[data-testid="folder-delete-modal"]')
+  const delModalText = await page.locator('[data-testid="folder-delete-modal"]').innerText()
+  const afterModalOpen = await page.evaluate(() => window.__ttakNativeState.deleted.length)
+  check(
+    'v1.0.0 원본 삭제 확인 팝업: × 탭 → 파일명·되돌릴 수 없음 안내 모달 · 모달이 뜬 동안에는 삭제 미호출',
+    /b-plan\.dwg/.test(delModalText) && /되돌릴 수 없어요/.test(delModalText) && /삭제/.test(delModalText) && afterModalOpen === 0,
+    delModalText.replace(/\n/g, ' | ').slice(0, 200)
+  )
+  await page.locator('[data-testid="folder-delete-cancel"]').tap()
+  await page.waitForSelector('[data-testid="folder-delete-modal"]', { state: 'detached' })
+  const afterCancel = await page.locator('[data-testid="folder-row"]').count()
+  check(
+    'v1.0.0 삭제 취소: 팝업 취소 → 파일 그대로(행 3개 유지 · 삭제 호출 0)',
+    afterCancel === 3 && (await page.evaluate(() => window.__ttakNativeState.deleted.length)) === 0,
+    `rows=${afterCancel}`
+  )
+
+  await page.locator('[data-testid="folder-row"][data-name="b-plan.dwg"] [data-testid="folder-delete"]').tap()
+  await page.waitForSelector('[data-testid="folder-delete-modal"]')
+  await page.locator('[data-testid="folder-delete-confirm"]').tap()
+  await page.waitForSelector('[data-testid="folder-delete-modal"]', { state: 'detached' })
+  await page.waitForTimeout(250)
+  const afterDelete = await page.locator('[data-testid="folder-row"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-name')))
+  const deletedState = await page.evaluate(() => window.__ttakNativeState.deleted.slice())
+  const toastText = await page.locator('.toast').innerText().catch(() => '')
+  check(
+    'v1.0.0 SAF 허용 폴더 원본 삭제: 확인 팝업에서 삭제 → DocumentsContract.deleteDocument 호출(URI 일치) → 목록에서 사라짐(행 2개) · 삭제 토스트',
+    deletedState.length === 1 && deletedState[0] === delUri && afterDelete.join(',') === 'a-old.dxf,c-new.dwg' && /삭제했어요/.test(toastText),
+    JSON.stringify({ deletedState, afterDelete, toastText })
+  )
+
+  // ⑥ 새로고침 → 즐겨찾기 로컬 저장 유지(폴더 다시 선택) + 폴더 파일 열기 → 최근 도면(보관함) 자동 저장
+  await page.goto(BASE, { waitUntil: 'load' })
+  await page.waitForSelector('[data-testid="empty-state"]', { timeout: 20000 })
+  await page.locator('[data-testid="folder-pick"]').tap()
+  await page.waitForSelector('[data-testid="folder-row"]', { timeout: 10000 })
+  const rows3 = await page.locator('[data-testid="folder-row"]').evaluateAll((els) => els.map((e) => ({ name: e.getAttribute('data-name'), fav: e.getAttribute('data-favorite') })))
+  check(
+    'v1.0.0 즐겨찾기 로컬 저장 유지: 새로고침 후 폴더 다시 연결 → a-old.dxf ★ 맨 위 고정 유지(data-favorite=1 · 나머지는 최신순)',
+    rows3.length === 3 && rows3[0].name === 'a-old.dxf' && rows3[0].fav === '1' && rows3[1].name === 'c-new.dwg' && rows3[2].fav === '0',
+    JSON.stringify(rows3)
+  )
+
+  await page.locator('[data-testid="folder-row"][data-name="a-old.dxf"] [data-testid="folder-open"]').tap()
+  await waitLoaded(page)
+  const openedMeta = await page.evaluate(() => window.__ttakdomyeon.getMeta())
+  await page.waitForTimeout(1400)
+  const dbAfter = await readVaultDb(page)
+  check(
+    'v1.0.0 폴더에서 도면 열기 → 뷰어 표시 + 최근 도면 자동 저장(IndexedDB 보관함): a-old.dxf 열림 · vault meta 에 저장(목록에서 빼기 가능)',
+    !!openedMeta && openedMeta.fileName === 'a-old.dxf' && openedMeta.entityCount > 0 && dbAfter.meta.some((m) => m.fileName === 'a-old.dxf'),
+    JSON.stringify({ opened: openedMeta && { fileName: openedMeta.fileName, ent: openedMeta.entityCount }, vault: dbAfter.meta.map((m) => m.fileName) })
+  )
+  await page.locator('[data-testid="btn-vault"]').tap()
+  await page.waitForSelector('[data-testid="vault-sheet"]')
+  const sheetHasFolder = (await page.locator('[data-testid="vault-sheet"] [data-testid="folder-panel"]').count()) === 1
+  const sheetHasVault = (await page.locator('[data-testid="vault-sheet"] [data-testid="vault-row"][data-file="a-old.dxf"]').count()) === 1
+  await page.locator('[data-testid="vault-sheet"] button[aria-label="닫기"]').tap()
+  await page.waitForSelector('[data-testid="vault-sheet"]', { state: 'detached' })
+  check('v1.0.0 보관함 시트(도면 화면): 도면 폴더 섹션 + 최근 저장된 a-old.dxf 보관함 행 함께 노출 · 닫기 동작', sheetHasFolder && sheetHasVault, JSON.stringify({ sheetHasFolder, sheetHasVault }))
+
+  // 보관함에서 빼기(최근 도면 목록에서 제거) — 폴더 원본은 유지
+  await page.locator('[data-testid="btn-vault"]').tap()
+  await page.waitForSelector('[data-testid="vault-sheet"]')
+  await page.locator('[data-testid="vault-sheet"] [data-testid="vault-row"][data-file="a-old.dxf"] [data-testid="vault-delete"]').tap()
+  await page.waitForTimeout(300)
+  const dbAfterRemove = await readVaultDb(page)
+  const folderStillHasFile = await page.evaluate(() => window.__ttakNativeState.items.some((x) => x.name === 'a-old.dxf'))
+  await page.locator('[data-testid="vault-sheet"] button[aria-label="닫기"]').tap()
+  check(
+    'v1.0.0 최근 도면 목록에서 빼기: 보관함 × → a-old.dxf 만 IndexedDB 목록에서 제거(먼저 연 launch-sample.dxf 1개 유지) · 도면 폴더 원본 파일은 그대로 유지',
+    !dbAfterRemove.meta.some((m) => m.fileName === 'a-old.dxf') && dbAfterRemove.meta.some((m) => m.fileName === 'launch-sample.dxf') && folderStillHasFile,
+    JSON.stringify({ meta: dbAfterRemove.meta.map((m) => m.fileName), folderStillHasFile })
+  )
+  await mockCtx.close()
+
+  // ⑦ 일반 브라우저(웹 PWA)에는 Android 전용 도면 폴더 섹션이 보이지 않는다 · 정보(i) 창 버전/링크
+  const webCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+  const webPage = await webCtx.newPage()
+  wire(webPage, bucket, 'v100-web')
+  await webPage.goto(BASE, { waitUntil: 'load' })
+  await webPage.waitForSelector('[data-testid="empty-state"]', { timeout: 20000 })
+  const webFolder = await webPage.locator('[data-testid="folder-panel"]').count()
+  await webPage.locator('[data-testid="header-info"]').click()
+  await webPage.waitForSelector('[data-testid="info-modal"]')
+  const webInfo = await webPage.locator('[data-testid="info-modal"]').innerText()
+  const webFieldTipHref = await webPage.locator('[data-testid="info-fieldtip-link"]').getAttribute('href')
+  await webCtx.close()
+  check(
+    'v1.0.0 정보(i) 창(웹): 앱 버전 딱도면 v1.0.0 · 딱공수 소개 옆 현장꿀팁연구소 유튜브 1줄 링크(https://www.youtube.com/@fieldtip_lab)',
+    /딱도면 v1\.0\.0/.test(webInfo) && webFieldTipHref === 'https://www.youtube.com/@fieldtip_lab' && /현장꿀팁연구소/.test(webInfo),
+    JSON.stringify({ href: webFieldTipHref })
+  )
+  check('v1.0.0 웹(PWA)에서는 Android 전용 「도면 폴더」 섹션 미노출(folder-panel 0개) — 기존 웹 화면 그대로', webFolder === 0, `count=${webFolder}`)
 }
 
 // ===========================================================================

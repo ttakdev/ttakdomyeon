@@ -45,6 +45,8 @@ import { MeasurePanel } from './components/MeasurePanel'
 import { LayersSheet } from './components/LayersSheet'
 import { SearchSheet } from './components/SearchSheet'
 import { RecentSheet } from './components/RecentSheet'
+import { FolderPanel } from './components/FolderPanel'
+import { isNativeApp, nativeOnFileOpened, nativeReadFile, type NativeFileInfo } from './lib/native'
 import { InfoModal } from './components/InfoModal'
 import { SettingsModal } from './components/SettingsModal'
 import { Modal } from './components/Modal'
@@ -906,7 +908,7 @@ export function App() {
       getSnapRadiusPx: () => SNAP_RADIUS_PX,
       /* v2.14: 얇은 선 모드 — 항상 ON 고정 */
       getThinLines: () => true,
-      /* v2.11: 1손가락 제스처 설정값 (롱프레스 ms · 이동 허용 px) — v2.16: 터치 루페 위쪽 오프셋(52) · 드래그 감속(0.5×) */
+      /* v2.11: 1손가락 제스처 설정값 (롱프레스 ms · 이동 허용 px) — v2.16: 터치 루페 위쪽 오프셋(52) · 드래그 감속(0.75×) */
       getGestureConfig: () => ({ longPressMs: LONG_PRESS_MS, moveTolPx: LONG_PRESS_MOVE_TOL, touchOffsetY: TOUCH_OFFSET_Y, loupeDragScale: LOUPE_DRAG_SCALE }),
       /* v2.11: 현재 뷰포트 영역(여유 마진 포함) */
       getViewRegion: (margin = SNAP_VIEW_MARGIN) => viewWorldRect(margin),
@@ -1389,6 +1391,57 @@ export function App() {
   )
   const openFileRef = useRef(openFile)
   openFileRef.current = openFile
+
+  // -------------------------------------------------------------------------
+  // v1.0.0 Android 앱 — 파일 관리자·카톡에서 .dwg/.dxf 를 탭해 전달된 파일(ACTION_VIEW) 열기
+  //   · 콜드 스타트분은 네이티브 플러그인이 보관했다가 fileOpened 이벤트로 전달한다
+  //   · 뷰어가 준비되기 전에 오면 launchFileRef 에 두고 viewerReady 가 되면 연다
+  // -------------------------------------------------------------------------
+  const launchFileRef = useRef<File | null>(null)
+  const viewerReadyRef = useRef(viewerReady)
+  viewerReadyRef.current = viewerReady
+  useEffect(() => {
+    if (!isNativeApp()) return
+    let cancelled = false
+    let remove: (() => void) | null = null
+    const handleOpened = async (info: NativeFileInfo) => {
+      try {
+        const file = await nativeReadFile(info)
+        if (cancelled) return
+        launchFileRef.current = file
+        if (viewerReadyRef.current) {
+          launchFileRef.current = null
+          void openFileRef.current(file)
+        }
+      } catch {
+        if (!cancelled) showToast('전달받은 도면을 열지 못했어요. 파일 관리자에서 다시 열어 보세요.')
+      }
+    }
+    void (async () => {
+      try {
+        const off = await nativeOnFileOpened((info) => {
+          void handleOpened(info)
+        })
+        if (cancelled) off()
+        else remove = off
+      } catch {
+        /* 네이티브 브리지 없음 */
+      }
+    })()
+    return () => {
+      cancelled = true
+      if (remove) remove()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  useEffect(() => {
+    if (!viewerReady) return
+    const f = launchFileRef.current
+    if (!f) return
+    launchFileRef.current = null
+    void openFileRef.current(f)
+  }, [viewerReady])
 
   const openSample = () => {
     void loadRequestRef.current({ type: 'sample', name: '배관 평면 샘플.dxf' })
@@ -2162,6 +2215,7 @@ export function App() {
               onToggleFavorite={(m) => void handleToggleFavorite(m.id)}
               onDeleteVaultItem={(m) => void handleDeleteVaultItem(m.id)}
               onClearVault={() => setConfirmClear(true)}
+              folderPanel={<FolderPanel onOpenFile={openFile} onToast={showToast} />}
             />
           )}
 
@@ -2295,6 +2349,7 @@ export function App() {
           onDelete={(m) => void handleDeleteVaultItem(m.id)}
           onClearAll={() => setConfirmClear(true)}
           onClose={() => setDrawer(null)}
+          folderPanel={<FolderPanel onOpenFile={openFile} onToast={showToast} />}
         />
       )}
 

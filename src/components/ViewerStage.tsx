@@ -38,10 +38,11 @@ export const LONG_PRESS_MS = 500
 export const LONG_PRESS_MOVE_TOL = 10
 /** v2.16: 터치 롱프레스 루페 활성 중 커서를 손가락보다 위로 띄우는 오프셋(CSS px) — 엄지에 가리지 않게 */
 export const TOUCH_OFFSET_Y = 52
-/** v2.16: 터치 루페 활성 중 드래그 감속 배율(×5 미세 조작) — 마우스·펜은 1.0× 유지 */
-export const LOUPE_DRAG_SCALE = 0.5
+/** v2.16: 터치 루페 활성 중 드래그 감속 배율(×5 미세 조작) — 마우스·펜은 1.0× 유지
+ *  v1.0.0: 0.5 → 0.75 완화(사용자 지시 "커서가 너무 늦게 따라온다" · "앱화하면서 0.75 해버려도되고") */
+export const LOUPE_DRAG_SCALE = 0.75
 
-/** v2.16: 터치 롱프레스 루페 진입 순간의 기준 좌표(캔버스 CSS px) — 위쪽 오프셋 + 0.5× 감속 기준점 */
+/** v2.16: 터치 롱프레스 루페 진입 순간의 기준 좌표(캔버스 CSS px) — 위쪽 오프셋 + 0.75× 감속 기준점 */
 interface TouchAnchor {
   pointerX: number
   pointerY: number
@@ -254,7 +255,7 @@ export function ViewerStage(props: ViewerStageProps) {
    * v2.16: 포인터 클라이언트 좌표 → 측정 커서(캔버스 CSS px).
    *  - 마우스·펜(또는 캡처 없음): 포인터 그대로(오프셋 0 · 1.0×), 캔버스 밖이면 null.
    *  - 터치 롱프레스 루페: 진입 순간 기준점(anchor)에서 위로 TOUCH_OFFSET_Y(52px) 띄운 커서 +
-   *    드래그 델타 × LOUPE_DRAG_SCALE(0.5). 화면 경계(0..width, 0..height)로 클램핑한다.
+   *    드래그 델타 × LOUPE_DRAG_SCALE(0.75). 화면 경계(0..width, 0..height)로 클램핑한다.
    */
   const resolveCursor = (clientX: number, clientY: number, session: CaptureSession | null): { cx: number; cy: number } | null => {
     const v = viewerRef.current
@@ -272,7 +273,7 @@ export function ViewerStage(props: ViewerStageProps) {
     return { cx: px, cy: py }
   }
 
-  /** 화면 포인터 위치 → 도면 좌표 · OSNAP · ORTHO 후보 계산 (v2.16: 터치 루페는 위쪽 오프셋 + 0.5× 감속 커서를 쓴다) */
+  /** 화면 포인터 위치 → 도면 좌표 · OSNAP · ORTHO 후보 계산 (v2.16: 터치 루페는 위쪽 오프셋 + 0.75× 감속 커서를 쓴다) */
   const computeAt = (clientX: number, clientY: number, active: boolean, sessionOverride?: CaptureSession | null): { live: LiveState; cx: number; cy: number; corner: 'top-left' | 'top-right' } | null => {
     const p = propsRef.current
     const v = viewerRef.current
@@ -626,7 +627,7 @@ export function ViewerStage(props: ViewerStageProps) {
       }
       gesture = { stage: 'loupe', pointerId: g.pointerId }
       // v2.16: 터치 롱프레스 진입 순간의 기준 커서(포인터보다 위로 TOUCH_OFFSET_Y)와 기준 손가락 좌표를 기록
-      //        → 이후 드래그는 anchor 기준 0.5× 감속 · 상단/좌우 경계 클램핑
+      //        → 이후 드래그는 anchor 기준 0.75× 감속 · 상단/좌우 경계 클램핑
       let touchAnchor: TouchAnchor | null = null
       try {
         const rect = viewer.GetCanvas().getBoundingClientRect()

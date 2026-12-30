@@ -2873,3 +2873,58 @@ p {
 .settings-snap-detail {
   margin-top: 6px;
 }
+
+/* ===========================================================================
+   v1.0.0 — Android Capacitor 앱화 (정보(i) 현장꿀팁연구소 링크 · 도면 폴더 섹션)
+   =========================================================================== */
+.info-fieldtip-link {
+  margin-top: 8px;
+  justify-content: center;
+  text-decoration: none;
+  font-size: 12px;
+}
+
+.folder-panel {
+  margin-top: 14px;
+}
+
+.folder-current {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-faint);
+  padding: 2px 4px;
+  min-width: 0;
+}
+
+.folder-current-name {
+  font-weight: 700;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.folder-current-count {
+  margin-left: auto;
+  flex: 0 0 auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.folder-error {
+  margin: 2px 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--danger);
+}
+
+.folder-busy {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.folder-row.is-fav {
+  border-color: color-mix(in srgb, #fbbf24 42%, var(--border));
+}

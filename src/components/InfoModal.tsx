@@ -1,4 +1,4 @@
-import { APP_NAME, APP_VERSION, GITHUB_REPO_URL } from '../config'
+import { APP_NAME, APP_VERSION, FIELD_TIP_HANDLE, FIELD_TIP_NAME, FIELD_TIP_URL, GITHUB_REPO_URL } from '../config'
 import type { DrawingMeta } from '../types'
 import type { VaultStats } from '../lib/storage'
 import { formatBytes } from '../lib/storage'
@@ -140,6 +140,16 @@ export function InfoModal({ open, onClose, meta, onTtakOpen, autoSave, vaultStat
 
         <div className="info-section-title">함께 쓰면 좋은 앱</div>
         <PromoInfoCard onOpen={onTtakOpen} />
+        <a
+          className="btn btn-ghost btn-block info-fieldtip-link"
+          href={FIELD_TIP_URL}
+          target="_blank"
+          rel="noreferrer noopener"
+          data-testid="info-fieldtip-link"
+        >
+          <IconExternal width={15} height={15} />
+          {FIELD_TIP_NAME} 유튜브 · {FIELD_TIP_HANDLE}
+        </a>
 
         <div className="info-section-title">오픈소스 라이선스 고지</div>
         <ul className="license-list" data-testid="license-list">

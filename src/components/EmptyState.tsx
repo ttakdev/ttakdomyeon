@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import type { SavedDrawingMeta, VaultStats } from '../lib/storage'
 import { IconFolderOpen, IconLock, IconRuler } from './Icons'
 import { PromoMiniBanner } from './Promo'
@@ -14,6 +15,8 @@ interface EmptyStateProps {
   onToggleFavorite: (m: SavedDrawingMeta) => void
   onDeleteVaultItem: (m: SavedDrawingMeta) => void
   onClearVault: () => void
+  /** v1.0.0: Android 앱 전용 도면 폴더 섹션 (웹에서는 null) */
+  folderPanel?: ReactNode
 }
 
 export function EmptyState({
@@ -27,6 +30,7 @@ export function EmptyState({
   onToggleFavorite,
   onDeleteVaultItem,
   onClearVault,
+  folderPanel,
 }: EmptyStateProps) {
   return (
     <section className="empty-state" data-testid="empty-state">
@@ -74,6 +78,8 @@ export function EmptyState({
             <IconLock width={15} height={15} />
             <span>도면은 외부 서버로 전송되지 않고 기기 안에서만 열립니다.</span>
           </div>
+
+          {folderPanel}
 
           <VaultPanel
             variant="section"

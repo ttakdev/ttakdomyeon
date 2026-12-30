@@ -144,10 +144,15 @@ ttakdomyeon/
 │  └─ components/
 │     ├─ Header.tsx  EmptyState.tsx  ViewerStage.tsx  Toolbar.tsx  MeasurePanel.tsx
 │     ├─ Vault.tsx  RecentSheet.tsx  빈 화면 보관함 섹션 · 도면 위 보관함 시트
+│     ├─ FolderPanel.tsx      Android 앱 전용 도면 폴더(SAF) · ★ 즐겨찾기 상단 고정 · 원본 삭제 확인 팝업
 │     ├─ Sheet.tsx  LayersSheet.tsx  SearchSheet.tsx  Modal.tsx  InfoModal.tsx
 │     ├─ Promo.tsx             딱공수 ① 미니 배너 · ② 초슬림 바 · ③ 정보 카드 · 소개 팝업 · 스토어 안내
 │     └─ Icons.tsx
-├─ e2e/verify.mjs              실측 검증 스크립트 (v2.16: 441개 체크)
+├─ e2e/verify.mjs              실측 검증 스크립트 (v1.0.0: v2.16 441개 갱신 + v1.0.0 신규)
+├─ capacitor.config.ts         Capacitor Android 설정 (com.ttakdomyeon.app · 딱도면 · webDir dist)
+├─ android/                    Android Studio 프로젝트 (Capacitor 9 · TtakFileBridgePlugin.java · mipmap/스플래시)
+├─ AAB_빌드_실행.bat           PC 원클릭 AAB 빌드 (npm build → cap sync → gradlew bundleRelease)
+├─ README_ANDROID_BUILD.md     Android 빌드·서명·Play 업로드 가이드
 ├─ test-fixtures/              공개 테스트 DWG 3종 + EUC-KR DXF + 잘못된 파일 + 생성 픽스처(xclip-basic·stress-135layers·v22-display, e2e용·gitignored·dist 미포함)
 ├─ LICENSE                     GPL-3.0 전문
 ├─ THIRD-PARTY-NOTICES.md
@@ -197,20 +202,21 @@ npm run build
 
 ---
 
-## 추후 Capacitor Android 포장 절차
+## Android 앱 (v1.0.0 · Capacitor) — 완료
 
-```bash
-npm i -D @capacitor/core @capacitor/cli @capacitor/android
-npx cap init "딱도면" com.ttakdev.ttakdomyeon --web-dir=dist
-npx cap add android
-npm run build
-npx cap sync android
-npx cap open android     # Android Studio에서 APK/AAB 빌드
-```
-
-- `webDir`는 `dist` 하나만 가리키면 됩니다. `base: './'` + 상대 경로 자산이라 Capacitor의 `https://localhost/`에서 그대로 동작합니다.
-- Service Worker는 `src/lib/pwa.ts`에서 `window.Capacitor.isNativePlatform()`이면 등록하지 않습니다.
-- 세로 고정/상태바 색·앱 아이콘은 `public/icons/icon-512.png`를 재사용하면 됩니다.
+- 패키지명 **`com.ttakdomyeon.app`** · 홈 화면 이름 **딱도면** · `versionCode 1` / `versionName "1.0.0"` · **Capacitor 9** (`@capacitor/core` · `@capacitor/cli` · `@capacitor/android`)
+- 설정: `capacitor.config.ts` (`appId`, `appName: '딱도면'`, `webDir: 'dist'`) · `android/` Android Studio 프로젝트 · `dist/` 를 앱 번들 안에 통째로 넣는 **100% 오프라인 자립 번들**
+- 빌드·서명·Play 업로드 절차: **[`README_ANDROID_BUILD.md`](./README_ANDROID_BUILD.md)** — PC 에서 **`AAB_빌드_실행.bat`** 더블클릭(`npm run build` → `npx cap sync android` → `gradlew.bat bundleRelease`)
+- Android 기능 (모두 SAF 기반 · **`MANAGE_EXTERNAL_STORAGE` 없음** · 저장소 권한 미선언):
+  - **`.dwg` / `.dxf` 탭 → 딱도면 바로 열기** — `AndroidManifest.xml` `ACTION_VIEW`(content:// · file:// · 도면 MIME · `.*\.dwg/.dxf`) → `TtakFileBridgePlugin.handleOnNewIntent()` → JS `fileOpened` 이벤트 → `nativeReadFile()` → `openFile()`
+  - **도면 폴더 1회 허용** — `ACTION_OPEN_DOCUMENT_TREE` + `takePersistableUriPermission` → `listFolder()` 가 폴더(하위 폴더 포함 · 최대 500개 · 깊이 6) 안의 `.dwg / .dxf` 를 모아 `FolderPanel.tsx` 에 표시
+  - **파일 수정 날짜 + 용량 표시** (`YYYY.MM.DD HH:mm` · `KB/MB`) · **최신순 기본 정렬**
+  - **오른쪽 ★ 즐겨찾기** — 별도 탭 없이 목록 맨 위 고정 · `localStorage ttakdomyeon.folder.favorites`(로컬 저장 · 권한 0)
+  - **SAF 허용 폴더 안 원본 파일 삭제** — × → **확인 팝업 필수**(`folder-delete-modal`) → `DocumentsContract.deleteDocument`
+  - **최근 도면** — 기존 IndexedDB 보관함(`ttakdomyeon-local`) 자동 저장 · 목록에서 빼기(×) · ★ 즐겨찾기 상단 고정
+  - **아이콘** — 확정 CAD 아이콘 3종(`public/icons/`) → Android `mipmap-*`(레거시 · 원형 · 적응형 `ic_launcher_foreground`) + 어두운 스플래시 (`scripts/make-android-icons.py`)
+  - **`정보(i)` 창** — 딱공수 소개 옆 **현장꿀팁연구소** 유튜브 1줄 링크(`https://www.youtube.com/@fieldtip_lab`)
+  - **결제/후원 없음** (Play Billing · 광고 SDK 미포함)
 - GPL-3.0 앱이므로 스토어 등록 시 앱 내 라이선스 고지와 소스 코드 링크(정보 모달)가 유지되어야 합니다.
   스토어 설명/데이터 보안 양식에는 "도면 데이터 수집·전송 없음(기기 내 처리), 광고 없음"으로 기재.
 
@@ -225,7 +231,7 @@ npx cap open android     # Android Studio에서 APK/AAB 빌드
 - **얇은 선(v2.12, v2.14 항상 ON 고정)**: 굵은 폴리라인(폭 43/40/41·대시 리본)의 폭 정보가 보이지 않고 항상 헤어라인 중심선으로만 보입니다(v2.14: 설정 창 ON/OFF 토글 제거 · 과거 `localStorage` 값과 무관하게 항상 ON — 도면에 지정된 폭 리본대로 보는 방법은 없습니다). 씬에 리본과 중심선을 함께 담으므로 굵은 폴리라인이 많은 도면은 메모리를 더 씁니다. 선 굵기 `lineweight`(370)는 미지원 그대로입니다(굵게 보이던 원인은 폴리라인 폭 리본).
 - **루페 벡터 실렌더(v2.15)**: 루페는 같은 `dxf-viewer` 씬·렌더러로 오프스크린 `WebGLRenderTarget`(MSAA 4× · 백킹 `148 × min(devicePixelRatio, 3)`)에 한 번 더 그린 뒤 `readRenderTargetPixels` 로 읽어 2D 캔버스에 복사합니다. 동기 픽셀 읽기라 일부 GPU 드라이버에서 성능 경고가 뜰 수 있고, 렌더러 손실 등으로 실패하면 종전 `drawImage` 래스터 확대로 조용히 폴백합니다. 실물 대형 도면·현장 단말 실기는 익명 소형 픽스처 + 헤드리스 Chromium 기준으로만 검증했습니다.
 - **스냅 자력(v2.15)**: 6 CSS px 고정이라 v2.12 의 약(6)/보통(10)/강(18) 선택은 없습니다(더 넓은 자력이 필요해지면 코드 상수 `SNAP_RADIUS_PX` 를 바꿔야 합니다). 보조 스냅(PERP·NEAR)은 3.6px 입니다.
-- **터치 오프셋·감속(v2.16)**: 52px 위쪽 오프셋과 0.5× 감속은 터치 롱프레스 루페(`pointerType === 'touch'`)에만 적용됩니다. 마우스·펜은 종전처럼 오프셋 0px·1.0× 이고, 짧은 탭·1손가락 Pan은 오프셋 없이 기존과 같습니다. 상수는 `ViewerStage.tsx` 의 `TOUCH_OFFSET_Y`(52) · `LOUPE_DRAG_SCALE`(0.5) 입니다.
+- **터치 오프셋·감속(v2.16, v1.0.0 0.75)**: 52px 위쪽 오프셋과 0.75× 감속은 터치 롱프레스 루페(`pointerType === 'touch'`)에만 적용됩니다. 마우스·펜은 종전처럼 오프셋 0px·1.0× 이고, 짧은 탭·1손가락 Pan은 오프셋 없이 기존과 같습니다. 상수는 `ViewerStage.tsx` 의 `TOUCH_OFFSET_Y`(52) · `LOUPE_DRAG_SCALE`(0.75) 입니다.
 - **2분할 보기(v2.13)**: 같은 파일을 두 창에 열 때 원본 DXF 바이트는 공유하지만 `dxf-viewer` 가 뷰어마다 워커 파싱·WebGL 씬을 만들므로 파싱 결과 객체 자체는 공유하지 않습니다 — 21MB급 도면을 2분할하면 메모리·GPU 부하가 그만큼 늘어납니다(실물 대형 도면 실기 미검증). 보조 창에서 따로 연 도면은 보관함(IndexedDB)에 자동 저장하지 않고, 2분할 상태·보조 창 파일·시점은 새로고침 후 유지되지 않습니다. 두 창의 카메라 동기화(함께 이동)는 없습니다(독립 이동만). 보조 창의 문자 검색은 보조 도면의 문자 인덱스를 따로 만듭니다.
 - **dxf-viewer 자체 한계**: 선 굵기(lineweight)·투명도 미지원, 텍스트 스타일(굵기·폭·MTEXT 인라인 폰트)·고급 해치 옵션 미지원, Paper space/레이아웃/뷰포트 미지원. **v2.2**: LINE·POLYLINE·ARC·CIRCLE·ELLIPSE 의 LTYPE 대시와 폴리라인 폭(40/41/43)은 지원하지만 선 굵기(370)·문자 포함 복합 LTYPE·MTEXT 배경 마스크·WIPEOUT 은 미지원. **v2.3**: 그리기 순서는 색 분류 기반 고정 계층이다(회색 글자는 모든 선 아래). 미러 블록 안 **MTEXT** 는 바로 세우지 않고 그대로 미러된다(TEXT/ATTRIB 만 인스턴스별 보정). **v2.4**: MTEXT 인라인 높이(`\H`)·폭(`\W`) 코드와 STYLE 글꼴 파일 지정은만). 문자·도형 부착점·줄 간격·방향 벡터·회전은 정확). **MTEXT 부착점 보정**으로 위치가 달라졌다: 예전에는 줄 전체 높이(5/3×글자높이)를 상자로 써서 MIDDLE/BOTTOM 부착 글자가 약 1/3 글자높이만큼 위(90° 회전 시 왼쪽)로 밀려 있었다.
 - **미지원/미검증 엔티티**: XREF, IMAGE/OLE, 3D 솔리드·ACIS(REGION/3DSOLID), 일부 동적 블록. DIMENSION은 선형 치수 위주로만 렌더. **v2.4**: `ACAD_TABLE` 표는 DXF 가 담은 익명 블록(`*T…`)을 그대로 그리는 것을 우선하고, 블록이 없으면 열 너비(142)·행 높이(141)·셀 문자(302/300/1)로 테두리와 글자를 합성한다(합성 표의 글자 크기는 행 높이 0.6배·셀 폭 안으로 추정, 병합 셀·셀별 정렬·테두리 스타일은 블록이 있을 때만 정확). `TABLESTYLE` 의 머리글/타이틀 행 구분은 반영하지 않는다.
@@ -245,7 +251,18 @@ npx cap open android     # Android Studio에서 APK/AAB 빌드
 
 ---
 
-## v2.16 터치 롱프레스 커서 위쪽 오프셋(52px) · ×5 루페 0.5× 미세 조작 감속 (2026-12-30)
+## v1.0.0 Android Capacitor 앱화 (`com.ttakdomyeon.app` · versionCode 1) · LOUPE_DRAG_SCALE 0.75 (2026-12-30)
+
+- **드래그 튜닝** — `src/components/ViewerStage.tsx` `LOUPE_DRAG_SCALE` **`0.5 → 0.75`** 완화(`TOUCH_OFFSET_Y = 52` 유지). 터치 롱프레스 루페 드래그가 포인터 이동의 0.75배로 따라옵니다. 마우스·펜은 종전처럼 1.0×.
+- **앱 기본 정보** — `com.ttakdomyeon.app` · 홈 화면 이름 `딱도면` · `versionCode 1` · `versionName "1.0.0"` · `APP_VERSION = '1.0.0'` (웹 릴리스 표기 `APP_RELEASE = 'v2.16'` 은 유지).
+- **Capacitor 9 Android 프로젝트** — `capacitor.config.ts` · `android/` (AGP 9.4.1 · Gradle 9.8.2 · compileSdk 37 · minSdk 26 · Java 21) · `TtakFileBridgePlugin.java` 로컬 플러그인 · `MainActivity` 에서 `registerPlugin` · `assets/public` 에 `dist/` 동기화(`npx cap sync android`).
+- **Android 파일 관리 (Play 심사 안전형)** — `.dwg/.dxf` `ACTION_VIEW` 바로 열기 · 도면 폴더 1회 허용(`ACTION_OPEN_DOCUMENT_TREE` + `takePersistableUriPermission`) · 폴더 내 `.dwg/.dxf` 모아 보기 · 수정 날짜+용량 · 최신순 정렬 · 오른쪽 ★ 즐겨찾기 상단 고정(로컬 저장) · SAF 허용 폴더 원본 삭제(확인 팝업 필수). **`MANAGE_EXTERNAL_STORAGE`·저장소 권한 없음**(`INTERNET` 만 선언 — WebView 로컬 서버용·외부 요청 0).
+- **UI** — `src/lib/native.ts` (브리지 래퍼 · 웹에서는 no-op) · `src/components/FolderPanel.tsx` (Android 앱에서만 노출 · `window.__ttakNativeMock` 검증 목) · `VaultRow` ★ 를 목록 오른쪽으로 이동 · `정보(i)` 창에 **현장꿀팁연구소** 유튜브 링크 1줄.
+- **아이콘·스플래시** — 확정 CAD 아이콘 3종을 `public/icons/` 교체 + `scripts/make-android-icons.py` 로 `mipmap-*`/적응형/스플래시 생성.
+- **빌드 산출물** — `AAB_빌드_실행.bat` · `README_ANDROID_BUILD.md` · `android/keystore.properties.example`(실제 키·비밀번호·실명은 저장소에 없음 · `.gitignore` 제외).
+- **검증** — `npm run build` 성공 · `npm run verify` 결과는 아래 "검증 결과" 참고 · `npx cap sync android` 오류 0 · JDK/Android SDK 가 없는 이 환경에서는 실기기 Gradle/AAB 컴파일·서명·Play Console 업로드는 미검증.
+
+## v2.16 터치 롱프레스 커서 위쪽 오프셋(52px) · ×5 루페 0.75× 미세 조작 감속 (2026-12-30)
 
 사용자 확정(터치 롱프레스 중 커서가 손가락보다 위에 보이길 원함 · `×5` 루페 드래그가 너무 빨라 `0.5배` 감속 확정)을 반영했습니다. 익명 픽스처(`v27-display.dxf`)로만 검증했습니다.
 
@@ -520,8 +537,11 @@ v2.2 배포 뒤 현장 스크린샷에서 **거대한 회색 글자(큰 라벨 �
 
 ---
 
-## 검증 결과 (2026-12-30 v2.16, `npm run verify`)
+## 검증 결과 (2026-12-30 v1.0.0, `npm run verify`)
 
+- **v1.0.0: 457 / 457 체크 통과** (v2.16 441개 중 `LOUPE_DRAG_SCALE` 0.5→0.75 기대값 갱신 6개 + 신규 16개 = 457), 콘솔 에러 0 · 페이지 에러 0 · 실패 요청 0 · HTTP 4xx/5xx 0 · 외부 도메인 요청 0 · POST/PUT 0. 로그: `work/.verify-v100-2.log`.
+- **v1.0.0 갱신 6개**: 제스처 상수 `loupeDragScale=0.75` / 드래그 0.75×(+40,+20px → 커서 +30,+15px) / 4px 미세 이동 0.75×=3px 유지·대각 +30,+30 → +25.5,+22.5px / 상단 클램프 뒤 +40px → +30px / 좌우 클램프 +30px → +22.5px / v2.11 미세 이동 라벨.
+- **v1.0.0 신규 16개**: 정보(i) 창 현장꿀팁연구소 유튜브 1줄 링크(`https://www.youtube.com/@fieldtip_lab` · 딱공수 카드 옆) · 앱 버전 v1.0.0 / `ACTION_VIEW` launch 파일 수신(`window.__ttakNativeMock` → `fileOpened` → 자동 열기 launch-sample.dxf) / Android 앱 전용 도면 폴더 섹션 / `ACTION_OPEN_DOCUMENT_TREE` 목으로 폴더 선택 → .dwg/.dxf 3개 최신순 정렬 / 수정 날짜 `YYYY.MM.DD HH:mm` + 용량 + 배지 / 오른쪽 ★ 즐겨찾기 상단 고정 + `localStorage` 저장 / ★ 해제 복귀 / 원본 삭제 확인 팝업(모달 동안 미호출) / 삭제 취소 / 확인 팝업 삭제(`deleteDocument` URI 호출 · 행 제거 · 토스트) / 즐겨찾기 로컬 저장 새로고침 유지 / 폴더에서 도면 열기 → 뷰어 + 최근 도면 IndexedDB 자동 저장 / 보관함 시트에 도면 폴더 + 최근 도면 행 / 최근 도면 목록에서 빼기(원본 유지) / 웹 PWA 에서 도면 폴더 섹션 0개.
 - **v2.16: 441 / 441 체크 통과** (v2.15 430개 중 터치 롱프레스 기대값 갱신 — v2.11 루페 롱프레스·미세 이동, v2.14 0점/2점 롱프레스·취소, v2.15 모바일 벡터 루페는 교차점 화면 좌표 52px 아래 터치로 갱신하고 상태 1줄 버전 문자열 `v2.16 · …` 33곳, 정규식 5곳; 신규 11개 추가 = 441), 콘솔 에러 0 · 페이지 에러 0 · 실패 요청 0 · HTTP 4xx/5xx 0 · 외부 도메인 요청 0 · POST/PUT 0
 - v2.16 신규 11개: 제스처 상수(`TOUCH_OFFSET_Y=52`·`LOUPE_DRAG_SCALE=0.5`·`LONG_PRESS_MS=500`·`MOVE_TOL=10`) / 터치 롱프레스 52px 오프셋(자유점 → live·루페 중심·메인 마커 일치) / 드래그 0.5× 감속(+40,+20px → 커서 +20,+10px) / 손 뗐을 때 확정점 = 미리보기 live = 루페 중심 / 교차점 스냅·진행선 끝점 일관성(캡처 `downloads/ttakdomyeon-v216-touch-offset.png`) / 0.5× 감속 스냅 적용(4px 이동은 6px 안 유지, +30,+30px 는 이탈) / 두 번째 점 확정 = 미리보기 좌표 · 측정 완료 / 상단 경계 클램핑(y=40 → cursorY 0) / 클램프 뒤 드래그 0.5× / 좌우 경계 클램핑(폭·0) / 마우스 오프셋 0px·1.0× 유지(4곳 일치)
 

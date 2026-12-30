@@ -49,17 +49,6 @@ function VaultRow({
   const fullDate = new Date(m.lastOpenedAt).toLocaleString('ko-KR')
   return (
     <li className="vault-row" data-testid="vault-row" data-file={m.fileName} data-id={m.id} data-favorite={m.favorite ? '1' : '0'}>
-      <button
-        type="button"
-        className={`vault-star${m.favorite ? ' is-on' : ''}`}
-        onClick={() => onToggleFavorite(m)}
-        aria-pressed={m.favorite}
-        aria-label={m.favorite ? `${m.fileName} 즐겨찾기 해제` : `${m.fileName} 즐겨찾기 추가`}
-        title={m.favorite ? '즐겨찾기 해제' : '즐겨찾기'}
-        data-testid="vault-star"
-      >
-        <IconStar width={17} height={17} filled={m.favorite} />
-      </button>
       <button type="button" className="vault-main" onClick={() => onOpen(m)} aria-label={`${m.fileName} 열기`} data-testid="vault-open">
         <span className="vault-name">{m.fileName}</span>
         <span className="vault-meta">
@@ -78,6 +67,17 @@ function VaultRow({
             </>
           )}
         </span>
+      </button>
+      <button
+        type="button"
+        className={`vault-star${m.favorite ? ' is-on' : ''}`}
+        onClick={() => onToggleFavorite(m)}
+        aria-pressed={m.favorite}
+        aria-label={m.favorite ? `${m.fileName} 즐겨찾기 해제` : `${m.fileName} 즐겨찾기 추가`}
+        title={m.favorite ? '즐겨찾기 해제' : '즐겨찾기'}
+        data-testid="vault-star"
+      >
+        <IconStar width={17} height={17} filled={m.favorite} />
       </button>
       <button
         type="button"
