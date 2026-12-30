@@ -36,13 +36,37 @@ export interface NativeDeleteResult {
   error?: string
 }
 
+/** v1.0.1: 단일 파일 선택(ACTION_OPEN_DOCUMENT) 결과 */
+export interface NativePickedFile {
+  picked: boolean
+  uri?: string
+  path?: string
+  name?: string
+  size?: number
+  lastModified?: number
+  canWrite?: boolean
+}
+
+/** v1.0.1: pickFile 결과 — null 이면 브리지 미지원(파일 입력 폴백) */
+export interface NativePickFileResult {
+  /** 취소했으면 null, 골랐으면 파일 정보 */
+  file: NativeFileInfo | null
+  /** 원본 삭제(쓰기) 권한을 함께 받았으면 true */
+  canWrite: boolean
+  cancelled: boolean
+}
+
 /** Java 플러그인(TtakFileBridgePlugin)과 1:1 대응하는 메서드 */
 interface TtakFileBridgeApi {
   pickFolder(): Promise<NativeFolderInfo>
+  /** v1.0.1: 단일 도면 파일 선택 — 브리지가 없으면 미지원으로 처리 */
+  pickFile?(): Promise<NativePickedFile>
   getFolder(): Promise<NativeFolderInfo>
   listFolder(): Promise<NativeFolderList>
   clearFolder(): Promise<{ ok: boolean }>
   deleteDocument(options: { uri: string }): Promise<NativeDeleteResult>
+  /** v1.0.1: 홈에서 「종료」 확인 후 앱 종료 */
+  exitApp?(): Promise<{ ok: boolean }>
   addListener(eventName: 'fileOpened', listener: (data: NativeFileInfo) => void): Promise<PluginListenerHandle> | PluginListenerHandle
   convertFileSrc?(path: string): string
 }
@@ -121,6 +145,27 @@ export async function nativePickFolder(): Promise<NativeFolderInfo | null> {
   }
 }
 
+/**
+ * v1.0.1: 단일 파일 선택 (ACTION_OPEN_DOCUMENT + takePersistableUriPermission)
+ * - 파일을 복사하지 않고 URI 링크만으로 [최근 연 파일]에 기록할 수 있게 한다.
+ * - 브리지에 pickFile 이 없거나 미지원이면 null → 호출한 쪽에서 파일 입력(input[type=file])으로 폴백.
+ */
+export async function nativePickFile(): Promise<NativePickFileResult | null> {
+  const b = bridge()
+  if (!b || typeof b.pickFile !== 'function') return null
+  try {
+    const res = await b.pickFile()
+    if (!res || res.picked !== true) return { file: null, canWrite: false, cancelled: true }
+    const info = normalizeInfo(res)
+    if (!info) return { file: null, canWrite: false, cancelled: true }
+    return { file: info, canWrite: res.canWrite === true, cancelled: false }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err ?? '')
+    if (/not implemented|unimplemented/i.test(msg)) return null
+    return { file: null, canWrite: false, cancelled: true }
+  }
+}
+
 /** 허용한 도면 폴더 안의 .dwg/.dxf 목록 (하위 폴더 포함) */
 export async function nativeListFolder(): Promise<NativeFolderList> {
   const b = bridge()
@@ -159,6 +204,18 @@ export async function nativeDeleteDocument(uri: string): Promise<NativeDeleteRes
     return { deleted: res?.deleted === true, error: res?.error }
   } catch (err) {
     return { deleted: false, error: err instanceof Error ? err.message : '삭제하지 못했어요.' }
+  }
+}
+
+/** v1.0.1: 앱 종료 (홈에서 「뒤로 가기 → 종료」 확인 후에만 호출) — 브리지 없으면 false */
+export async function nativeExitApp(): Promise<boolean> {
+  const b = bridge()
+  if (!b || typeof b.exitApp !== 'function') return false
+  try {
+    const res = await b.exitApp()
+    return res?.ok !== false
+  } catch {
+    return false
   }
 }
 

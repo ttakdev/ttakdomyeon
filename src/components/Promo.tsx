@@ -31,10 +31,32 @@ export function PromoMiniBanner({ onOpen }: PromoClickProps) {
 
 interface PromoSlimBarProps extends PromoClickProps {
   onDismiss: () => void
+  /** v1.0.1: Android 앱 뷰어 — 높이 48~52px 가독성 개선 바 */
+  native?: boolean
 }
 
 /** ② 도면 열람 화면 하단 초슬림 1줄 바 (캔버스를 가리지 않게 레이아웃 흐름 안에 둔다) */
-export function PromoSlimBar({ onOpen, onDismiss }: PromoSlimBarProps) {
+export function PromoSlimBar({ onOpen, onDismiss, native }: PromoSlimBarProps) {
+  if (native) {
+    return (
+      <div className="promo-slim is-native" data-testid="promo-slim-bar">
+        <button type="button" className="promo-slim-main" onClick={onOpen} aria-label="딱공수 앱 소개 보기">
+          <img className="promo-icon-sm" src={PROMO_ICON} alt="" width={30} height={30} />
+          <span className="promo-slim-text">
+            <b>딱공수</b>
+            <small>0.125 공수·실수령 계산기</small>
+          </span>
+          <span className="promo-slim-go">
+            보기
+            <IconChevronRight width={14} height={14} />
+          </span>
+        </button>
+        <button type="button" className="promo-slim-close" onClick={onDismiss} aria-label="딱공수 배너 닫기" data-testid="promo-slim-close">
+          <IconClose width={16} height={16} />
+        </button>
+      </div>
+    )
+  }
   return (
     <div className="promo-slim" data-testid="promo-slim-bar">
       <button type="button" className="promo-slim-main" onClick={onOpen} aria-label="딱공수 앱 소개 보기">
@@ -79,7 +101,7 @@ export function PromoInfoCard({ onOpen }: PromoInfoCardProps) {
       <button type="button" className="btn btn-accent btn-block" onClick={onOpen}>
         딱공수 소개 보기
       </button>
-      <div className="promo-card-note">Google Play 출시 준비 중 ({TTAKGONGSU_PACKAGE})</div>
+      <div className="promo-card-note">Google Play 출시 준비 중</div>
     </div>
   )
 }
@@ -109,7 +131,7 @@ export function TtakGongsuModal({ open, onClose, onStoreClick }: TtakGongsuModal
           <IconExternal width={16} height={16} />
           Google Play에서 보기
         </button>
-        <div className="promo-card-note">Google Play 출시 준비 중 ({TTAKGONGSU_PACKAGE})</div>
+        <div className="promo-card-note">Google Play 출시 준비 중</div>
         <div className="ttak-modal-foot">딱도면과 같은 개발자가 만들었어요 · ttakdev</div>
       </div>
     </Modal>
@@ -128,7 +150,7 @@ export function TtakStoreNotice({ open, onClose }: TtakStoreNoticeProps) {
     <Modal title="딱공수 스토어 안내" onClose={onClose} testId="ttak-store-notice" size="small" layer={120}>
       <div className="store-notice">
         <img className="promo-icon" src={PROMO_ICON} alt="" width={56} height={56} />
-        <p className="store-notice-main">딱공수 — Google Play 출시 준비 중 ({TTAKGONGSU_PACKAGE})</p>
+        <p className="store-notice-main">딱공수 — Google Play 출시 준비 중</p>
         <p className="store-notice-sub">출시 후 바로 열 수 있는 스토어 링크가 연결됩니다.</p>
         <button type="button" className="btn btn-accent btn-block" onClick={onClose} autoFocus>
           확인

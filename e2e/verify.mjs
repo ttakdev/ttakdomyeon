@@ -340,7 +340,7 @@ const bucket = { consoleErrors: [], consoleWarnings: [], pageErrors: [], failedR
   await page.locator('[data-testid="ttak-store-btn"]').click()
   await page.waitForSelector('[data-testid="ttak-store-notice"]')
   const noticeText = await page.locator('[data-testid="ttak-store-notice"]').innerText()
-  check('스토어 안내 모달: 출시 준비 중 + 패키지명 + 안내 문구', noticeText.includes('딱공수 — Google Play 출시 준비 중 (com.ttakgongsu.app)') && noticeText.includes('출시 후 바로 열 수 있는 스토어 링크가 연결됩니다.'), noticeText.replace(/\n/g, ' | '))
+  check('스토어 안내 모달: 출시 준비 중 + 안내 문구 (패키지명 제거)', noticeText.includes('딱공수 — Google Play 출시 준비 중') && !noticeText.includes('com.ttakgongsu.app') && noticeText.includes('출시 후 바로 열 수 있는 스토어 링크가 연결됩니다.'), noticeText.replace(/\n/g, ' | '))
   await page.waitForTimeout(350)
   await page.screenshot({ path: path.join(OUT, 'ttak-notice.png') })
   await page.locator('[data-testid="ttak-store-notice"] button', { hasText: '확인' }).click()
@@ -491,8 +491,8 @@ const bucket = { consoleErrors: [], consoleWarnings: [], pageErrors: [], failedR
   const infoFieldTipText = (await infoFieldTip.count()) === 1 ? await infoFieldTip.innerText() : ''
   check(
     'v1.0.0 정보(i) 창: 딱공수 소개 카드 옆(바로 아래) 현장꿀팁연구소 유튜브 1줄 링크 — @fieldtip_lab',
-    (await infoFieldTip.count()) === 1 && infoFieldTipHref === 'https://www.youtube.com/@fieldtip_lab' && /현장꿀팁연구소/.test(infoFieldTipText) && /@fieldtip_lab/.test(infoFieldTipText) && infoText.includes('딱도면 v1.0.0'),
-    JSON.stringify({ href: infoFieldTipHref, text: infoFieldTipText, hasVersion: infoText.includes('딱도면 v1.0.0') })
+    (await infoFieldTip.count()) === 1 && infoFieldTipHref === 'https://www.youtube.com/@fieldtip_lab' && /현장꿀팁연구소/.test(infoFieldTipText) && /@fieldtip_lab/.test(infoFieldTipText) && infoText.includes('딱도면 v1.0.1'),
+    JSON.stringify({ href: infoFieldTipHref, text: infoFieldTipText, hasVersion: infoText.includes('딱도면 v1.0.1') })
   )
   await page.waitForTimeout(350)
   await page.screenshot({ path: path.join(OUT, 'info-modal.png') })
@@ -5806,9 +5806,9 @@ print(json.dumps({'thicknessPx':int(col.sum()),'totalRed':int(red.sum())}))
   await page.waitForTimeout(320)
   await page.screenshot({ path: path.join(DL, 'ttakdomyeon-v213-settings.png') })
   check(
-    'v2.15[v2.13 갱신] 설정 창 UI 포인트 색상 4종(설정 창 안에만): 슬레이트(기본 ✓)·엠버 골드·안전 주황·차분한 블루 · 스냅 자력 선택 UI 0개(6px 고정) · 얇은 선 토글 0개(항상 ON 고정) · 안내 "포인터 6px" · 상태 1줄 "v2.16 · 스냅 준비됨 · 점 … · 선 … · 원 …" (캡처 ttakdomyeon-v213-settings.png)',
+    'v2.15[v2.13 갱신] 설정 창 UI 포인트 색상 4종(설정 창 안에만): 슬레이트(기본 ✓)·앰버 골드·안전 주황·차분한 블루 · 스냅 자력 선택 UI 0개(6px 고정) · 얇은 선 토글 0개(항상 ON 고정) · 안내 "포인터 6px" · 상태 1줄 "v2.16 · 스냅 준비됨 · 점 … · 선 … · 원 …" (캡처 ttakdomyeon-v213-settings.png)',
     settingsPal.inSettings === 1 && settingsPal.outside === 0 &&
-      settingsPal.labels.join('|') === '슬레이트|엠버 골드|안전 주황|차분한 블루' && settingsPal.checked.join(',') === 'true,false,false,false' &&
+      settingsPal.labels.join('|') === '슬레이트|앰버 골드|안전 주황|차분한 블루' && settingsPal.checked.join(',') === 'true,false,false,false' &&
       settingsPal.ids.join(',') === 'palette-slate,palette-amber,palette-orange,palette-blue' &&
       settingsPal.snapStrengthEls === 0 && settingsPal.snapStrengthText === false && /포인터 6px 안에서 자동 포착/.test(settingsPal.snapNote) && settingsPal.thinToggleCount === 0 &&
       /^v2\.16 · 스냅 준비됨 · 점 \d+ · 선 \d+ · 원 \d+$/.test(settingsPal.statusLine),
@@ -5832,7 +5832,7 @@ print(json.dumps({'thicknessPx':int(col.sum()),'totalRed':int(red.sum())}))
   }
   const palAmber = await pickPalette('amber')
   check(
-    'v2.13 테마 엠버 골드: data-palette=amber · --accent #e5a93b · --banner-bg #2b2214 · --accent-sub #fde68a · localStorage ttakdomyeon.palette=amber · aria-checked amber=true/slate=false',
+    'v2.13 테마 앰버 골드: data-palette=amber · --accent #e5a93b · --banner-bg #2b2214 · --accent-sub #fde68a · localStorage ttakdomyeon.palette=amber · aria-checked amber=true/slate=false',
     palAmber.ds === 'amber' && palAmber.accent === '#e5a93b' && palAmber.banner === '#2b2214' && palAmber.sub === '#fde68a' && palAmber.ls === 'amber' && palAmber.palette === 'amber' && palAmber.checked === 'true' && palAmber.slateChecked === 'false',
     JSON.stringify(palAmber)
   )
@@ -5846,7 +5846,7 @@ print(json.dumps({'thicknessPx':int(col.sum()),'totalRed':int(red.sum())}))
   })
   await page.screenshot({ path: path.join(DL, 'ttakdomyeon-v213-amber-theme.png') })
   check(
-    'v2.13 엠버 골드 메인 화면 적용: 설정을 닫아도 data-palette=amber · --accent #e5a93b 유지 (캡처 ttakdomyeon-v213-amber-theme.png)',
+    'v2.13 앰버 골드 메인 화면 적용: 설정을 닫아도 data-palette=amber · --accent #e5a93b 유지 (캡처 ttakdomyeon-v213-amber-theme.png)',
     amberScreenshotState.ds === 'amber' && amberScreenshotState.accent === '#e5a93b',
     JSON.stringify(amberScreenshotState)
   )
@@ -6944,9 +6944,10 @@ print(json.dumps({'thicknessPx':int(col.sum()),'totalRed':int(red.sum())}))
 }
 
 // ===========================================================================
-// 4.21) v1.0.0 — Android Capacitor 앱화: ACTION_VIEW launch 파일 · 도면 폴더(SAF 목) ·
-//        수정 날짜/용량 · ★ 즐겨찾기 상단 고정(로컬 저장) · 확인 팝업 원본 삭제 · 최근 도면 자동 저장
-//        (브라우저에서는 window.__ttakNativeMock 으로 TtakFileBridge 를 대신한다 — 웹 PWA 는 섹션 미노출)
+// 4.21) v1.0.1 — Android Capacitor 네이티브 프로 앱형 홈(v5) · 슬림 뷰어 바 · 슬림 설정 · 정보 시트 ·
+//        부팅 로딩(스플래시) · 뒤로 가기(모달 → 측정/분할 → 닫기 확인 → 홈 종료 확인) ·
+//        파일 열기(ACTION_OPEN_DOCUMENT 목 · takePersistableUriPermission) · 폴더 설정 1회성 안내
+//        (브라우저에서는 window.__ttakNativeMock 으로 TtakFileBridge 를 대신한다 — 웹 PWA 화면은 그대로)
 // ===========================================================================
 {
   const t = (y, mo, d, h, mi) => new Date(y, mo - 1, d, h, mi, 0).getTime()
@@ -6956,23 +6957,43 @@ print(json.dumps({'thicknessPx':int(col.sum()),'totalRed':int(red.sum())}))
     { uri: 'samples/piping-sample.dxf', name: 'a-old.dxf', size: 8414, lastModified: t(2026, 12, 29, 5, 30) },
     { uri: 'content://com.android.externalstorage.documents/tree/primary%3ADownload%2Fdrawings/document/primary%3ADownload%2Fdrawings%2Fc-new.dwg', name: 'c-new.dwg', size: 512 * 1024, lastModified: t(2026, 12, 30, 8, 15) },
   ]
+  const singlePick = { uri: 'content://doc/single-extra.dxf', name: 'single-extra.dxf', size: 9216, lastModified: t(2026, 12, 30, 10, 0) }
   const launch = { uri: 'samples/piping-sample.dxf', name: 'launch-sample.dxf', size: 8414, lastModified: t(2026, 12, 30, 9, 0) }
-  const mockCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true })
+
+  const makeMock = (page) => {
+    // page.addInitScript 은 goto 전에 호출
+    return page
+  }
+
+  // ---- A) 앱 부팅(스플래시) → 빈 홈 → 폴더 설정 1회성 안내 → 목록 · 즐겨찾기 · 정렬 · 검색 · 삭제 ----
+  const mockCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, hasTouch: true, isMobile: true })
   await mockCtx.addInitScript(
-    ({ folder, seedItems, launch }) => {
-      let consumed = false
+    ({ folder, seedItems }) => {
       try {
-        consumed = sessionStorage.getItem('ttak-v100-launch') === '1'
+        localStorage.removeItem('ttakdomyeon.folder.favorites')
+        localStorage.removeItem('ttakdomyeon.folderGuideSeen')
+        localStorage.removeItem('ttakdomyeon.recent.v101')
+        sessionStorage.removeItem('ttakdomyeon.promo-slim.dismissed')
       } catch {
         /* 무시 */
       }
-      const state = { folder: null, items: seedItems.map((x) => ({ ...x })), deleted: [], convertCalls: 0, launch: consumed ? null : launch }
+      const state = {
+        folder: null,
+        items: seedItems.map((x) => ({ ...x })),
+        deleted: [],
+        failDelete: ['samples/piping-sample.dxf'],
+        pickFolderCalls: 0,
+        pickFileCalls: 0,
+        exitCalls: 0,
+        nextPick: null,
+      }
       window.__ttakNativeState = state
       window.__ttakNativeMock = {
         async getFolder() {
           return state.folder ? { connected: true, ...state.folder } : { connected: false }
         },
         async pickFolder() {
+          state.pickFolderCalls += 1
           state.folder = { ...folder }
           return { connected: true, ...state.folder }
         },
@@ -6985,195 +7006,615 @@ print(json.dumps({'thicknessPx':int(col.sum()),'totalRed':int(red.sum())}))
         },
         async deleteDocument({ uri }) {
           state.deleted.push(uri)
+          if (state.failDelete.includes(uri)) return { deleted: false, error: '읽기 전용' }
           state.items = state.items.filter((x) => x.uri !== uri)
           return { deleted: true }
         },
+        async pickFile() {
+          state.pickFileCalls += 1
+          if (state.nextPick) {
+            const p = state.nextPick
+            state.nextPick = null
+            return { picked: true, path: '', ...p }
+          }
+          return { picked: false }
+        },
+        async exitApp() {
+          state.exitCalls += 1
+          return { ok: true }
+        },
+        async addListener() {
+          return { remove() {} }
+        },
+        convertFileSrc(url) {
+          const s = String(url)
+          if (s.includes('piping-sample') || s.includes('single-extra')) return '/samples/piping-sample.dxf'
+          return s
+        },
+      }
+    },
+    { folder, seedItems }
+  )
+
+  const page = await mockCtx.newPage()
+  wire(page, bucket, 'v101-native')
+  const t0 = Date.now()
+  await page.goto(BASE, { waitUntil: 'domcontentloaded' })
+  await page.waitForSelector('[data-testid="native-boot-splash"]', { timeout: 8000 })
+  const splashText = await page.locator('[data-testid="native-boot-splash"]').innerText()
+  const splashIcon = await page.locator('[data-testid="native-boot-splash"] img').getAttribute('src')
+  await page.screenshot({ path: path.join(DL, 'ttakdomyeon_v101_verify_00_loading.png') })
+  check(
+    'v1.0.1 부팅 로딩(스플래시): 딥 네이비 #0B1220 + 공식 딱도면 아이콘 + 「딱도면」 + 「DWG · DXF 도면 뷰어」 + 로딩 점 표시 (캡처 ttakdomyeon_v101_verify_00_loading.png)',
+    /딱도면/.test(splashText) && /DWG · DXF 도면 뷰어/.test(splashText) && !!splashIcon && splashIcon.includes('icons/icon-192.png') && (await page.locator('.boot-splash-dots i').count()) === 3,
+    JSON.stringify({ splashText, splashIcon })
+  )
+  await page.waitForSelector('[data-testid="native-boot-splash"]', { state: 'detached', timeout: 8000 })
+  const splashMs = Date.now() - t0
+  check(
+    'v1.0.1 부팅 로딩: 약 1초(0.9~1.1초) 표시 후 페이드아웃되어 홈 노출',
+    splashMs >= 1000 && splashMs <= 4500,
+    `splashMs=${splashMs}`
+  )
+
+  // 빈 홈 (연결 폴더·최근 파일 없음)
+  await page.waitForSelector('[data-testid="native-home"]', { timeout: 8000 })
+  const homeText0 = await page.locator('[data-testid="native-home"]').innerText()
+  const brandIcon = await page.locator('[data-testid="native-brand-icon"]').getAttribute('src')
+  const openBtnBg = await page.locator('[data-testid="native-open-file"]').evaluate((el) => getComputedStyle(el).backgroundColor)
+  const folderBtnBg = await page.locator('[data-testid="native-folder-setup"]').evaluate((el) => getComputedStyle(el).backgroundColor)
+  check(
+    'v1.0.1 홈 상단 앱바: 공식 딱도면 아이콘(icon-192.png) + 「딱도면」 타이틀 + 검색·설정·정보 아이콘 버튼',
+    /딱도면/.test(homeText0) && !!brandIcon && brandIcon.includes('icons/icon-192.png') &&
+      (await page.locator('[data-testid="native-search-toggle"]').count()) === 1 &&
+      (await page.locator('[data-testid="native-settings"]').count()) === 1 &&
+      (await page.locator('[data-testid="native-info"]').count()) === 1,
+    JSON.stringify({ brandIcon })
+  )
+  check(
+    'v1.0.1 홈 상단 탭 2개(전체 | 최근 연 파일 · 밑줄 스타일) · 슬림 2버튼(파일 열기=밝은 채움 / 폴더 설정=어두운 아웃라인)',
+    (await page.locator('[data-testid="native-tab-all"]').innerText()) === '전체' &&
+      (await page.locator('[data-testid="native-tab-recent"]').innerText()) === '최근 연 파일' &&
+      (await page.locator('[data-testid="native-tab-all"]').getAttribute('aria-selected')) === 'true' &&
+      openBtnBg === 'rgb(226, 232, 240)' && folderBtnBg === 'rgba(0, 0, 0, 0)' &&
+      /파일 열기/.test(await page.locator('[data-testid="native-open-file"]').innerText()) &&
+      /폴더 설정/.test(await page.locator('[data-testid="native-folder-setup"]').innerText()),
+    JSON.stringify({ openBtnBg, folderBtnBg })
+  )
+  const oldUiHits = await page.evaluate(() => {
+    const txt = document.body.innerText
+    return {
+      appHeader: document.querySelectorAll('[data-testid="app-header"]').length,
+      emptyState: document.querySelectorAll('[data-testid="empty-state"]').length,
+      hero: document.querySelectorAll('.hero-title, .feature-chips, .badge-free, .privacy-line').length,
+      vaultCard: document.querySelectorAll('[data-testid="vault-section"]').length,
+      hasPwa: /PWA/.test(txt),
+      hasHeroCopy: txt.includes('도면 파일,\n폰에서 바로 열자') || txt.includes('폰에서 바로 열자') || txt.includes('PC에서는 도면 파일을 화면에 끌어다 놓아도'),
+      hasAdPill: txt.includes('광고 없음 · 오프라인'),
+      hasChips: ['레이어 ON/OFF', '2점 측정 · mm / m / in', '배경 검정 / 흰색', '한글 EUC-KR'].some((c) => txt.includes(c)),
+      hasVaultNote: txt.includes('이 기기 브라우저에만 저장돼요') || txt.includes('보관함 (이 기기 전용)'),
+    }
+  })
+  check(
+    'v1.0.1 홈 제거 요소 0건: 히어로 카피 · 광고 없음 알약 · 기능 칩 6개 · 보관함 카드 · PWA 문구 · 큰 카드 버튼',
+    oldUiHits.appHeader === 0 && oldUiHits.emptyState === 0 && oldUiHits.hero === 0 && oldUiHits.vaultCard === 0 && !oldUiHits.hasPwa && !oldUiHits.hasHeroCopy && !oldUiHits.hasAdPill && !oldUiHits.hasChips && !oldUiHits.hasVaultNote,
+    JSON.stringify(oldUiHits)
+  )
+  const emptyText = await page.locator('[data-testid="native-empty"]').innerText()
+  const bannerText = await page.locator('[data-testid="native-home"] [data-testid="promo-empty-banner"]').innerText()
+  check(
+    'v1.0.1 홈 빈 상태: 깔끔한 빈 목록 + 「폴더 설정」 안내 + 작은 「샘플 도면 보기」 링크 · 맨 아래 고정 딱공수 배너(딱공수 · 0.125 공수·실수령 계산기)',
+    /도면이 없어요/.test(emptyText) && /폴더 설정/.test(emptyText) && (await page.locator('[data-testid="native-sample-link"]').count()) === 1 && /샘플 도면 보기/.test(emptyText) &&
+      /딱공수 · 0\.125 공수·실수령 계산기/.test(bannerText),
+    JSON.stringify({ emptyText: emptyText.replace(/\n/g, ' | '), bannerText: bannerText.replace(/\n/g, ' | ') })
+  )
+  check(
+    'v1.0.1 홈 목록 헤더: 「도면 목록 (0)」 + 정렬 드롭다운(최신순 · 이름순 · 크기순)',
+    (await page.locator('[data-testid="native-count"]').innerText()) === '도면 목록 (0)' &&
+      (await page.locator('[data-testid="native-sort"] option').allInnerTexts()).join(',') === '최신순,이름순,크기순' &&
+      (await page.locator('[data-testid="native-sort"]').inputValue()) === 'recent',
+    ''
+  )
+
+  // 폴더 설정 최초 1회성 안내 (현장 맞춤 문구)
+  await page.locator('[data-testid="native-folder-setup"]').tap()
+  await page.waitForSelector('[data-testid="native-folder-guide"]')
+  const guideText = await page.locator('[data-testid="native-folder-guide-text"]').innerText()
+  const pickCallsBefore = await page.evaluate(() => window.__ttakNativeState.pickFolderCalls)
+  check(
+    'v1.0.1 폴더 설정 최초 1회 안내 시트: Download 루트 제한 + 하위 폴더(예: KakaoTalk 또는 도면 전용 폴더) 안내 · 전체 저장소 권한 없음 · 안내 전에는 시스템 선택기 미호출',
+    guideText === 'Download 맨 위 폴더는 Android 보안상 선택이 막힐 수 있어요. Download 안의 하위 폴더(예: KakaoTalk 또는 도면 전용 폴더)를 선택해 주세요 · 전체 저장소 권한 없음' && pickCallsBefore === 0,
+    JSON.stringify({ guideText, pickCallsBefore })
+  )
+  await page.waitForTimeout(260)
+  await page.screenshot({ path: path.join(DL, 'ttakdomyeon_v101_verify_02_folder_guide.png') })
+  await page.locator('[data-testid="native-folder-guide-cancel"]').tap()
+  await page.waitForSelector('[data-testid="native-folder-guide"]', { state: 'detached' })
+  const guideSeenAfterCancel = await page.evaluate(() => localStorage.getItem('ttakdomyeon.folderGuideSeen'))
+  check('v1.0.1 폴더 안내 취소: 시트만 닫히고 플래그 미저장(다시 누르면 안내 재노출)', guideSeenAfterCancel === null && (await page.evaluate(() => window.__ttakNativeState.pickFolderCalls)) === 0, `seen=${guideSeenAfterCancel}`)
+
+  await page.locator('[data-testid="native-folder-setup"]').tap()
+  await page.waitForSelector('[data-testid="native-folder-guide"]')
+  await page.locator('[data-testid="native-folder-guide-confirm"]').tap()
+  await page.waitForSelector('[data-testid="native-row"]', { timeout: 10000 })
+  const guideSeenAfterConfirm = await page.evaluate(() => localStorage.getItem('ttakdomyeon.folderGuideSeen'))
+  const pickCallsAfterConfirm = await page.evaluate(() => window.__ttakNativeState.pickFolderCalls)
+  check(
+    'v1.0.1 폴더 안내 확인 → localStorage 플래그 저장 + ACTION_OPEN_DOCUMENT_TREE(목) 호출 → .dwg/.dxf 3개 자동 수집',
+    guideSeenAfterConfirm === '1' && pickCallsAfterConfirm === 1 && (await page.locator('[data-testid="native-row"]').count()) === 3,
+    JSON.stringify({ guideSeenAfterConfirm, pickCallsAfterConfirm })
+  )
+
+  const rows1 = await page.locator('[data-testid="native-row"]').evaluateAll((els) => els.map((e) => ({ name: e.getAttribute('data-name'), fav: e.getAttribute('data-favorite'), text: e.innerText })))
+  check(
+    'v1.0.1 전체 탭 도면 목록: 연결 폴더 안 .dwg/.dxf 3개 · 최신순 기본 정렬 c-new.dwg → b-plan.dwg → a-old.dxf · 「도면 목록 (3)」',
+    rows1.map((r) => r.name).join(',') === 'c-new.dwg,b-plan.dwg,a-old.dxf' && rows1.every((r) => r.fav === '0') &&
+      (await page.locator('[data-testid="native-count"]').innerText()) === '도면 목록 (3)',
+    JSON.stringify(rows1.map((r) => r.name))
+  )
+  check(
+    'v1.0.1 도면 행: DWG/DXF 컬러 배지 + 파일명 + 짧은 날짜·용량·확장자(12/30 · 512 KB · DWG) · 우측 ★·🗑 아이콘 2개',
+    /12\/30 · 512 KB · DWG/.test(rows1[0].text) && /12\/30 · 2\.0 MB · DWG/.test(rows1[1].text) && /12\/29 · 8 KB · DXF/.test(rows1[2].text) &&
+      (await page.locator('[data-testid="native-row"]').first().locator('[data-testid="native-star"]').count()) === 1 &&
+      (await page.locator('[data-testid="native-row"]').first().locator('[data-testid="native-delete"]').count()) === 1 &&
+      (await page.locator('[data-testid="native-divider-normal"]').count()) === 0,
+    JSON.stringify(rows1.map((r) => r.text.replace(/\n/g, ' | ')))
+  )
+
+  // ★ 즐겨찾기 → 맨 위 고정 + #111A2C 틴트 + 「일반」 구분선
+  await page.locator('[data-testid="native-row"][data-name="a-old.dxf"] [data-testid="native-star"]').tap()
+  await page.waitForTimeout(200)
+  const rows2 = await page.locator('[data-testid="native-row"]').evaluateAll((els) => els.map((e) => ({ name: e.getAttribute('data-name'), fav: e.getAttribute('data-favorite'), on: e.querySelector('[data-testid="native-star"]')?.getAttribute('aria-pressed') })))
+  const favBg = await page.locator('.nh-row.is-fav').evaluate((el) => getComputedStyle(el).backgroundColor)
+  const dividerText = await page.locator('[data-testid="native-divider-normal"]').innerText()
+  const favStored = await page.evaluate(() => JSON.parse(localStorage.getItem('ttakdomyeon.folder.favorites') || '[]'))
+  check(
+    'v1.0.1 ★ 즐겨찾기 맨 위 고정: a-old.dxf ★ → 목록 최상단 고정 · #111A2C 배경 틴트 · aria-pressed=true · 아래 「일반」 구분선 · localStorage 저장(권한 0)',
+    rows2[0].name === 'a-old.dxf' && rows2[0].fav === '1' && rows2[0].on === 'true' && favBg === 'rgb(17, 26, 44)' && /일반/.test(dividerText) && Array.isArray(favStored) && favStored.includes('samples/piping-sample.dxf'),
+    JSON.stringify({ rows2, favBg, dividerText, favStored })
+  )
+  await page.waitForSelector('.toast', { state: 'detached', timeout: 6000 }).catch(() => {})
+  await page.screenshot({ path: path.join(DL, 'ttakdomyeon_v101_verify_01_home_all.png') })
+  await page.locator('[data-testid="native-row"][data-name="c-new.dwg"] [data-testid="native-star"]').tap()
+  await page.waitForTimeout(150)
+  const rows2b = await page.locator('[data-testid="native-row"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-name')))
+  await page.locator('[data-testid="native-row"][data-name="c-new.dwg"] [data-testid="native-star"]').tap()
+  await page.waitForTimeout(150)
+  check('v1.0.1 ★ 즐겨찾기 2개: 즐겨찾기 그룹 안에서도 최신순(c-new.dwg 12/30 → a-old.dxf 12/29) → 해제 시 원래 자리 복귀', rows2b.join(',') === 'c-new.dwg,a-old.dxf,b-plan.dwg', rows2b.join(','))
+  const rows2c = await page.locator('[data-testid="native-row"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-name')))
+  check('v1.0.1 ★ 해제: c-new.dwg 해제 → a-old.dxf(즐겨찾기) → c-new.dwg → b-plan.dwg(최신순 일반)', rows2c.join(',') === 'a-old.dxf,c-new.dwg,b-plan.dwg', rows2c.join(','))
+
+  // 정렬 드롭다운
+  await page.locator('[data-testid="native-sort"]').selectOption('name')
+  await page.waitForTimeout(180)
+  const rowsName = await page.locator('[data-testid="native-row"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-name')))
+  await page.locator('[data-testid="native-sort"]').selectOption('size')
+  await page.waitForTimeout(180)
+  const rowsSize = await page.locator('[data-testid="native-row"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-name')))
+  await page.locator('[data-testid="native-sort"]').selectOption('recent')
+  await page.waitForTimeout(180)
+  const rowsRecentBack = await page.locator('[data-testid="native-row"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-name')))
+  check(
+    'v1.0.1 정렬 드롭다운: 이름순(b-plan → c-new, 즐겨찾기 a-old 고정) · 크기순(b-plan 2.0MB → c-new 512KB) · 최신순 복귀(c-new → b-plan)',
+    rowsName.join(',') === 'a-old.dxf,b-plan.dwg,c-new.dwg' && rowsSize.join(',') === 'a-old.dxf,b-plan.dwg,c-new.dwg' && rowsRecentBack.join(',') === 'a-old.dxf,c-new.dwg,b-plan.dwg',
+    JSON.stringify({ rowsName, rowsSize, rowsRecentBack })
+  )
+
+  // 검색(파일명 실시간 필터)
+  await page.locator('[data-testid="native-search-toggle"]').tap()
+  await page.waitForSelector('[data-testid="native-search-input"]')
+  await page.locator('[data-testid="native-search-input"]').fill('plan')
+  await page.waitForTimeout(150)
+  const rowsSearch = await page.locator('[data-testid="native-row"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-name')))
+  const countSearch = await page.locator('[data-testid="native-count"]').innerText()
+  await page.locator('[data-testid="native-search-input"]').fill('zzz')
+  await page.waitForTimeout(150)
+  const searchEmpty = await page.locator('[data-testid="native-empty"]').innerText()
+  check(
+    'v1.0.1 상단 검색(파일명 실시간 필터): 「plan」 → b-plan.dwg 1개 · 「도면 목록 (1)」 · 없는 이름 → 「검색 결과가 없어요」',
+    rowsSearch.join(',') === 'b-plan.dwg' && countSearch === '도면 목록 (1)' && /검색 결과가 없어요/.test(searchEmpty),
+    JSON.stringify({ rowsSearch, countSearch, searchEmpty })
+  )
+  // 뒤로 가기: 검색창 닫기
+  await page.evaluate(() => window.__ttakHandleBack())
+  await page.waitForSelector('[data-testid="native-search-row"]', { state: 'detached' })
+  check('v1.0.1 Android 뒤로 가기 ①: 열린 검색창만 닫기(홈 유지)', (await page.locator('[data-testid="native-home"]').count()) === 1 && (await page.locator('[data-testid="native-row"]').count()) === 3, '')
+
+  // 폴더 설정 2회차 — 안내 없이 바로 선택기
+  await page.locator('[data-testid="native-folder-setup"]').tap()
+  await page.waitForTimeout(250)
+  const pickCalls2 = await page.evaluate(() => window.__ttakNativeState.pickFolderCalls)
+  check('v1.0.1 폴더 설정 2회차: 1회성 안내 플래그 저장됨 → 안내 시트 없이 바로 시스템 폴더 선택기 호출', pickCalls2 === 2 && (await page.locator('[data-testid="native-folder-guide"]').count()) === 0, `pickCalls=${pickCalls2}`)
+
+  // 휴지통: 확인 팝업 → 취소/삭제 → 권한 불가 시 목록에서만 제거
+  const delUri = seedItems[0].uri
+  await page.locator('[data-testid="native-row"][data-name="b-plan.dwg"] [data-testid="native-delete"]').tap()
+  await page.waitForSelector('[data-testid="native-delete-modal"]')
+  const delModalText = await page.locator('[data-testid="native-delete-modal"]').innerText()
+  const deletedWhileOpen = await page.evaluate(() => window.__ttakNativeState.deleted.length)
+  check(
+    'v1.0.1 🗑 원본 삭제 확인 팝업 필수: 「기기 원본 파일도 함께 삭제됩니다. 계속할까요?」 + 파일명 · 열려 있는 동안 삭제 미호출',
+    /b-plan\.dwg/.test(delModalText) && /기기 원본 파일도 함께 삭제됩니다\. 계속할까요\?/.test(delModalText) && deletedWhileOpen === 0,
+    JSON.stringify({ delModalText: delModalText.replace(/\n/g, ' | '), deletedWhileOpen })
+  )
+  await page.waitForTimeout(260)
+  await page.screenshot({ path: path.join(DL, 'ttakdomyeon_v101_verify_03_delete_confirm.png') })
+  await page.locator('[data-testid="native-delete-cancel"]').tap()
+  await page.waitForSelector('[data-testid="native-delete-modal"]', { state: 'detached' })
+  check('v1.0.1 삭제 취소: 팝업 닫기 → 행 3개 유지 · 삭제 호출 0', (await page.locator('[data-testid="native-row"]').count()) === 3 && (await page.evaluate(() => window.__ttakNativeState.deleted.length)) === 0, '')
+
+  await page.locator('[data-testid="native-row"][data-name="b-plan.dwg"] [data-testid="native-delete"]').tap()
+  await page.waitForSelector('[data-testid="native-delete-modal"]')
+  await page.locator('[data-testid="native-delete-confirm"]').tap()
+  await page.waitForSelector('[data-testid="native-delete-modal"]', { state: 'detached' })
+  await page.waitForTimeout(250)
+  const afterDel = await page.locator('[data-testid="native-row"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-name')))
+  const delToast = await page.locator('.toast').innerText().catch(() => '')
+  check(
+    'v1.0.1 SAF 원본 삭제: 확인 팝업 「삭제」 → deleteDocument(URI 일치) → 목록에서 사라짐 · 삭제 토스트',
+    (await page.evaluate(() => window.__ttakNativeState.deleted[0])) === delUri && afterDel.join(',') === 'a-old.dxf,c-new.dwg' && /삭제했어요/.test(delToast),
+    JSON.stringify({ afterDel, delToast })
+  )
+
+  await page.locator('[data-testid="native-row"][data-name="a-old.dxf"] [data-testid="native-delete"]').tap()
+  await page.waitForSelector('[data-testid="native-delete-modal"]')
+  await page.locator('[data-testid="native-delete-confirm"]').tap()
+  await page.waitForSelector('[data-testid="native-removeonly-modal"]', { timeout: 5000 })
+  const removeOnlyText = await page.locator('[data-testid="native-removeonly-modal"]').innerText()
+  const stillInOrigin = await page.evaluate(() => window.__ttakNativeState.items.some((x) => x.name === 'a-old.dxf'))
+  await page.locator('[data-testid="native-removeonly-confirm"]').tap()
+  await page.waitForSelector('[data-testid="native-removeonly-modal"]', { state: 'detached' })
+  await page.waitForTimeout(200)
+  const afterRemoveOnly = await page.locator('[data-testid="native-row"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-name')))
+  const stillInOriginAfter = await page.evaluate(() => window.__ttakNativeState.items.some((x) => x.name === 'a-old.dxf'))
+  check(
+    'v1.0.1 삭제 권한 불가 분기: 단일/읽기 전용 파일은 deleteDocument 실패 → 「목록에서만 제거」 안내 → 확인 시 목록에서만 제거(기기 원본 유지)',
+    /목록에서만 제거/.test(removeOnlyText) && stillInOrigin && stillInOriginAfter && afterRemoveOnly.join(',') === 'c-new.dwg',
+    JSON.stringify({ removeOnlyText: removeOnlyText.replace(/\n/g, ' | '), afterRemoveOnly, stillInOriginAfter })
+  )
+
+  // 파일 열기(ACTION_OPEN_DOCUMENT 목) → 단일 파일 1개 → 뷰어 진입 (기존 기능 정상)
+  await page.evaluate((pick) => {
+    window.__ttakNativeState.nextPick = pick
+  }, singlePick)
+  await page.locator('[data-testid="native-open-file"]').tap()
+  await waitLoaded(page)
+  const pickedMeta = await page.evaluate(() => window.__ttakdomyeon.getMeta())
+  const recentAfterPick = await page.evaluate(() => JSON.parse(localStorage.getItem('ttakdomyeon.recent.v101') || '[]'))
+  check(
+    'v1.0.1 파일 열기: ACTION_OPEN_DOCUMENT(목) + takePersistableUriPermission → 파일 복사 없이 URI·파일명·크기·수정일을 최근 연 파일에 기록 · 뷰어 자동 열기',
+    !!pickedMeta && pickedMeta.fileName === 'single-extra.dxf' && pickedMeta.entityCount > 0 &&
+      recentAfterPick.some((r) => r.uri === singlePick.uri && r.source === 'file' && r.name === 'single-extra.dxf' && r.size === singlePick.size && r.lastModified === singlePick.lastModified && r.canWrite === false),
+    JSON.stringify({ pickedMeta: pickedMeta && { f: pickedMeta.fileName, ent: pickedMeta.entityCount }, recentAfterPick })
+  )
+
+  // 뷰어 상단 바 슬림 · 하단 툴바 6개 · 네이티브 딱공수 배너
+  const viewerCheck = await page.evaluate(() => {
+    const q = (s) => document.querySelectorAll(s).length
+    const txt = document.body.innerText
+    const bar = document.querySelector('[data-testid="native-viewer-header"]')
+    const promo = document.querySelector('[data-testid="promo-slim-bar"]')
+    const promoMain = promo?.querySelector('.promo-slim-main')
+    return {
+      nvHeader: q('[data-testid="native-viewer-header"]'),
+      oldHeader: q('[data-testid="app-header"]'),
+      sampleBtn: q('[data-testid="header-sample"]'),
+      openBtn: q('[data-testid="header-open"]'),
+      fabs: q('[data-testid="stage-fabs"]'),
+      vaultFab: q('[data-testid="btn-vault"]'),
+      starFab: q('[data-testid="btn-star"]'),
+      badgeFree: q('.badge-free'),
+      filename: document.querySelector('[data-testid="native-filename"]')?.textContent ?? '',
+      back: q('[data-testid="native-back"]'),
+      star: q('[data-testid="native-viewer-star"]'),
+      menu: q('[data-testid="native-viewer-menu"]'),
+      toolbarBtns: ['btn-fit', 'btn-theme', 'btn-layers', 'btn-split', 'btn-measure', 'btn-search'].map((id) => q(`[data-testid="${id}"]`)),
+      promoExists: !!promo,
+      promoMainH: promoMain ? Math.round(promoMain.getBoundingClientRect().height) : 0,
+      promoText: promo?.innerText.replace(/\n/g, ' | ') ?? '',
+      promoIcon: !!promo?.querySelector('img.promo-icon-sm'),
+      promoGoBg: promoMain ? getComputedStyle(promoMain.querySelector('.promo-slim-go')).backgroundColor : '',
+      promoClose: !!promo?.querySelector('[data-testid="promo-slim-close"]'),
+      hasAdPill: txt.includes('광고 없음 · 오프라인'),
+      hasSampleWord: bar?.innerText.includes('샘플 도면') ?? false,
+      hasOpenWord: bar?.innerText.includes('파일 열기') ?? false,
+      hasVaultWord: txt.includes('보관함'),
+    }
+  })
+  check(
+    'v1.0.1 네이티브 뷰어 상단 바 슬림: ← 뒤로 + 현재 도면 파일명 + ★ 즐겨찾기 토글 + ⋮ 메뉴 · 구형 헤더/광고 없음 알약/샘플 도면/중복 파일 열기/보관함 FAB 제거',
+    viewerCheck.nvHeader === 1 && viewerCheck.oldHeader === 0 && viewerCheck.badgeFree === 0 && viewerCheck.sampleBtn === 0 && viewerCheck.openBtn === 0 &&
+      viewerCheck.fabs === 0 && viewerCheck.vaultFab === 0 && viewerCheck.starFab === 0 && viewerCheck.filename === 'single-extra.dxf' &&
+      viewerCheck.back === 1 && viewerCheck.star === 1 && viewerCheck.menu === 1 && !viewerCheck.hasAdPill && !viewerCheck.hasSampleWord && !viewerCheck.hasOpenWord,
+    JSON.stringify(viewerCheck)
+  )
+  check(
+    'v1.0.1 뷰어 하단 툴바 6개(맞춤·배경·레이어·분할·측정·검색) 그대로 유지 · 기존 도면 렌더 정상(엔티티 ' + pickedMeta?.entityCount + '개)',
+    viewerCheck.toolbarBtns.every((n) => n === 1) && pickedMeta.entityCount > 0,
+    JSON.stringify(viewerCheck.toolbarBtns)
+  )
+  check(
+    'v1.0.1 뷰어 하단 딱공수 배너 가독성: 높이 48~52px · [아이콘] 딱공수 + 0.125 공수·실수령 계산기 + 대비 좋은 「보기 >」 버튼 + X 닫기 유지',
+    viewerCheck.promoExists && viewerCheck.promoMainH >= 48 && viewerCheck.promoMainH <= 52 && viewerCheck.promoIcon &&
+      /딱공수/.test(viewerCheck.promoText) && /0\.125 공수·실수령 계산기/.test(viewerCheck.promoText) && /보기/.test(viewerCheck.promoText) &&
+      viewerCheck.promoGoBg === 'rgb(226, 232, 240)' && viewerCheck.promoClose,
+    JSON.stringify({ h: viewerCheck.promoMainH, text: viewerCheck.promoText, goBg: viewerCheck.promoGoBg })
+  )
+  await page.waitForSelector('.toast', { state: 'detached', timeout: 6000 }).catch(() => {})
+  await page.screenshot({ path: path.join(DL, 'ttakdomyeon_v101_verify_05_viewer.png') })
+
+  // 뷰어 ⋮ 메뉴 → 설정(네이티브 슬림)
+  await page.locator('[data-testid="native-viewer-menu"]').tap()
+  await page.waitForSelector('[data-testid="native-viewer-menu-list"]')
+  const menuItems = await page.locator('[data-testid="native-viewer-menu-list"] .nv-menu-item').allInnerTexts()
+  check('v1.0.1 뷰어 ⋮ 메뉴: 다른 파일 열기 · 설정 · 정보', menuItems.join('|') === '다른 파일 열기|설정|정보', menuItems.join('|'))
+  await page.locator('[data-testid="nv-menu-settings"]').tap()
+  await page.waitForSelector('[data-testid="settings-modal"]')
+  const setState = await page.evaluate(() => {
+    const m = document.querySelector('[data-testid="settings-modal"]')
+    const txt = m?.innerText ?? ''
+    const row = m?.querySelector('[data-testid="palette-row"]')
+    return {
+      native: !!m?.querySelector('[data-testid="settings-native"]'),
+      paletteGroupOpen: !!m?.querySelector('[data-testid="palette-group"]'),
+      rowText: row?.innerText.replace(/\n/g, ' | ') ?? '',
+      rowH: row ? Math.round(row.getBoundingClientRect().height) : 0,
+      hasChip: !!row?.querySelector('.ns-chip'),
+      hasSnapInfo: !!m?.querySelector('[data-testid="settings-snap-info"]') || /스냅 인덱스 진단/.test(txt),
+      hasDevNote: /MINSERT|OCS 미러|숨김\(60=1\)|밝은 하늘색 대신/.test(txt),
+      orthoDesc: /두 번째 점을 수평·수직\(90°\)으로 고정/.test(txt),
+      version: m?.querySelector('[data-testid="settings-version"]')?.innerText.replace(/\n/g, ' ') ?? '',
+      accentLabel: m?.querySelector('[data-testid="palette-current"]')?.textContent ?? '',
+    }
+  })
+  check(
+    'v1.0.1 네이티브 설정 슬림: 「UI 포인트 색상」 1줄 접힘(현재 컬러칩 + 슬레이트 ›) · 직교 1줄 설명 · 스냅 인덱스 진단/개발 노트/사족 문구 0건 · 맨 아래 버전 정보 v1.0.1',
+    setState.native && !setState.paletteGroupOpen && setState.hasChip && /UI 포인트 색상/.test(setState.rowText) && /슬레이트/.test(setState.rowText) &&
+      setState.rowH <= 76 && !setState.hasSnapInfo && !setState.hasDevNote && setState.orthoDesc && /버전 정보 v1\.0\.1/.test(setState.version),
+    JSON.stringify(setState)
+  )
+  await page.waitForSelector('.toast', { state: 'detached', timeout: 6000 }).catch(() => {})
+  await page.waitForTimeout(260)
+  await page.screenshot({ path: path.join(DL, 'ttakdomyeon_v101_verify_06_settings.png') })
+  await page.locator('[data-testid="palette-row"]').tap()
+  await page.waitForSelector('[data-testid="palette-group"]')
+  const palLabels = await page.locator('[data-testid="palette-group"] .palette-label').allInnerTexts()
+  check('v1.0.1 설정 색상 펼침: 4개 팔레트(슬레이트 · 앰버 골드 · 안전 주황 · 차분한 블루) — 「엠버」 오타 수정', palLabels.join('|') === '슬레이트|앰버 골드|안전 주황|차분한 블루', palLabels.join('|'))
+  await page.locator('[data-testid="palette-amber"]').tap()
+  await page.waitForTimeout(150)
+  const amberState = await page.evaluate(() => ({
+    ds: document.documentElement.dataset.palette,
+    ls: localStorage.getItem('ttakdomyeon.palette'),
+    cur: document.querySelector('[data-testid="palette-current"]')?.textContent ?? '',
+    checked: document.querySelector('[data-testid="palette-amber"]')?.getAttribute('aria-checked'),
+  }))
+  check('v1.0.1 설정에서 앰버 골드 선택 → 현재 컬러칩/라벨 즉시 반영 · data-palette=amber · localStorage 저장', amberState.ds === 'amber' && amberState.ls === 'amber' && amberState.cur === '앰버 골드' && amberState.checked === 'true', JSON.stringify(amberState))
+  await page.locator('[data-testid="palette-slate"]').tap()
+  await page.waitForTimeout(120)
+  // 뒤로 가기: 열린 설정 모달만 닫기
+  const back1 = await page.evaluate(() => window.__ttakHandleBack())
+  await page.waitForSelector('[data-testid="settings-modal"]', { state: 'detached' })
+  check('v1.0.1 Android 뒤로 가기 ②: 열린 설정 모달만 닫기(뷰어 유지)', back1 === true && (await page.locator('[data-testid="native-viewer-header"]').count()) === 1, '')
+
+  // 정보(ⓘ) 시트 (네이티브)
+  await page.locator('[data-testid="native-viewer-menu"]').tap()
+  await page.locator('[data-testid="nv-menu-info"]').tap()
+  await page.waitForSelector('[data-testid="info-modal"]')
+  const infoNative = await page.evaluate(() => {
+    const m = document.querySelector('[data-testid="info-modal"]')
+    const txt = m?.innerText ?? ''
+    const links = [...(m?.querySelectorAll('a') ?? [])].map((a) => a.getAttribute('href'))
+    const pkgMatches = txt.match(/com\.ttakgongsu\.app/g) ?? []
+    return {
+      version: txt.includes('딱도면 v1.0.1'),
+      deviceRun: txt.includes('모두 기기 안에서 실행돼요'),
+      browserRun: txt.includes('브라우저 안에서 실행돼요'),
+      vaultSection: /이 기기 보관함|IndexedDB/.test(txt),
+      devNote: txt.includes('실제 현장 대형 DWG는 기기 실측이 필요합니다'),
+      pkgCount: pkgMatches.length,
+      privacyHref: m?.querySelector('[data-testid="info-privacy-link"]')?.getAttribute('href') ?? '',
+      fieldtipHref: m?.querySelector('[data-testid="info-fieldtip-link"]')?.getAttribute('href') ?? '',
+      licenseList: !!m?.querySelector('[data-testid="license-list"]'),
+      drawingCard: !!m?.querySelector('[data-testid="info-drawing"]'),
+      links,
+    }
+  })
+  check(
+    'v1.0.1 네이티브 정보 시트: 「딱도면 v1.0.1」 · 보관함(IndexedDB) 섹션 숨김 · 「모두 기기 안에서 실행돼요」 · 개발 메모 제거 · 딱공수 패키지명 1회 · 개인정보처리방침 링크',
+    infoNative.version && infoNative.deviceRun && !infoNative.browserRun && !infoNative.vaultSection && !infoNative.devNote &&
+      infoNative.pkgCount === 1 && infoNative.privacyHref === 'https://ttakdev.github.io/ttakdomyeon-privacy/' &&
+      infoNative.fieldtipHref === 'https://www.youtube.com/@fieldtip_lab' && infoNative.licenseList && infoNative.drawingCard,
+    JSON.stringify(infoNative)
+  )
+  await page.waitForTimeout(260)
+  await page.screenshot({ path: path.join(DL, 'ttakdomyeon_v101_verify_07_info.png') })
+  const back2 = await page.evaluate(() => window.__ttakHandleBack())
+  await page.waitForSelector('[data-testid="info-modal"]', { state: 'detached' })
+  check('v1.0.1 Android 뒤로 가기 ③: 열린 정보 모달만 닫기(뷰어 유지)', back2 === true && (await page.locator('[data-testid="native-viewer-header"]').count()) === 1, '')
+
+  // 배너 X 닫기 — 현재 도면에만 적용 (저장 X)
+  await page.locator('[data-testid="promo-slim-close"]').tap()
+  await page.waitForSelector('[data-testid="promo-slim-bar"]', { state: 'detached' })
+  const dismissedPersist = await page.evaluate(() => ({ ss: sessionStorage.getItem('ttakdomyeon.promo-slim.dismissed'), ls: localStorage.getItem('ttakdomyeon.promo-slim.dismissed') }))
+  check('v1.0.1 딱공수 배너 X 닫기: 현재 도면에만 숨김 — sessionStorage/localStorage 저장 없음(영구 숨김 아님)', dismissedPersist.ss === null && dismissedPersist.ls === null, JSON.stringify(dismissedPersist))
+
+  // 뒤로 가기 ④: 메뉴 열림 → 메뉴만 닫기
+  await page.locator('[data-testid="native-viewer-menu"]').tap()
+  await page.waitForSelector('[data-testid="native-viewer-menu-list"]')
+  const back3 = await page.evaluate(() => window.__ttakHandleBack())
+  await page.waitForSelector('[data-testid="native-viewer-menu-list"]', { state: 'detached' })
+  check('v1.0.1 Android 뒤로 가기 ④: 열린 ⋮ 메뉴만 닫기(뷰어 유지)', back3 === true && (await page.locator('[data-testid="native-viewer-header"]').count()) === 1, '')
+
+  // 뒤로 가기 ⑤: 도면이 열려 있으면 「현재 도면을 닫고 목록으로 돌아갈까요?」 확인 팝업
+  await page.evaluate(() => window.__ttakHandleBack())
+  await page.waitForSelector('[data-testid="native-close-modal"]', { timeout: 5000 })
+  const closeModalText = await page.locator('[data-testid="native-close-modal"]').innerText()
+  check(
+    'v1.0.1 Android 뒤로 가기 ⑤: 도면이 열려 있으면 바로 닫지 않고 「현재 도면을 닫고 목록으로 돌아갈까요?」 [취소]/[닫기] 확인 팝업',
+    /현재 도면을 닫고 목록으로 돌아갈까요\?/.test(closeModalText) && /취소/.test(closeModalText) && /닫기/.test(closeModalText) && (await page.locator('[data-testid="native-viewer-header"]').count()) === 1,
+    closeModalText.replace(/\n/g, ' | ')
+  )
+  await page.waitForTimeout(260)
+  await page.screenshot({ path: path.join(DL, 'ttakdomyeon_v101_verify_08_close_confirm.png') })
+  await page.locator('[data-testid="native-close-cancel"]').tap()
+  await page.waitForSelector('[data-testid="native-close-modal"]', { state: 'detached' })
+  check('v1.0.1 닫기 확인 취소: 도면 그대로 유지', (await page.locator('[data-testid="native-viewer-header"]').count()) === 1 && (await page.locator('[data-testid="native-home"]').count()) === 0, '')
+
+  await page.evaluate(() => window.__ttakHandleBack())
+  await page.waitForSelector('[data-testid="native-close-modal"]')
+  await page.locator('[data-testid="native-close-confirm"]').tap()
+  await page.waitForSelector('[data-testid="native-home"]', { timeout: 5000 })
+
+  // 홈 복귀 후: 최근 연 파일 탭 + 배너 다시 표시 + 홈 종료 확인
+  await page.locator('[data-testid="native-tab-recent"]').tap()
+  await page.waitForTimeout(180)
+  const recentRows = await page.locator('[data-testid="native-row"]').evaluateAll((els) => els.map((e) => ({ name: e.getAttribute('data-name'), src: e.getAttribute('data-source'), fav: e.getAttribute('data-favorite') })))
+  check(
+    'v1.0.1 홈으로 복귀 → 「최근 연 파일」 탭에 방금 연 single-extra.dxf 노출(최신순 · 파일 열기 단일 파일 URI 기록)',
+    recentRows.some((r) => r.name === 'single-extra.dxf' && r.src === 'file'),
+    JSON.stringify(recentRows)
+  )
+  await page.waitForSelector('.toast', { state: 'detached', timeout: 6000 }).catch(() => {})
+  await page.screenshot({ path: path.join(DL, 'ttakdomyeon_v101_verify_04_home_recent.png') })
+  // 다시 열면 닫았던 배너가 도면마다 다시 표시돼야 한다
+  await page.locator('[data-testid="native-row"][data-name="single-extra.dxf"] [data-testid="native-open"]').tap()
+  await waitLoaded(page)
+  check('v1.0.1 도면을 다시 열면 닫았던 딱공수 배너가 다시 노출(도면 단위 관리)', (await page.locator('[data-testid="promo-slim-bar"]').count()) === 1, '')
+  // 상단 ← 뒤로 버튼은 의도적 탭 → 바로 홈 복귀
+  await page.locator('[data-testid="native-back"]').tap()
+  await page.waitForSelector('[data-testid="native-home"]', { timeout: 5000 })
+  check('v1.0.1 상단 ← 뒤로 버튼: 의도적 탭은 바로 홈(도면 목록) 복귀', (await page.locator('[data-testid="native-home"]').count()) === 1 && (await page.locator('[data-testid="native-viewer-header"]').count()) === 0, '')
+
+  // 뒤로 가기 ⑥: 홈 → 「딱도면을 종료할까요?」 확인 → 취소/종료
+  await page.locator('[data-testid="native-tab-all"]').tap()
+  await page.evaluate(() => window.__ttakHandleBack())
+  await page.waitForSelector('[data-testid="native-exit-modal"]', { timeout: 5000 })
+  const exitText = await page.locator('[data-testid="native-exit-modal"]').innerText()
+  const exitedWhileOpen = await page.evaluate(() => window.__ttakNativeState.exitCalls)
+  check(
+    'v1.0.1 Android 뒤로 가기 ⑥(홈): 바로 꺼지지 않고 「딱도면을 종료할까요?」 [취소]/[종료] 확인 팝업 · 열려 있는 동안 종료 미호출',
+    /딱도면을 종료할까요\?/.test(exitText) && /취소/.test(exitText) && /종료/.test(exitText) && exitedWhileOpen === 0,
+    JSON.stringify({ exitText: exitText.replace(/\n/g, ' | '), exitedWhileOpen })
+  )
+  await page.waitForTimeout(260)
+  await page.screenshot({ path: path.join(DL, 'ttakdomyeon_v101_verify_09_exit_confirm.png') })
+  await page.locator('[data-testid="native-exit-cancel"]').tap()
+  await page.waitForSelector('[data-testid="native-exit-modal"]', { state: 'detached' })
+  check('v1.0.1 종료 확인 취소: 앱 유지 · exitApp 미호출', (await page.locator('[data-testid="native-home"]').count()) === 1 && (await page.evaluate(() => window.__ttakNativeState.exitCalls)) === 0, '')
+  await page.evaluate(() => window.__ttakHandleBack())
+  await page.waitForSelector('[data-testid="native-exit-modal"]')
+  await page.locator('[data-testid="native-exit-confirm"]').tap()
+  await page.waitForSelector('[data-testid="native-exit-modal"]', { state: 'detached' })
+  await page.waitForTimeout(150)
+  check('v1.0.1 종료 확인 「종료」 → exitApp 호출 1회', (await page.evaluate(() => window.__ttakNativeState.exitCalls)) === 1, '')
+
+  await mockCtx.close()
+
+  // ---- B) ACTION_VIEW(콜드 스타트) — 파일 관리자에서 .dwg/.dxf 탭 → 자동 열기 (뷰어) ----
+  const launchCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true })
+  await launchCtx.addInitScript(
+    ({ launch }) => {
+      let consumed = false
+      try {
+        consumed = sessionStorage.getItem('ttak-v101-launch') === '1'
+      } catch {
+        /* 무시 */
+      }
+      window.__ttakNativeMock = {
+        async getFolder() {
+          return { connected: false }
+        },
+        async pickFolder() {
+          return { connected: false }
+        },
+        async listFolder() {
+          return { connected: false, items: [] }
+        },
+        async clearFolder() {
+          return { ok: true }
+        },
+        async deleteDocument() {
+          return { deleted: false, error: 'x' }
+        },
+        async pickFile() {
+          return { picked: false }
+        },
+        async exitApp() {
+          return { ok: true }
+        },
         async addListener(eventName, cb) {
-          if (eventName === 'fileOpened' && state.launch) {
-            const f = state.launch
-            state.launch = null
+          if (eventName === 'fileOpened' && !consumed) {
+            consumed = true
             try {
-              sessionStorage.setItem('ttak-v100-launch', '1')
+              sessionStorage.setItem('ttak-v101-launch', '1')
             } catch {
               /* 무시 */
             }
-            setTimeout(() => cb(f), 30)
+            setTimeout(() => cb(launch), 30)
           }
           return { remove() {} }
         },
         convertFileSrc(url) {
-          state.convertCalls += 1
-          return url
+          return String(url).includes('piping-sample') ? '/samples/piping-sample.dxf' : String(url)
         },
       }
     },
-    { folder, seedItems, launch }
+    { launch }
   )
+  const launchPage = await launchCtx.newPage()
+  wire(launchPage, bucket, 'v101-launch')
+  await launchPage.goto(BASE, { waitUntil: 'load' })
+  await launchPage.waitForSelector('[data-testid="native-boot-splash"]', { state: 'detached', timeout: 8000 })
+  await waitLoaded(launchPage)
+  const launchMeta = await launchPage.evaluate(() => window.__ttakdomyeon.getMeta())
+  check(
+    'v1.0.1 ACTION_VIEW 수신(콜드 스타트): 파일 관리자·카톡에서 .dwg/.dxf 탭 → fileOpened → 자동 열기(launch-sample.dxf) · 네이티브 뷰어 상단 바',
+    !!launchMeta && launchMeta.fileName === 'launch-sample.dxf' && launchMeta.entityCount > 0 && (await launchPage.locator('[data-testid="native-viewer-header"]').count()) === 1 && (await launchPage.locator('[data-testid="native-filename"]').innerText()) === 'launch-sample.dxf',
+    JSON.stringify(launchMeta && { f: launchMeta.fileName, ent: launchMeta.entityCount })
+  )
+  await launchCtx.close()
 
-  const page = await mockCtx.newPage()
-  wire(page, bucket, 'v100-native')
-  await page.goto(BASE, { waitUntil: 'load' })
-  // ① ACTION_VIEW 로 전달된 파일(콜드 스타트) → fileOpened 이벤트 → 자동 열기
-  await waitLoaded(page)
-  const launchMeta = await page.evaluate(() => window.__ttakdomyeon.getMeta())
-  check(
-    'v1.0.0 ACTION_VIEW 수신: 파일 관리자에서 .dwg/.dxf 탭(콜드 스타트) → TtakFileBridge fileOpened → 네이티브 파일을 읽어 자동 열기 (launch-sample.dxf)',
-    !!launchMeta && launchMeta.fileName === 'launch-sample.dxf' && launchMeta.kind === 'dxf' && launchMeta.entityCount > 0,
-    JSON.stringify(launchMeta && { fileName: launchMeta.fileName, kind: launchMeta.kind, entityCount: launchMeta.entityCount })
-  )
-  await page.screenshot({ path: path.join(OUT, 'v100-launch-open.png') })
-
-  // ② 새로고침(런치 1회 소비 후) → 빈 화면에 Android 앱 전용 「도면 폴더」 섹션
-  await page.goto(BASE, { waitUntil: 'load' })
-  await page.waitForSelector('[data-testid="empty-state"]', { timeout: 20000 })
-  await page.waitForSelector('[data-testid="folder-panel"]', { timeout: 10000 })
-  const folderIdle = await page.locator('[data-testid="folder-panel"]').innerText()
-  check(
-    'v1.0.0 도면 폴더 섹션(Android 앱): 빈 화면에 「도면 폴더」 · Android 앱 배지 · 도면 폴더 선택 버튼 · 전체 저장소 권한 없음 안내 노출',
-    /도면 폴더/.test(folderIdle) && /Android 앱/.test(folderIdle) && (await page.locator('[data-testid="folder-pick"]').count()) === 1 && /전체 저장소 권한 없음/.test(folderIdle),
-    folderIdle.replace(/\n/g, ' | ').slice(0, 200)
-  )
-
-  // ③ 도면 폴더 1회 선택 → .dwg/.dxf 모아 보기 · 수정 날짜 + 용량 · 최신순 기본 정렬
-  await page.locator('[data-testid="folder-pick"]').tap()
-  await page.waitForSelector('[data-testid="folder-row"]', { timeout: 10000 })
-  const rows1 = await page.locator('[data-testid="folder-row"]').evaluateAll((els) => els.map((e) => ({ name: e.getAttribute('data-name'), fav: e.getAttribute('data-favorite'), text: e.innerText })))
-  check(
-    'v1.0.0 도면 폴더 선택(ACTION_OPEN_DOCUMENT_TREE 목): 폴더 안 .dwg/.dxf 3개 자동 수집 · 최신순 기본 정렬 c-new.dwg(08:15) → b-plan.dwg(02:00) → a-old.dxf(전날)',
-    rows1.length === 3 && rows1.map((r) => r.name).join(',') === 'c-new.dwg,b-plan.dwg,a-old.dxf' && rows1.every((r) => r.fav === '0'),
-    JSON.stringify(rows1.map((r) => r.name))
-  )
-  const currentText = await page.locator('[data-testid="folder-current"]').innerText()
-  const countText = await page.locator('[data-testid="folder-count"]').innerText()
-  check(
-    'v1.0.0 파일 정보 표시: 수정한 날짜(YYYY.MM.DD HH:mm) + 용량(512 KB · 2.0 MB · 8 KB) · DWG/DXF 배지 · 폴더 이름/개수',
-    /2026\.12\.30 08:15/.test(rows1[0].text) && /512 KB/.test(rows1[0].text) && /2026\.12\.30 02:00/.test(rows1[1].text) && /2\.0 MB/.test(rows1[1].text) && /2026\.12\.29 05:30/.test(rows1[2].text) && /8 KB/.test(rows1[2].text) && /DWG/.test(rows1[0].text) && /DXF/.test(rows1[2].text) && /Download\/drawings/.test(currentText) && /3개/.test(countText),
-    JSON.stringify({ texts: rows1.map((r) => r.text.replace(/\n/g, ' | ')), currentText, countText })
-  )
-  await page.screenshot({ path: path.join(OUT, 'v100-folder-list.png') })
-
-  // ④ 오른쪽 ★ 즐겨찾기 → 별도 탭 없이 맨 위 고정 · localStorage 로컬 저장
-  await page.locator('[data-testid="folder-row"][data-name="a-old.dxf"] [data-testid="folder-star"]').tap()
-  await page.waitForTimeout(200)
-  const rows2 = await page.locator('[data-testid="folder-row"]').evaluateAll((els) =>
-    els.map((e) => ({ name: e.getAttribute('data-name'), fav: e.getAttribute('data-favorite'), on: e.querySelector('[data-testid="folder-star"]')?.getAttribute('aria-pressed') }))
-  )
-  const favStored = await page.evaluate(() => {
-    try {
-      return JSON.parse(localStorage.getItem('ttakdomyeon.folder.favorites') || '[]')
-    } catch {
-      return null
-    }
-  })
-  check(
-    'v1.0.0 ★ 즐겨찾기(오른쪽 · 상단 고정): a-old.dxf ★ → 별도 탭 없이 목록 맨 위로 고정 · aria-pressed=true · localStorage ttakdomyeon.folder.favorites 에 URI 저장(권한 0)',
-    rows2[0].name === 'a-old.dxf' && rows2[0].fav === '1' && rows2[0].on === 'true' && rows2[1].name === 'c-new.dwg' && Array.isArray(favStored) && favStored.includes('samples/piping-sample.dxf'),
-    JSON.stringify({ rows2, favStored })
-  )
-  await page.locator('[data-testid="folder-row"][data-name="a-old.dxf"] [data-testid="folder-star"]').tap()
-  await page.waitForTimeout(150)
-  const rows2b = await page.locator('[data-testid="folder-row"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-name')))
-  check('v1.0.0 ★ 해제: 즐겨찾기 해제 → 최신순 기본 자리(c-new.dwg → b-plan.dwg → a-old.dxf)로 복귀', rows2b.join(',') === 'c-new.dwg,b-plan.dwg,a-old.dxf', rows2b.join(','))
-  await page.locator('[data-testid="folder-row"][data-name="a-old.dxf"] [data-testid="folder-star"]').tap()
-  await page.waitForTimeout(150)
-
-  // ⑤ 원본 파일 삭제 → 확인 팝업 필수 → 취소/삭제
-  const delUri = seedItems[0].uri
-  await page.locator('[data-testid="folder-row"][data-name="b-plan.dwg"] [data-testid="folder-delete"]').tap()
-  await page.waitForSelector('[data-testid="folder-delete-modal"]')
-  const delModalText = await page.locator('[data-testid="folder-delete-modal"]').innerText()
-  const afterModalOpen = await page.evaluate(() => window.__ttakNativeState.deleted.length)
-  check(
-    'v1.0.0 원본 삭제 확인 팝업: × 탭 → 파일명·되돌릴 수 없음 안내 모달 · 모달이 뜬 동안에는 삭제 미호출',
-    /b-plan\.dwg/.test(delModalText) && /되돌릴 수 없어요/.test(delModalText) && /삭제/.test(delModalText) && afterModalOpen === 0,
-    delModalText.replace(/\n/g, ' | ').slice(0, 200)
-  )
-  await page.locator('[data-testid="folder-delete-cancel"]').tap()
-  await page.waitForSelector('[data-testid="folder-delete-modal"]', { state: 'detached' })
-  const afterCancel = await page.locator('[data-testid="folder-row"]').count()
-  check(
-    'v1.0.0 삭제 취소: 팝업 취소 → 파일 그대로(행 3개 유지 · 삭제 호출 0)',
-    afterCancel === 3 && (await page.evaluate(() => window.__ttakNativeState.deleted.length)) === 0,
-    `rows=${afterCancel}`
-  )
-
-  await page.locator('[data-testid="folder-row"][data-name="b-plan.dwg"] [data-testid="folder-delete"]').tap()
-  await page.waitForSelector('[data-testid="folder-delete-modal"]')
-  await page.locator('[data-testid="folder-delete-confirm"]').tap()
-  await page.waitForSelector('[data-testid="folder-delete-modal"]', { state: 'detached' })
-  await page.waitForTimeout(250)
-  const afterDelete = await page.locator('[data-testid="folder-row"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-name')))
-  const deletedState = await page.evaluate(() => window.__ttakNativeState.deleted.slice())
-  const toastText = await page.locator('.toast').innerText().catch(() => '')
-  check(
-    'v1.0.0 SAF 허용 폴더 원본 삭제: 확인 팝업에서 삭제 → DocumentsContract.deleteDocument 호출(URI 일치) → 목록에서 사라짐(행 2개) · 삭제 토스트',
-    deletedState.length === 1 && deletedState[0] === delUri && afterDelete.join(',') === 'a-old.dxf,c-new.dwg' && /삭제했어요/.test(toastText),
-    JSON.stringify({ deletedState, afterDelete, toastText })
-  )
-
-  // ⑥ 새로고침 → 즐겨찾기 로컬 저장 유지(폴더 다시 선택) + 폴더 파일 열기 → 최근 도면(보관함) 자동 저장
-  await page.goto(BASE, { waitUntil: 'load' })
-  await page.waitForSelector('[data-testid="empty-state"]', { timeout: 20000 })
-  await page.locator('[data-testid="folder-pick"]').tap()
-  await page.waitForSelector('[data-testid="folder-row"]', { timeout: 10000 })
-  const rows3 = await page.locator('[data-testid="folder-row"]').evaluateAll((els) => els.map((e) => ({ name: e.getAttribute('data-name'), fav: e.getAttribute('data-favorite') })))
-  check(
-    'v1.0.0 즐겨찾기 로컬 저장 유지: 새로고침 후 폴더 다시 연결 → a-old.dxf ★ 맨 위 고정 유지(data-favorite=1 · 나머지는 최신순)',
-    rows3.length === 3 && rows3[0].name === 'a-old.dxf' && rows3[0].fav === '1' && rows3[1].name === 'c-new.dwg' && rows3[2].fav === '0',
-    JSON.stringify(rows3)
-  )
-
-  await page.locator('[data-testid="folder-row"][data-name="a-old.dxf"] [data-testid="folder-open"]').tap()
-  await waitLoaded(page)
-  const openedMeta = await page.evaluate(() => window.__ttakdomyeon.getMeta())
-  await page.waitForTimeout(1400)
-  const dbAfter = await readVaultDb(page)
-  check(
-    'v1.0.0 폴더에서 도면 열기 → 뷰어 표시 + 최근 도면 자동 저장(IndexedDB 보관함): a-old.dxf 열림 · vault meta 에 저장(목록에서 빼기 가능)',
-    !!openedMeta && openedMeta.fileName === 'a-old.dxf' && openedMeta.entityCount > 0 && dbAfter.meta.some((m) => m.fileName === 'a-old.dxf'),
-    JSON.stringify({ opened: openedMeta && { fileName: openedMeta.fileName, ent: openedMeta.entityCount }, vault: dbAfter.meta.map((m) => m.fileName) })
-  )
-  await page.locator('[data-testid="btn-vault"]').tap()
-  await page.waitForSelector('[data-testid="vault-sheet"]')
-  const sheetHasFolder = (await page.locator('[data-testid="vault-sheet"] [data-testid="folder-panel"]').count()) === 1
-  const sheetHasVault = (await page.locator('[data-testid="vault-sheet"] [data-testid="vault-row"][data-file="a-old.dxf"]').count()) === 1
-  await page.locator('[data-testid="vault-sheet"] button[aria-label="닫기"]').tap()
-  await page.waitForSelector('[data-testid="vault-sheet"]', { state: 'detached' })
-  check('v1.0.0 보관함 시트(도면 화면): 도면 폴더 섹션 + 최근 저장된 a-old.dxf 보관함 행 함께 노출 · 닫기 동작', sheetHasFolder && sheetHasVault, JSON.stringify({ sheetHasFolder, sheetHasVault }))
-
-  // 보관함에서 빼기(최근 도면 목록에서 제거) — 폴더 원본은 유지
-  await page.locator('[data-testid="btn-vault"]').tap()
-  await page.waitForSelector('[data-testid="vault-sheet"]')
-  await page.locator('[data-testid="vault-sheet"] [data-testid="vault-row"][data-file="a-old.dxf"] [data-testid="vault-delete"]').tap()
-  await page.waitForTimeout(300)
-  const dbAfterRemove = await readVaultDb(page)
-  const folderStillHasFile = await page.evaluate(() => window.__ttakNativeState.items.some((x) => x.name === 'a-old.dxf'))
-  await page.locator('[data-testid="vault-sheet"] button[aria-label="닫기"]').tap()
-  check(
-    'v1.0.0 최근 도면 목록에서 빼기: 보관함 × → a-old.dxf 만 IndexedDB 목록에서 제거(먼저 연 launch-sample.dxf 1개 유지) · 도면 폴더 원본 파일은 그대로 유지',
-    !dbAfterRemove.meta.some((m) => m.fileName === 'a-old.dxf') && dbAfterRemove.meta.some((m) => m.fileName === 'launch-sample.dxf') && folderStillHasFile,
-    JSON.stringify({ meta: dbAfterRemove.meta.map((m) => m.fileName), folderStillHasFile })
-  )
-  await mockCtx.close()
-
-  // ⑦ 일반 브라우저(웹 PWA)에는 Android 전용 도면 폴더 섹션이 보이지 않는다 · 정보(i) 창 버전/링크
+  // ---- C) 일반 브라우저(웹 PWA)는 기존 랜딩·기능 그대로 + 정보/설정도 기존 웹 버전 ----
   const webCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } })
   const webPage = await webCtx.newPage()
-  wire(webPage, bucket, 'v100-web')
+  wire(webPage, bucket, 'v101-web')
   await webPage.goto(BASE, { waitUntil: 'load' })
   await webPage.waitForSelector('[data-testid="empty-state"]', { timeout: 20000 })
-  const webFolder = await webPage.locator('[data-testid="folder-panel"]').count()
+  const webCheck = await webPage.evaluate(() => ({
+    header: document.querySelectorAll('[data-testid="app-header"]').length,
+    hero: document.querySelectorAll('.hero-title').length,
+    nativeHome: document.querySelectorAll('[data-testid="native-home"]').length,
+    splash: document.querySelectorAll('[data-testid="native-boot-splash"]').length,
+    folderPanel: document.querySelectorAll('[data-testid="folder-panel"]').length,
+    chips: document.querySelectorAll('.feature-chips li').length,
+    promo: !!document.querySelector('[data-testid="promo-empty-banner"]'),
+  }))
+  check(
+    'v1.0.1 웹(PWA) 회귀: 기존 랜딩(헤더·히어로·기능 칩 6개·딱공수 배너) 그대로 · 네이티브 홈/스플래시/도면 폴더 섹션 0개',
+    webCheck.header === 1 && webCheck.hero === 1 && webCheck.nativeHome === 0 && webCheck.splash === 0 && webCheck.folderPanel === 0 && webCheck.chips === 6 && webCheck.promo,
+    JSON.stringify(webCheck)
+  )
   await webPage.locator('[data-testid="header-info"]').click()
   await webPage.waitForSelector('[data-testid="info-modal"]')
   const webInfo = await webPage.locator('[data-testid="info-modal"]').innerText()
   const webFieldTipHref = await webPage.locator('[data-testid="info-fieldtip-link"]').getAttribute('href')
+  const webInfoVault = await webPage.locator('[data-testid="info-vault"]').count()
+  const webPrivacyLink = await webPage.locator('[data-testid="info-privacy-link"]').count()
+  await webPage.locator('[data-testid="info-modal"] button[aria-label="닫기"]').click()
+  await webPage.locator('[data-testid="header-settings"]').click()
+  await webPage.waitForSelector('[data-testid="settings-modal"]')
+  const webSettings = await webPage.evaluate(() => ({
+    paletteVisible: !!document.querySelector('[data-testid="settings-modal"] [data-testid="palette-group"]'),
+    snapInfo: !!document.querySelector('[data-testid="settings-modal"] [data-testid="settings-snap-info"]'),
+    accentText: document.querySelector('[data-testid="settings-modal"]')?.innerText.includes('밝은 하늘색 대신') ?? false,
+  }))
   await webCtx.close()
   check(
-    'v1.0.0 정보(i) 창(웹): 앱 버전 딱도면 v1.0.0 · 딱공수 소개 옆 현장꿀팁연구소 유튜브 1줄 링크(https://www.youtube.com/@fieldtip_lab)',
-    /딱도면 v1\.0\.0/.test(webInfo) && webFieldTipHref === 'https://www.youtube.com/@fieldtip_lab' && /현장꿀팁연구소/.test(webInfo),
-    JSON.stringify({ href: webFieldTipHref })
+    'v1.0.1 웹 정보·설정 회귀: 정보 버전 「딱도면 v1.0.1」 · 웹 보관함 섹션 유지 · 개인정보처리방침 링크는 앱 전용(웹 0개) · 웹 설정은 기존 4색 즉시 노출 + 스냅 진단 유지',
+    /딱도면 v1\.0\.1/.test(webInfo) && webFieldTipHref === 'https://www.youtube.com/@fieldtip_lab' && webInfoVault === 1 && webPrivacyLink === 0 &&
+      webSettings.paletteVisible && webSettings.snapInfo,
+    JSON.stringify({ webInfoVault, webPrivacyLink, webSettings })
   )
-  check('v1.0.0 웹(PWA)에서는 Android 전용 「도면 폴더」 섹션 미노출(folder-panel 0개) — 기존 웹 화면 그대로', webFolder === 0, `count=${webFolder}`)
 }
 
 // ===========================================================================

@@ -19,7 +19,7 @@ export interface PaletteDef {
 
 export const UI_PALETTES: PaletteDef[] = [
   { id: 'slate', label: '슬레이트', accent: '#D6DEE8', banner: '#222936', sub: '#F1F5F9' },
-  { id: 'amber', label: '엠버 골드', accent: '#E5A93B', banner: '#2B2214', sub: '#FDE68A' },
+  { id: 'amber', label: '앰버 골드', accent: '#E5A93B', banner: '#2B2214', sub: '#FDE68A' },
   { id: 'orange', label: '안전 주황', accent: '#E07A38', banner: '#2B1B12', sub: '#FED7AA' },
   { id: 'blue', label: '차분한 블루', accent: '#5589B8', banner: '#172536', sub: '#DBEAFE' },
 ]

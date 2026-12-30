@@ -1,6 +1,6 @@
-# 딱도면 v1.0.0 — Android AAB 빌드·서명 가이드
+# 딱도면 v1.0.1 — Android AAB 빌드·서명 가이드
 
-- 앱 이름: **딱도면** · 패키지명: **`com.ttakdomyeon.app`** · `versionCode 1` · `versionName "1.0.0"`
+- 앱 이름: **딱도면** · 패키지명: **`com.ttakdomyeon.app`** · `versionCode 2` · `versionName "1.0.1"`
 - 구조: **Capacitor 9** (`@capacitor/core` · `@capacitor/cli` · `@capacitor/android`) — `dist/` 웹 자산을 앱 번들 안에 통째로 넣는 **100% 오프라인 자립 번들** (GitHub 저장소가 Private 이어도 그대로 동작)
 - 이 폴더의 `android/` 가 곧 Android Studio 프로젝트다.
 
@@ -66,10 +66,10 @@ keyPassword=<키 비밀번호>
 
 1. Play Console → 앱 **딱도면** → 테스트 → **비공개 테스트** → 새 버전 만들기
 2. `android/app/build/outputs/bundle/release/app-release.aab` 업로드
-3. 출시 노트: "첫 비공개 테스트 v1.0.0 — 오프라인 DWG/DXF 뷰어 · 도면 폴더 · 최근 도면 · 즐겨찾기"
+3. 출시 노트: "v1.0.1 — 프로 앱형 홈(전체/최근 연 파일) · 슬림 뷰어 바 · 파일 열기/폴더 설정 · 뒤로 가기 개선 · 시스템 바 겹침 수정"
 4. **결제/후원 없음** (Play Billing 미포함 · 광고 SDK 0) · **전체 저장소 권한(`MANAGE_EXTERNAL_STORAGE`) 없음**
 5. 데이터 안전성 양식: "앱이 수집하는 데이터 없음" (도면·파일은 기기 안에서만 처리, 네트워크 전송 없음)
-6. 이번 v1.0.0 에는 **광고 포함 여부: 아니오**
+6. v1.0.1 도 **광고 포함 여부: 아니오** (외부 광고 SDK 0 · `딱공수` 자체 배너만)
 
 ## 6. v1.0.0 안에 들어간 Android 기능
 
@@ -86,6 +86,23 @@ keyPassword=<키 비밀번호>
 | 아이콘·스플래시 | 확정 CAD 아이콘 3종 → `public/icons/` · `android/res/mipmap-*`(적응형 `ic_launcher_foreground` 포함) · 어두운 스플래시 |
 
 - Android 권한: `INTERNET` 만 있다(WebView 로컬 서버용 · 외부 요청 0). **저장소 권한 없음** (`READ_EXTERNAL_STORAGE`/`MANAGE_EXTERNAL_STORAGE` 미선언).
+
+## 6-1. v1.0.1 에서 추가된 Android 기능
+
+| 기능 | 구현 |
+| --- | --- |
+| 네이티브 프로 앱형 홈(v5 시안) | `NativeHome.tsx` — `Capacitor.isNativePlatform() && android` 일 때만: 슬림 앱바(공식 아이콘·검색·설정·정보) · 탭 `전체`/`최근 연 파일` · `파일 열기`/`폴더 설정` · `도면 목록 (N)` + `최신순/이름순/크기순` · ★ 즐겨찾기 맨 위 고정(#111A2C + `일반` 구분선) · 🗑 원본 삭제 확인 팝업 · 빈 상태 + `샘플 도면 보기` 링크 · 하단 딱공수 배너. 웹 화면은 기존 그대로 |
+| 파일명 실시간 검색 | 상단 돋보기 → 검색 줄 → 목록 즉시 필터 (양쪽 탭 공통) |
+| `파일 열기` (단일 파일) | `TtakFileBridgePlugin.pickFile()` — `ACTION_OPEN_DOCUMENT` + `takePersistableUriPermission` → 복사 없이 URI·파일명·크기·수정일을 `localStorage ttakdomyeon.recent.v101` 에 기록 |
+| `폴더 설정` 1회성 안내 + Download 힌트 | 최초 1회만 안내 시트(`ttakdomyeon.folderGuideSeen`) → `ACTION_OPEN_DOCUMENT_TREE` + `DocumentsContract.EXTRA_INITIAL_URI`(Download) · `MANAGE_EXTERNAL_STORAGE` 없음 |
+| 삭제 권한 불가 분기 | `deleteDocument` 실패 시 「목록에서만 제거」 안내 모달 → 목록에서만 제거(원본 유지) |
+| 네이티브 뷰어 슬림 상단 바 | `NativeViewerHeader.tsx` — ← 뒤로(홈) · 도면 파일명 · ★ · ⋮ 메뉴(다른 파일 열기·설정·정보). 구형 헤더·보관함 FAB·샘플 도면 버튼 제거, 하단 툴바 6개 유지 |
+| 뷰어 하단 딱공수 배너 | 높이 50px · [아이콘] 딱공수 + `0.125 공수·실수령 계산기` + `보기 >` · X 닫기는 현재 도면에만 적용(저장 안 함) |
+| 네이티브 설정 슬림 | `UI 포인트 색상` 1줄 접힘 → 탭하면 4팔레트 펼침(`앰버 골드` 오타 수정) · 직교 1줄 설명 · 스냅 인덱스 진단 박스 제거 · 맨 아래 `버전 정보 v1.0.1` |
+| 네이티브 정보 시트 | `이 기기 보관함(IndexedDB)` 섹션 숨김 · `모두 기기 안에서 실행돼요` · 개발 메모 제거 · `개인정보처리방침` 링크(`https://ttakdev.github.io/ttakdomyeon-privacy/`) · 딱공수 패키지명 1회 |
+| 부팅 로딩(스플래시) | `#0B1220` + 공식 아이콘 + `딱도면` + `DWG · DXF 도면 뷰어` — React 오버레이(약 1초 후 페이드아웃, 새 의존성 0) · Android splash 배경/색 `#0B1220` |
+| Android 뒤로 가기 | `MainActivity` `OnBackPressedCallback` → `window.__ttakHandleBack()`: 열린 모달/시트/메뉴 닫기 → 측정·2분할 해제 → 「현재 도면을 닫고 목록으로 돌아갈까요?」 → 홈에서는 「딱도면을 종료할까요?」 → `exitApp` |
+| Edge-to-Edge 시스템 바 겹침 수정 | `MainActivity.applyEdgeToEdgeInsets()` — `systemBars + displayCutout` 만큼 decorView padding(배경 `#0B1220`) + 밝은 아이콘 + WebView inset 0(이중 여백 방지), IME 높이 처리 |
 
 ## 7. 빌드 환경에서 확인된 것 / 확인 못 한 것
 

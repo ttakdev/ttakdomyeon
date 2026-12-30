@@ -1,7 +1,7 @@
 {
   "name": "ttakdomyeon",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.0.1",
   "description": "딱도면 — 광고 0 · 무로그인 · 100% 오프라인 DWG/DXF 뷰어 (PWA)",
   "license": "GPL-3.0-or-later",
   "type": "module",

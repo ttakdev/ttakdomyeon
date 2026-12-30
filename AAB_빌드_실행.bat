@@ -3,8 +3,8 @@ setlocal EnableExtensions
 cd /d "%~dp0"
 
 echo ============================================================
-echo  Ttakdomyeon v1.0.0 - Android AAB Build
-echo  com.ttakdomyeon.app / versionCode 1 / versionName 1.0.0
+echo  Ttakdomyeon v1.0.1 - Android AAB Build
+echo  com.ttakdomyeon.app / versionCode 2 / versionName 1.0.1
 echo ============================================================
 echo.
 

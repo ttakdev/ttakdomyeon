@@ -13,7 +13,7 @@ SRC = os.path.join(ROOT, 'public', 'icons')
 RES = os.path.join(ROOT, 'android', 'app', 'src', 'main', 'res')
 FONT = os.path.join(ROOT, 'resource', 'fonts', 'NanumGothic-Regular.ttf')
 
-BG = (11, 16, 23)          # #0B1017 — 앱 배경(다크)과 같은 톤
+BG = (11, 18, 32)          # #0B1220 — v1.0.1 앱 배경(네이비)과 같은 톤
 ICON_BG = '#101823'        # 적응형 아이콘 배경(아이콘 가장자리 색과 맞춤)
 INK = (232, 238, 246)
 SUB = (124, 139, 161)
@@ -97,7 +97,7 @@ def make_splash():
         f_sub = font(sub_size)
         ty = iy + isz + int(base * 0.055)
         draw.text((w // 2, ty), '딱도면', font=f_title, fill=INK, anchor='ma')
-        draw.text((w // 2, ty + int(title_size * 1.45)), '광고 없음 · 오프라인 DWG/DXF 뷰어', font=f_sub, fill=SUB, anchor='ma')
+        draw.text((w // 2, ty + int(title_size * 1.45)), 'DWG · DXF 도면 뷰어', font=f_sub, fill=SUB, anchor='ma')
         img.save(os.path.join(out, 'splash.png'), optimize=True)
 
 
@@ -106,7 +106,7 @@ def make_values():
     with open(p, 'w', encoding='utf-8') as f:
         f.write('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n'
                 f'    <color name="ic_launcher_background">{ICON_BG}</color>\n'
-                f'    <color name="splash_background">#0B1017</color>\n'
+                f'    <color name="splash_background">#0B1220</color>\n'
                 '</resources>\n')
 
 

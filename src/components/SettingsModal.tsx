@@ -1,8 +1,11 @@
+import { useState } from 'react'
 import { Modal } from './Modal'
 import type { SnapStatusInfo } from '../types'
 import { describeTruncationReasons } from '../lib/snapStatus'
 import { SNAP_RADIUS_PX } from '../lib/snap'
-import { UI_PALETTES, type UiPalette } from '../lib/theme'
+import { UI_PALETTES, paletteDef, type UiPalette } from '../lib/theme'
+import { APP_VERSION } from '../config'
+import { IconChevronRight } from './Icons'
 
 interface SettingsModalProps {
   open: boolean
@@ -12,9 +15,98 @@ interface SettingsModalProps {
   onChangePalette: (p: UiPalette) => void
   ortho: boolean
   onToggleOrtho: (on: boolean) => void
-  /** v2.9: 스냅 인덱스 빌드 상태 (버전 + 상태 1줄 표시) */
+  /** v2.9: 스냅 인덱스 빌드 상태 (버전 + 상태 1줄 표시) — 웹 설정 창 전용 */
   snapStatus?: SnapStatusInfo
   snapStatusLine?: string
+  /** v1.0.1: Android 앱 전용 슬림 설정 (색상 접기·진단 박스 제거·버전 정보 1줄) */
+  native?: boolean
+}
+
+/** Native 전용 슬림 설정 — 색상은 접어 두고 탭하면 4개 팔레트 펼침, 스냅 진단 없음 */
+function NativeSettingsBody({
+  palette,
+  onChangePalette,
+  ortho,
+  onToggleOrtho,
+}: Pick<SettingsModalProps, 'palette' | 'onChangePalette' | 'ortho' | 'onToggleOrtho'>) {
+  const [paletteOpen, setPaletteOpen] = useState(false)
+  const current = paletteDef(palette)
+  return (
+    <div className="info-body settings-body is-native" data-testid="settings-native">
+      <div className="ns-card" data-testid="settings-palette">
+        <button
+          type="button"
+          className="ns-row ns-row-btn"
+          onClick={() => setPaletteOpen((o) => !o)}
+          aria-expanded={paletteOpen}
+          aria-label="UI 포인트 색상 선택"
+          data-testid="palette-row"
+        >
+          <span className="ns-row-label">UI 포인트 색상</span>
+          <span className="ns-value">
+            <span className="ns-chip" style={{ background: current.accent }} aria-hidden />
+            <span className="ns-value-text" data-testid="palette-current">
+              {current.label}
+            </span>
+            <IconChevronRight width={16} height={16} className={`ns-chevron${paletteOpen ? ' is-open' : ''}`} />
+          </span>
+        </button>
+        {paletteOpen && (
+          <div className="palette-grid is-native" role="radiogroup" aria-label="UI 포인트 색상" data-testid="palette-group">
+            {UI_PALETTES.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                role="radio"
+                aria-checked={palette === p.id}
+                className={`palette-option is-native${palette === p.id ? ' is-active' : ''}`}
+                data-testid={`palette-${p.id}`}
+                onClick={() => onChangePalette(p.id)}
+                title={`${p.label} — 포인트 ${p.accent}`}
+              >
+                <span className="palette-swatch" style={{ background: p.banner, borderColor: p.accent }} aria-hidden>
+                  <span className="palette-swatch-dot" style={{ background: p.accent }} />
+                  <span className="palette-swatch-sub" style={{ background: p.sub }} />
+                </span>
+                <span className="palette-label">{p.label}</span>
+                {palette === p.id && (
+                  <span className="palette-check" aria-hidden>
+                    ✓
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="ns-card" data-testid="settings-measure">
+        <div className="ns-row">
+          <div className="ns-row-text">
+            <b>직교(ORTHO) 스냅</b>
+            <span>두 번째 점을 수평·수직(90°)으로 고정</span>
+          </div>
+          <label className="vault-switch" data-testid="ortho-switch">
+            <input
+              type="checkbox"
+              checked={ortho}
+              onChange={(e) => onToggleOrtho(e.target.checked)}
+              aria-label="직교(ORTHO) 스냅"
+              data-testid="ortho-toggle"
+            />
+            <span className="switch" aria-hidden>
+              <span className="switch-knob" />
+            </span>
+          </label>
+        </div>
+      </div>
+
+      <div className="ns-version" data-testid="settings-version">
+        <span>버전 정보</span>
+        <b>v{APP_VERSION}</b>
+      </div>
+    </div>
+  )
 }
 
 /** 딱도면 v2.15 설정 창 — UI 포인트 색상 4종 · 직교(ORTHO) + 스냅 인덱스 진단 상태 (v2.14: 얇은 선 토글 제거 · v2.15: 스냅 자력 약/보통/강 선택 UI 제거 → 6px 고정) */
@@ -27,8 +119,17 @@ export function SettingsModal({
   onToggleOrtho,
   snapStatus,
   snapStatusLine,
+  native,
 }: SettingsModalProps) {
   if (!open) return null
+  if (native) {
+    return (
+      <Modal title="설정" onClose={onClose} testId="settings-modal">
+        <NativeSettingsBody palette={palette} onChangePalette={onChangePalette} ortho={ortho} onToggleOrtho={onToggleOrtho} />
+      </Modal>
+    )
+  }
+
   const st = snapStatus
   return (
     <Modal title="설정" onClose={onClose} testId="settings-modal">

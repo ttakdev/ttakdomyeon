@@ -1,4 +1,4 @@
-import { APP_NAME, APP_VERSION, FIELD_TIP_HANDLE, FIELD_TIP_NAME, FIELD_TIP_URL, GITHUB_REPO_URL } from '../config'
+import { APP_NAME, APP_VERSION, FIELD_TIP_HANDLE, FIELD_TIP_NAME, FIELD_TIP_URL, GITHUB_REPO_URL, PRIVACY_URL } from '../config'
 import type { DrawingMeta } from '../types'
 import type { VaultStats } from '../lib/storage'
 import { formatBytes } from '../lib/storage'
@@ -15,6 +15,8 @@ interface InfoModalProps {
   vaultStats: VaultStats
   onToggleAutoSave: (on: boolean) => void
   onClearVault: () => void
+  /** v1.0.1: Android 앱 정보 시트 — 보관함(IndexedDB) 섹션 숨김 · 기기 내 실행 문구 · 개인정보처리방침 링크 */
+  native?: boolean
 }
 
 const LICENSES: { name: string; license: string; note: string }[] = [
@@ -25,7 +27,7 @@ const LICENSES: { name: string; license: string; note: string }[] = [
   { name: 'Nanum Gothic (Naver) · Liberation Sans', license: 'SIL OFL 1.1', note: '한글·기호 글꼴' },
 ]
 
-export function InfoModal({ open, onClose, meta, onTtakOpen, autoSave, vaultStats, onToggleAutoSave, onClearVault }: InfoModalProps) {
+export function InfoModal({ open, onClose, meta, onTtakOpen, autoSave, vaultStats, onToggleAutoSave, onClearVault, native }: InfoModalProps) {
   if (!open) return null
   return (
     <Modal title={`${APP_NAME} 정보`} onClose={onClose} testId="info-modal">
@@ -37,8 +39,9 @@ export function InfoModal({ open, onClose, meta, onTtakOpen, autoSave, vaultStat
           <div>
             <b>도면은 외부 서버로 전송되지 않고 기기 안에서만 열립니다.</b>
             <p>
-              DWG 변환(LibreDWG WASM)과 DXF 렌더링(WebGL)이 모두 브라우저 안에서 실행돼요. 로그인·계정·도면 업로드가 없고,
-              광고·분석 도구도 넣지 않았습니다.
+              {native
+                ? 'DWG 변환(LibreDWG WASM)과 DXF 렌더링(WebGL)이 모두 기기 안에서 실행돼요. 로그인·계정·도면 업로드가 없고, 광고·분석 도구도 넣지 않았습니다.'
+                : 'DWG 변환(LibreDWG WASM)과 DXF 렌더링(WebGL)이 모두 브라우저 안에서 실행돼요. 로그인·계정·도면 업로드가 없고, 광고·분석 도구도 넣지 않았습니다.'}
             </p>
           </div>
         </div>
@@ -92,6 +95,8 @@ export function InfoModal({ open, onClose, meta, onTtakOpen, autoSave, vaultStat
           </div>
         )}
 
+        {!native && (
+          <>
         <div className="info-section-title">이 기기 보관함 (IndexedDB · 서버 전송 0)</div>
         <div className="info-vault" data-testid="info-vault">
           <div className="vault-setting-row">
@@ -137,6 +142,8 @@ export function InfoModal({ open, onClose, meta, onTtakOpen, autoSave, vaultStat
             메모리가 부족할 수 있어요. 실제 현장 대형 DWG는 기기 실측이 필요합니다.
           </p>
         </div>
+          </>
+        )}
 
         <div className="info-section-title">함께 쓰면 좋은 앱</div>
         <PromoInfoCard onOpen={onTtakOpen} />
@@ -150,6 +157,18 @@ export function InfoModal({ open, onClose, meta, onTtakOpen, autoSave, vaultStat
           <IconExternal width={15} height={15} />
           {FIELD_TIP_NAME} 유튜브 · {FIELD_TIP_HANDLE}
         </a>
+        {native && (
+          <a
+            className="btn btn-ghost btn-block info-fieldtip-link"
+            href={PRIVACY_URL}
+            target="_blank"
+            rel="noreferrer noopener"
+            data-testid="info-privacy-link"
+          >
+            <IconLock width={15} height={15} />
+            개인정보처리방침
+          </a>
+        )}
 
         <div className="info-section-title">오픈소스 라이선스 고지</div>
         <ul className="license-list" data-testid="license-list">

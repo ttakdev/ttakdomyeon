@@ -46,7 +46,10 @@ import { LayersSheet } from './components/LayersSheet'
 import { SearchSheet } from './components/SearchSheet'
 import { RecentSheet } from './components/RecentSheet'
 import { FolderPanel } from './components/FolderPanel'
-import { isNativeApp, nativeOnFileOpened, nativeReadFile, type NativeFileInfo } from './lib/native'
+import { NativeHome } from './components/NativeHome'
+import { NativeViewerHeader } from './components/NativeViewerHeader'
+import { isNativeApp, nativeExitApp, nativeOnFileOpened, nativePickFile, nativeReadFile, type NativeFileInfo } from './lib/native'
+import { recordNativeRecent } from './lib/nativeRecent'
 import { InfoModal } from './components/InfoModal'
 import { SettingsModal } from './components/SettingsModal'
 import { Modal } from './components/Modal'
@@ -262,10 +265,20 @@ export function App() {
 
   const [showInfo, setShowInfo] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
+  /** v1.0.1: Android 뒤로 가기 — 도면 닫기 확인 팝업 */
+  const [confirmCloseDrawing, setConfirmCloseDrawing] = useState(false)
+  /** v1.0.1: Android 뒤로 가기 — 홈에서 앱 종료 확인 팝업 */
+  const [confirmExit, setConfirmExit] = useState(false)
+  /** v1.0.1: Android 앱 부팅 브랜드 로딩(스플래시) — show → fade → done */
+  const [splashPhase, setSplashPhase] = useState<'show' | 'fade' | 'done'>(() => (isNativeApp() ? 'show' : 'done'))
+  /** v1.0.1: Android 하드웨어/제스처 뒤로 가기 처리기 (MainActivity 가 window.__ttakHandleBack() 호출) */
+  const backHandlerRef = useRef<() => boolean>(() => false)
   const [showTtak, setShowTtak] = useState(false)
   const [showNotice, setShowNotice] = useState(false)
   const [promoSlimDismissed, setPromoSlimDismissed] = useState<boolean>(() => {
     try {
+      /* v1.0.1: Android 앱은 「현재 도면에만」 적용 — 저장하지 않고 도면마다 새로 노출 */
+      if (isNativeApp()) return false
       return sessionStorage.getItem('ttakdomyeon.promo-slim.dismissed') === '1'
     } catch {
       return false
@@ -1316,6 +1329,8 @@ export function App() {
         warnings: [...messagesRef.current],
       }
       setDrawing(meta)
+      /* v1.0.1: Android 앱 — 새 도면을 열면 닫았던 딱공수 배너를 다시 보여 준다 */
+      if (isNativeApp()) setPromoSlimDismissed(false)
       viewer.SetClearColor(themeRef.current === 'dark' ? '#000000' : '#ffffff')
 
       // 저장된 배경이 있으면 복원
@@ -1391,6 +1406,90 @@ export function App() {
   )
   const openFileRef = useRef(openFile)
   openFileRef.current = openFile
+
+  // -------------------------------------------------------------------------
+  // v1.0.1 Android 네이티브 — 도면 닫고 홈(도면 목록)으로 복귀 · 다른 파일 열기(파일 선택기)
+  // -------------------------------------------------------------------------
+  const handleGoHome = useCallback(() => {
+    setConfirmCloseDrawing(false)
+    setPromoSlimDismissed(false)
+    pendingRef.current = null
+    setPending(null)
+    setMeasurements([])
+    setMeasureMode(false)
+    setLive(null)
+    setReadoutClosed(false)
+    setHighlight(null)
+    setHiddenLayers(new Set())
+    setLayers([])
+    setTextItems([])
+    setTextIndexState('idle')
+    setTextProgress(0)
+    setSnapProgress(null)
+    setSnapState(IDLE_SNAP_STATUS)
+    setDrawer(null)
+    setSplitOn(false)
+    setActivePane('main')
+    setSubDrawing(null)
+    setSubLayers([])
+    setSubHiddenLayers(new Set())
+    setSubMeasurements([])
+    setSubPending(null)
+    setSubLive(null)
+    setSubBusy(null)
+    setError(null)
+    setBusy(null)
+    setCurrentVaultId(null)
+    setDrawing(null)
+  }, [])
+  const goHomeRef = useRef(handleGoHome)
+  goHomeRef.current = handleGoHome
+
+  const pickAndOpenNativeFile = useCallback(async () => {
+    const res = await nativePickFile()
+    if (!res) {
+      // 브리지 미지원(구버전) → 숨은 파일 입력으로 폴백
+      fileInputRef.current?.click()
+      return
+    }
+    if (res.cancelled || !res.file) return
+    const f = res.file
+    const ext = f.name.split('.').pop()?.toLowerCase() ?? ''
+    if (ext !== 'dwg' && ext !== 'dxf') {
+      showToast(`DWG 또는 DXF 파일만 열 수 있어요. 선택한 파일: ${f.name}`)
+      return
+    }
+    recordNativeRecent({ uri: f.uri, name: f.name, size: f.size, lastModified: f.lastModified, source: 'file', canWrite: res.canWrite, openedAt: Date.now() })
+    try {
+      const file = await nativeReadFile(f)
+      await openFile(file)
+    } catch {
+      showToast(`도면을 열지 못했어요: ${f.name}`)
+    }
+  }, [openFile, showToast])
+
+  // Android 하드웨어/제스처 뒤로 가기: 열린 팝업 → 보조 상태 → 도면 닫기 확인 → 홈이면 종료 확인
+  useEffect(() => {
+    if (!isNativeApp()) return
+    const w = window as unknown as { __ttakHandleBack?: () => boolean }
+    const handler = (): boolean => backHandlerRef.current()
+    w.__ttakHandleBack = handler
+    return () => {
+      if (w.__ttakHandleBack === handler) delete w.__ttakHandleBack
+    }
+  }, [])
+
+  // v1.0.1: Android 앱 부팅 직후 브랜드 로딩 화면 — 약 1초 표시 후 페이드아웃
+  useEffect(() => {
+    if (splashPhase === 'show') {
+      const t = window.setTimeout(() => setSplashPhase('fade'), 950)
+      return () => window.clearTimeout(t)
+    }
+    if (splashPhase === 'fade') {
+      const t = window.setTimeout(() => setSplashPhase('done'), 350)
+      return () => window.clearTimeout(t)
+    }
+  }, [splashPhase])
 
   // -------------------------------------------------------------------------
   // v1.0.0 Android 앱 — 파일 관리자·카톡에서 .dwg/.dxf 를 탭해 전달된 파일(ACTION_VIEW) 열기
@@ -2055,6 +2154,7 @@ export function App() {
 
   const dismissPromoSlim = () => {
     setPromoSlimDismissed(true)
+    if (isNativeApp()) return
     try {
       sessionStorage.setItem('ttakdomyeon.promo-slim.dismissed', '1')
     } catch {
@@ -2091,9 +2191,63 @@ export function App() {
   const currentVaultMeta = currentVaultId ? vaultItems.find((m) => m.id === currentVaultId) ?? null : null
   const currentFavorite = currentVaultMeta?.favorite ?? false
 
+  const native = isNativeApp()
+
+  // v1.0.1: Android 뒤로 가기 처리 (MainActivity 가 window.__ttakHandleBack() 을 호출)
+  //   1) 열린 모달/시트/팝업(더보기 메뉴·검색창 포함) → 그것만 닫기
+  //   2) 도면의 측정 모드 · 2분할 → 도면은 유지하고 그것만 끄기
+  //   3) 도면이 열려 있으면 → 「현재 도면을 닫고 목록으로 돌아갈까요?」 확인 팝업
+  //   4) 홈(도면 목록) → 「딱도면을 종료할까요?」 확인 팝업
+  backHandlerRef.current = () => {
+    if (document.querySelector('.nv-menu')) {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+      return true
+    }
+    const overlays = Array.from(document.querySelectorAll<HTMLElement>('.modal-backdrop, .sheet-backdrop'))
+    if (overlays.length > 0) {
+      const top = overlays[overlays.length - 1]
+      const closeBtn = top.querySelector<HTMLButtonElement>('button[aria-label="닫기"]')
+      if (closeBtn) closeBtn.click()
+      else top.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+      return true
+    }
+    const searchClose = document.querySelector<HTMLButtonElement>('[data-testid="native-search-close"]')
+    if (searchClose) {
+      searchClose.click()
+      return true
+    }
+    if (drawing) {
+      if (measureMode) {
+        handleToggleMeasure()
+        return true
+      }
+      if (splitOn) {
+        handleToggleSplit()
+        return true
+      }
+      setConfirmCloseDrawing(true)
+      return true
+    }
+    setConfirmExit(true)
+    return true
+  }
+
   return (
     <div className={`app${dragOver ? ' is-dragover' : ''}`} data-testid="app-root">
-      <Header onOpenFile={() => fileInputRef.current?.click()} onSample={openSample} onInfo={() => setShowInfo(true)} onSettings={() => setShowSettings(true)} busy={!!busy} />
+      {!native && <Header onOpenFile={() => fileInputRef.current?.click()} onSample={openSample} onInfo={() => setShowInfo(true)} onSettings={() => setShowSettings(true)} busy={!!busy} />}
+      {native && drawing && (
+        <NativeViewerHeader
+          fileName={drawing.fileName}
+          favorite={currentVaultId ? currentFavorite : null}
+          onBack={handleGoHome}
+          onToggleFavorite={() => {
+            if (currentVaultId) void handleToggleFavorite(currentVaultId)
+          }}
+          onOpenFile={() => void pickAndOpenNativeFile()}
+          onSettings={() => setShowSettings(true)}
+          onInfo={() => setShowInfo(true)}
+        />
+      )}
 
       <main className="app-main">
         <div className={`stage${splitOn ? ' is-split' : ''}`} data-testid="stage" data-split={splitOn ? '1' : '0'}>
@@ -2203,7 +2357,7 @@ export function App() {
             </div>
           )}
 
-          {!drawing && (
+          {!drawing && !native && (
             <EmptyState
               onOpenFile={() => fileInputRef.current?.click()}
               onSample={openSample}
@@ -2219,7 +2373,7 @@ export function App() {
             />
           )}
 
-          {drawing && !measureMode && (
+          {drawing && !measureMode && !native && (
             <div className="stage-fabs" data-testid="stage-fabs">
               {currentVaultId && (
                 <button
@@ -2314,8 +2468,20 @@ export function App() {
               onToggleMeasure={handleToggleMeasure}
               onSearch={handleOpenSearch}
             />
-            {!promoSlimDismissed && <PromoSlimBar onOpen={() => setShowTtak(true)} onDismiss={dismissPromoSlim} />}
+            {!promoSlimDismissed && <PromoSlimBar native={native} onOpen={() => setShowTtak(true)} onDismiss={dismissPromoSlim} />}
           </>
+        )}
+        {/* v1.0.1: Android 네이티브 홈 — ViewerStage(캔버스)는 항상 마운트 유지하고 그 위를 덮는다 */}
+        {native && !drawing && (
+          <NativeHome
+            onOpenFile={openFile}
+            onSample={openSample}
+            onInfo={() => setShowInfo(true)}
+            onSettings={() => setShowSettings(true)}
+            onTtakOpen={() => setShowTtak(true)}
+            onToast={showToast}
+            onFallbackPickFile={() => fileInputRef.current?.click()}
+          />
         )}
       </main>
 
@@ -2362,6 +2528,7 @@ export function App() {
         vaultStats={vaultStats}
         onToggleAutoSave={handleToggleAutoSave}
         onClearVault={() => setConfirmClear(true)}
+        native={native}
       />
       <SettingsModal
         open={showSettings}
@@ -2372,6 +2539,7 @@ export function App() {
         onToggleOrtho={handleToggleOrtho}
         snapStatus={activeSnapState}
         snapStatusLine={activeSnapStatusLine}
+        native={native}
       />
       <TtakGongsuModal open={showTtak} onClose={() => setShowTtak(false)} onStoreClick={handleTtakStoreClick} />
       <TtakStoreNotice open={showNotice} onClose={() => setShowNotice(false)} />
@@ -2393,6 +2561,74 @@ export function App() {
             </div>
           </div>
         </Modal>
+      )}
+
+      {confirmCloseDrawing && (
+        <Modal
+          title="도면 닫기"
+          onClose={() => setConfirmCloseDrawing(false)}
+          testId="native-close-modal"
+          size="small"
+          layer={140}
+        >
+          <div className="confirm-body">
+            <p data-testid="native-close-message">현재 도면을 닫고 목록으로 돌아갈까요?</p>
+            <p className="confirm-sub">큰 도면은 다시 열 때 불러오는 시간이 걸려요.</p>
+            <div className="confirm-actions">
+              <button type="button" className="btn" onClick={() => setConfirmCloseDrawing(false)} data-testid="native-close-cancel">
+                취소
+              </button>
+              <button type="button" className="btn btn-accent" onClick={() => handleGoHome()} data-testid="native-close-confirm">
+                닫기
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {confirmExit && (
+        <Modal
+          title="딱도면 종료"
+          onClose={() => setConfirmExit(false)}
+          testId="native-exit-modal"
+          size="small"
+          layer={140}
+        >
+          <div className="confirm-body">
+            <p data-testid="native-exit-message">딱도면을 종료할까요?</p>
+            <div className="confirm-actions">
+              <button type="button" className="btn" onClick={() => setConfirmExit(false)} data-testid="native-exit-cancel">
+                취소
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger"
+                onClick={() => {
+                  setConfirmExit(false)
+                  void nativeExitApp()
+                }}
+                data-testid="native-exit-confirm"
+              >
+                종료
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {splashPhase !== 'done' && (
+        <div className={`boot-splash${splashPhase === 'fade' ? ' is-fade' : ''}`} data-testid="native-boot-splash" aria-hidden={splashPhase === 'fade'}>
+          <div className="boot-splash-inner">
+            <img className="boot-splash-icon" src={assetUrl('icons/icon-192.png')} alt="" width={104} height={104} />
+            <div className="boot-splash-title">딱도면</div>
+            <div className="boot-splash-sub">DWG · DXF 도면 뷰어</div>
+            <div className="boot-splash-dots" aria-hidden>
+              <i />
+              <i />
+              <i />
+            </div>
+          </div>
+        </div>
       )}
 
       {toast && (

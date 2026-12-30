@@ -167,6 +167,45 @@ export function IconStar({ filled, ...p }: P & { filled?: boolean }) {
   )
 }
 
+export function IconArrowLeft(p: P) {
+  return (
+    <svg {...base(p)}>
+      <path d="M19 12H5" />
+      <path d="m11 6-6 6 6 6" />
+    </svg>
+  )
+}
+
+export function IconMoreVertical(p: P) {
+  return (
+    <svg {...base(p)}>
+      <circle cx="12" cy="5.5" r="1.4" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="18.5" r="1.4" fill="currentColor" stroke="none" />
+    </svg>
+  )
+}
+
+export function IconChevronDown(p: P) {
+  return (
+    <svg {...base(p)}>
+      <path d="m5 9 7 7 7-7" />
+    </svg>
+  )
+}
+
+/** v1.0.1: 폴더 + 톱니 — 「폴더 설정」 버튼 */
+export function IconFolderGear(p: P) {
+  return (
+    <svg {...base(p)}>
+      <path d="M3 7a2 2 0 0 1 2-2h3.4l2 2H19a2 2 0 0 1 2 2v1.2" />
+      <path d="M3 8.6h17.2l-1.7 9.3a2 2 0 0 1-2 1.6H5.3a2 2 0 0 1-2-1.7L3 8.6z" />
+      <circle cx="17.6" cy="17.4" r="2.1" fill="var(--nh-bg, #0b1220)" />
+      <path d="M17.6 14.6v1M17.6 19.2v1M14.8 17.4h1M19.4 17.4h1M15.6 15.4l.7.7M19 18.7l.7.7M19.6 15.4l-.7.7M16.2 18.7l-.7.7" strokeWidth={1.4} />
+    </svg>
+  )
+}
+
 export function IconArchive(p: P) {
   return (
     <svg {...base(p)}>

@@ -27,13 +27,14 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * 딱도면 v1.0.0 — 로컬 Capacitor 플러그인 (JS 이름: TtakFileBridge)
+ * 딱도면 v1.0.1 — 로컬 Capacitor 플러그인 (JS 이름: TtakFileBridge)
  *
  * Google Play 심사 안전형 파일 관리:
- *  - 전체 저장소 권한(MANAGE_EXTERNAL_STORAGE) 없음. SAF 로 사용자가 고른 폴더에만 접근한다.
+ *  - 전체 저장소 권한(MANAGE_EXTERNAL_STORAGE) 없음. SAF 로 사용자가 고른 폴더·파일에만 접근한다.
  *  - .dwg/.dxf 를 탭하면 ACTION_VIEW(content://) 로 앱이 열리고, 이 플러그인이 fileOpened 이벤트로 JS 에 넘긴다.
- *  - 도면 폴더 1회 허용: ACTION_OPEN_DOCUMENT_TREE + takePersistableUriPermission → 폴더 안 .dwg/.dxf 목록.
- *  - 허용한 폴더 안 원본 파일 삭제: DocumentsContract.deleteDocument (확인 팝업은 JS UI 에서 먼저 거친다).
+ *  - 도면 폴더 1회 허용: ACTION_OPEN_DOCUMENT_TREE(Download 힌트) + takePersistableUriPermission → 폴더 안 .dwg/.dxf 목록.
+ *  - 단일 파일 열기: ACTION_OPEN_DOCUMENT + takePersistableUriPermission → 복사 없이 URI 링크만 [최근 연 파일]에 기록.
+ *  - 허용한 폴더/파일 안 원본 삭제: DocumentsContract.deleteDocument (확인 팝업은 JS UI 에서 먼저 거친다).
  *  - 파일 바이트는 JS 가 Capacitor.convertFileSrc(uri) 로 로컬 서버를 통해 읽는다(외부 전송 0).
  */
 @CapacitorPlugin(name = "TtakFileBridge")
@@ -148,7 +149,129 @@ public class TtakFileBridgePlugin extends Plugin {
             Intent.FLAG_GRANT_WRITE_URI_PERMISSION |
             Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
         );
+        // v1.0.1: Download 폴더를 기본 위치 힌트로 지정 (Android 8.0+). Download 루트 자체가 막히면 하위 폴더를 고르도록 JS 안내에서 안내한다.
+        try {
+            Uri initial = Uri.parse("content://com.android.externalstorage.documents/document/primary%3ADownload");
+            intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI, initial);
+        } catch (Exception ignored) {}
         startActivityForResult(call, intent, "folderPicked");
+    }
+
+    // ---------------------------------------------------------------------
+    // v1.0.1: 단일 파일 선택 (ACTION_OPEN_DOCUMENT) — 파일 복사 없이 URI 링크만 기록
+    // ---------------------------------------------------------------------
+    @PluginMethod
+    public void pickFile(PluginCall call) {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        intent.addFlags(
+            Intent.FLAG_GRANT_READ_URI_PERMISSION |
+            Intent.FLAG_GRANT_WRITE_URI_PERMISSION |
+            Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+        );
+        startActivityForResult(call, intent, "filePicked");
+    }
+
+    @ActivityCallback
+    private void filePicked(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        JSObject res = new JSObject();
+        if (result == null || result.getResultCode() != Activity.RESULT_OK || result.getData() == null) {
+            res.put("picked", false);
+            call.resolve(res);
+            return;
+        }
+        Uri uri = result.getData().getData();
+        if (uri == null) {
+            res.put("picked", false);
+            call.resolve(res);
+            return;
+        }
+        ContentResolver resolver = getContext().getContentResolver();
+        boolean canWrite = false;
+        try {
+            resolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            );
+            canWrite = true;
+        } catch (Exception e) {
+            try {
+                resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } catch (Exception ignored) {}
+        }
+        if (!canWrite) {
+            try {
+                for (android.content.UriPermission p : resolver.getPersistedUriPermissions()) {
+                    if (p.getUri().equals(uri) && p.isWritePermission()) {
+                        canWrite = true;
+                        break;
+                    }
+                }
+            } catch (Exception ignored) {}
+        }
+        JSObject file = describeDocumentUri(uri);
+        res.put("picked", true);
+        res.put("uri", file.optString("uri", uri.toString()));
+        res.put("path", "");
+        res.put("name", file.optString("name", "drawing"));
+        res.put("size", file.optLong("size", 0));
+        res.put("lastModified", file.optLong("lastModified", 0));
+        res.put("canWrite", canWrite);
+        call.resolve(res);
+    }
+
+    /** content:// 문서의 이름·크기·수정시각 (확장자 검증은 JS 에서) */
+    private JSObject describeDocumentUri(Uri uri) {
+        String name = null;
+        long size = 0;
+        long lastModified = 0;
+        ContentResolver resolver = getContext().getContentResolver();
+        try (Cursor c = resolver.query(uri, new String[] { OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE }, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                int ni = c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                int si = c.getColumnIndex(OpenableColumns.SIZE);
+                if (ni >= 0 && !c.isNull(ni)) name = c.getString(ni);
+                if (si >= 0 && !c.isNull(si)) size = c.getLong(si);
+            }
+        } catch (Exception ignored) {}
+        try (Cursor c = resolver.query(uri, new String[] { DocumentsContract.Document.COLUMN_LAST_MODIFIED }, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                int li = c.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED);
+                if (li >= 0 && !c.isNull(li)) lastModified = c.getLong(li);
+            }
+        } catch (Exception ignored) {}
+        if (name == null) {
+            String seg = uri.getLastPathSegment();
+            if (seg != null) {
+                String decoded = Uri.decode(seg);
+                int slash = decoded.lastIndexOf('/');
+                if (slash >= 0 && slash + 1 < decoded.length()) decoded = decoded.substring(slash + 1);
+                int colon = decoded.lastIndexOf(':');
+                if (colon >= 0 && colon + 1 < decoded.length()) decoded = decoded.substring(colon + 1);
+                name = decoded;
+            }
+        }
+        JSObject o = new JSObject();
+        o.put("uri", uri.toString());
+        o.put("path", "");
+        o.put("name", name != null ? name : "drawing");
+        o.put("size", size);
+        o.put("lastModified", lastModified);
+        return o;
+    }
+
+    /** v1.0.1: 홈(도면 목록)에서 「종료」 확인 후에만 호출 — 앱 종료 */
+    @PluginMethod
+    public void exitApp(PluginCall call) {
+        JSObject res = new JSObject();
+        res.put("ok", true);
+        call.resolve(res);
+        Activity activity = getActivity();
+        if (activity != null) {
+            activity.runOnUiThread(activity::finish);
+        }
     }
 
     @ActivityCallback

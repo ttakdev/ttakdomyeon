@@ -1,7 +1,7 @@
 // 딱도면 전역 설정
 
 export const APP_NAME = '딱도면'
-export const APP_VERSION = '1.0.0'
+export const APP_VERSION = '1.0.1'
 /** 사용자에게 보여 주는 릴리스 표기 (v2.16 … 설정 창 상태 1줄) */
 export const APP_RELEASE = 'v2.16'
 export const APP_TAGLINE = '광고 없음 · 오프라인 DWG/DXF 뷰어'
@@ -13,6 +13,9 @@ export const GITHUB_REPO_URL = 'https://github.com/ttakdev/ttakdomyeon'
 // 출시 후 아래 한 줄만 채우면 앱 곳곳의 '딱공수 보기' 버튼이 바로 스토어로 연결된다.
 // 예: 'https://play.google.com/store/apps/details?id=com.ttakgongsu.app'
 export const TTAKGONGSU_STORE_URL = ''
+
+// 개인정보처리방침 (v1.0.1 — Android 앱 정보(i) 시트 1줄 링크)
+export const PRIVACY_URL = 'https://ttakdev.github.io/ttakdomyeon-privacy/'
 
 // 현장꿀팁연구소 유튜브 (정보(i) 창 — 딱공수 소개 옆 1줄 링크, v1.0.0)
 export const FIELD_TIP_URL = 'https://www.youtube.com/@fieldtip_lab'
