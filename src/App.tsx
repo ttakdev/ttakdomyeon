@@ -39,7 +39,7 @@ import {
 } from './lib/storage'
 import { Header } from './components/Header'
 import { EmptyState } from './components/EmptyState'
-import { ViewerStage, LONG_PRESS_MOVE_TOL, LONG_PRESS_MS } from './components/ViewerStage'
+import { ViewerStage, LONG_PRESS_MOVE_TOL, LONG_PRESS_MS, TOUCH_OFFSET_Y, LOUPE_DRAG_SCALE } from './components/ViewerStage'
 import { Toolbar } from './components/Toolbar'
 import { MeasurePanel } from './components/MeasurePanel'
 import { LayersSheet } from './components/LayersSheet'
@@ -906,8 +906,8 @@ export function App() {
       getSnapRadiusPx: () => SNAP_RADIUS_PX,
       /* v2.14: 얇은 선 모드 — 항상 ON 고정 */
       getThinLines: () => true,
-      /* v2.11: 1손가락 제스처 설정값 (롱프레스 ms · 이동 허용 px) */
-      getGestureConfig: () => ({ longPressMs: LONG_PRESS_MS, moveTolPx: LONG_PRESS_MOVE_TOL }),
+      /* v2.11: 1손가락 제스처 설정값 (롱프레스 ms · 이동 허용 px) — v2.16: 터치 루페 위쪽 오프셋(52) · 드래그 감속(0.5×) */
+      getGestureConfig: () => ({ longPressMs: LONG_PRESS_MS, moveTolPx: LONG_PRESS_MOVE_TOL, touchOffsetY: TOUCH_OFFSET_Y, loupeDragScale: LOUPE_DRAG_SCALE }),
       /* v2.11: 현재 뷰포트 영역(여유 마진 포함) */
       getViewRegion: (margin = SNAP_VIEW_MARGIN) => viewWorldRect(margin),
       getSnapIndexStats: () => {

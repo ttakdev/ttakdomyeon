@@ -36,6 +36,25 @@ interface Marker {
 export const LONG_PRESS_MS = 500
 /** v2.11: 롱프레스 전에 이만큼(CSS px) 움직이면 롱프레스 취소 + 1손가락 도면 이동(Pan) */
 export const LONG_PRESS_MOVE_TOL = 10
+/** v2.16: 터치 롱프레스 루페 활성 중 커서를 손가락보다 위로 띄우는 오프셋(CSS px) — 엄지에 가리지 않게 */
+export const TOUCH_OFFSET_Y = 52
+/** v2.16: 터치 루페 활성 중 드래그 감속 배율(×5 미세 조작) — 마우스·펜은 1.0× 유지 */
+export const LOUPE_DRAG_SCALE = 0.5
+
+/** v2.16: 터치 롱프레스 루페 진입 순간의 기준 좌표(캔버스 CSS px) — 위쪽 오프셋 + 0.5× 감속 기준점 */
+interface TouchAnchor {
+  pointerX: number
+  pointerY: number
+  cursorX: number
+  cursorY: number
+}
+
+/** v2.16: 정밀 캡처 세션 — 마우스·펜은 touchAnchor=null (오프셋 0 · 1.0×), 터치는 롱프레스 진입 시 기준점 기록 */
+interface CaptureSession {
+  pointerId: number
+  pointerType: string
+  touchAnchor: TouchAnchor | null
+}
 
 /** 흰 테두리 정사각형 돋보기(루페) 크기(CSS px)와 확대 배율 */
 const LOUPE_CSS = 148
@@ -68,6 +87,11 @@ export const loupeDiag = {
   lastZoom: LOUPE_ZOOM,
   lastCameraWidth: 0,
   lastCenter: { x: 0, y: 0 },
+  /** v2.16: 마지막 computeAt 이 사용한 커서(캔버스 CSS px) · 포인터 종류 · 감속 배율 · 터치 기준점 */
+  lastCursor: { x: 0, y: 0 },
+  lastPointerType: '',
+  lastDragScale: 1,
+  lastAnchor: null as TouchAnchor | null,
 }
 if (typeof window !== 'undefined') {
   ;(window as unknown as Record<string, unknown>).__ttakdomyeonLoupe = loupeDiag
@@ -175,7 +199,7 @@ export function ViewerStage(props: ViewerStageProps) {
   const [loupeCorner, setLoupeCorner] = useState<'top-left' | 'top-right'>('top-left')
   const loupeBoxRef = useRef<HTMLDivElement | null>(null)
   const loupeCanvasRef = useRef<HTMLCanvasElement | null>(null)
-  const captureRef = useRef<{ pointerId: number; pointerType: string } | null>(null)
+  const captureRef = useRef<CaptureSession | null>(null)
   // ---- v2.15: 루페 벡터 실렌더용 GPU 자원 + requestAnimationFrame 스로틀 ----
   const loupeCamRef = useRef<THREE.OrthographicCamera | null>(null)
   const loupeTargetRef = useRef<THREE.WebGLRenderTarget | null>(null)
@@ -226,16 +250,42 @@ export function ViewerStage(props: ViewerStageProps) {
     }
   }, [viewerReady, viewerRef])
 
-  /** 화면 포인터 위치 → 도면 좌표 · OSNAP · ORTHO 후보 계산 */
-  const computeAt = (clientX: number, clientY: number, active: boolean): { live: LiveState; cx: number; cy: number; corner: 'top-left' | 'top-right' } | null => {
+  /**
+   * v2.16: 포인터 클라이언트 좌표 → 측정 커서(캔버스 CSS px).
+   *  - 마우스·펜(또는 캡처 없음): 포인터 그대로(오프셋 0 · 1.0×), 캔버스 밖이면 null.
+   *  - 터치 롱프레스 루페: 진입 순간 기준점(anchor)에서 위로 TOUCH_OFFSET_Y(52px) 띄운 커서 +
+   *    드래그 델타 × LOUPE_DRAG_SCALE(0.5). 화면 경계(0..width, 0..height)로 클램핑한다.
+   */
+  const resolveCursor = (clientX: number, clientY: number, session: CaptureSession | null): { cx: number; cy: number } | null => {
+    const v = viewerRef.current
+    if (!v) return null
+    const rect = v.GetCanvas().getBoundingClientRect()
+    const px = clientX - rect.left
+    const py = clientY - rect.top
+    const anchor = session?.pointerType === 'touch' ? session.touchAnchor : null
+    if (anchor) {
+      const cx = Math.min(rect.width, Math.max(0, anchor.cursorX + (px - anchor.pointerX) * LOUPE_DRAG_SCALE))
+      const cy = Math.min(rect.height, Math.max(0, anchor.cursorY + (py - anchor.pointerY) * LOUPE_DRAG_SCALE))
+      return { cx, cy }
+    }
+    if (px < 0 || py < 0 || px > rect.width || py > rect.height) return null
+    return { cx: px, cy: py }
+  }
+
+  /** 화면 포인터 위치 → 도면 좌표 · OSNAP · ORTHO 후보 계산 (v2.16: 터치 루페는 위쪽 오프셋 + 0.5× 감속 커서를 쓴다) */
+  const computeAt = (clientX: number, clientY: number, active: boolean, sessionOverride?: CaptureSession | null): { live: LiveState; cx: number; cy: number; corner: 'top-left' | 'top-right' } | null => {
     const p = propsRef.current
     const v = viewerRef.current
     if (!v) return null
-    const canvas = v.GetCanvas()
-    const rect = canvas.getBoundingClientRect()
-    const cx = clientX - rect.left
-    const cy = clientY - rect.top
-    if (cx < 0 || cy < 0 || cx > rect.width || cy > rect.height) return null
+    const session = sessionOverride !== undefined ? sessionOverride : captureRef.current
+    const cur = resolveCursor(clientX, clientY, session)
+    if (!cur) return null
+    const { cx, cy } = cur
+    const anchor = session?.pointerType === 'touch' ? session.touchAnchor : null
+    loupeDiag.lastCursor = { x: cx, y: cy }
+    loupeDiag.lastPointerType = session?.pointerType ?? ''
+    loupeDiag.lastDragScale = anchor ? LOUPE_DRAG_SCALE : 1
+    loupeDiag.lastAnchor = anchor ? { ...anchor } : null
     const scene = v.CanvasToSceneCoord(cx, cy)
     const origin = v.GetOrigin()
     const wx = scene.x + (origin?.x ?? 0)
@@ -540,7 +590,8 @@ export function ViewerStage(props: ViewerStageProps) {
     }
 
     const startCapture = (e: PointerEvent) => {
-      captureRef.current = { pointerId: e.pointerId, pointerType: e.pointerType }
+      // v2.16: 마우스·펜은 오프셋 0 · 1.0× (touchAnchor 없음)
+      captureRef.current = { pointerId: e.pointerId, pointerType: e.pointerType, touchAnchor: null }
       setLoupeOn(true)
       const res = computeAt(e.clientX, e.clientY, true)
       if (res) applyLive(res)
@@ -552,16 +603,15 @@ export function ViewerStage(props: ViewerStageProps) {
       clearLive()
     }
 
-    /** 루페 캡처 세션 종료 — 손을 떼면(commit=true) 그 위치에 점 확정 */
+    /** 루페 캡처 세션 종료 — 손을 떼면(commit=true) 그 위치에 점 확정 (v2.16: 같은 touchAnchor 로 커서를 계산해 확정점도 동일 좌표) */
     const finishAt = (pointerId: number, clientX: number, clientY: number, commit: boolean) => {
       const cap = captureRef.current
       if (!cap || cap.pointerId !== pointerId) return false
-      captureRef.current = null
       queued = null
-      if (commit && propsRef.current.measureMode) {
-        const res = computeAt(clientX, clientY, true)
-        if (res) propsRef.current.onTapPoint(res.live.b)
-      }
+      let res: { live: LiveState; cx: number; cy: number; corner: 'top-left' | 'top-right' } | null = null
+      if (commit && propsRef.current.measureMode) res = computeAt(clientX, clientY, true, cap)
+      captureRef.current = null
+      if (res) propsRef.current.onTapPoint(res.live.b)
       clearLive()
       return true
     }
@@ -575,7 +625,23 @@ export function ViewerStage(props: ViewerStageProps) {
         return
       }
       gesture = { stage: 'loupe', pointerId: g.pointerId }
-      captureRef.current = { pointerId: g.pointerId, pointerType: 'touch' }
+      // v2.16: 터치 롱프레스 진입 순간의 기준 커서(포인터보다 위로 TOUCH_OFFSET_Y)와 기준 손가락 좌표를 기록
+      //        → 이후 드래그는 anchor 기준 0.5× 감속 · 상단/좌우 경계 클램핑
+      let touchAnchor: TouchAnchor | null = null
+      try {
+        const rect = viewer.GetCanvas().getBoundingClientRect()
+        const pointerX = Math.min(rect.width, Math.max(0, g.lastX - rect.left))
+        const pointerY = Math.min(rect.height, Math.max(0, g.lastY - rect.top))
+        touchAnchor = {
+          pointerX,
+          pointerY,
+          cursorX: pointerX,
+          cursorY: Math.min(rect.height, Math.max(0, pointerY - TOUCH_OFFSET_Y)),
+        }
+      } catch {
+        touchAnchor = null
+      }
+      captureRef.current = { pointerId: g.pointerId, pointerType: 'touch', touchAnchor }
       try {
         navigator.vibrate?.(20)
       } catch {
