@@ -1,14 +1,17 @@
 import type { Theme } from '../types'
-import { IconContrast, IconFit, IconLayers, IconRuler, IconSearch } from './Icons'
+import { IconContrast, IconFit, IconLayers, IconRuler, IconSearch, IconSplit } from './Icons'
 
 interface ToolbarProps {
   theme: Theme
   measureMode: boolean
+  /** v2.13: 2분할 보기 ON/OFF — 하단 탭 바 1탭 토글 */
+  splitOn: boolean
   visibleCount: number
   layerCount: number
   onFit: () => void
   onToggleTheme: () => void
   onLayers: () => void
+  onToggleSplit: () => void
   onToggleMeasure: () => void
   onSearch: () => void
 }
@@ -16,11 +19,13 @@ interface ToolbarProps {
 export function Toolbar({
   theme,
   measureMode,
+  splitOn,
   visibleCount,
   layerCount,
   onFit,
   onToggleTheme,
   onLayers,
+  onToggleSplit,
   onToggleMeasure,
   onSearch,
 }: ToolbarProps) {
@@ -49,6 +54,21 @@ export function Toolbar({
         <span className="tool-label">레이어</span>
         <span className="tool-sub">
           {visibleCount}/{layerCount}
+        </span>
+      </button>
+      <button
+        type="button"
+        className={`tool-btn${splitOn ? ' is-active' : ''}`}
+        onClick={onToggleSplit}
+        aria-pressed={splitOn}
+        aria-label="2분할 보기"
+        title={splitOn ? '분할 끄기 — 단일 화면으로 복귀' : '2분할 보기 — 두 도면을 동시에'}
+        data-testid="btn-split"
+      >
+        <IconSplit />
+        <span className="tool-label">분할</span>
+        <span className="tool-sub" data-testid="split-state">
+          {splitOn ? '2분할' : '단일'}
         </span>
       </button>
       <button

@@ -20,6 +20,8 @@ interface ViewerStageProps {
   snapRef: RefObject<SnapIndex | null>
   onTapPoint: (p: MeasurePoint) => void
   onLive: (live: LiveState | null) => void
+  /** v2.13: 2분할 보조 창이면 'sub-' — 오버레이·캔버스 testid 를 겹치지 않게 구분한다 */
+  testIdPrefix?: string
 }
 
 interface Marker {
@@ -238,7 +240,13 @@ export function ViewerStage(props: ViewerStageProps) {
     if (pending) {
       const a = toLoupe(pending)
       const b = toLoupe(res.live.b)
-      ctx.strokeStyle = 'rgba(56, 189, 248, 0.95)'
+      let accent = '#D6DEE8'
+      try {
+        accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || accent
+      } catch {
+        /* 무시 */
+      }
+      ctx.strokeStyle = accent
       ctx.lineWidth = 2 * k
       ctx.beginPath()
       ctx.moveTo(a.x, a.y)
@@ -673,14 +681,18 @@ export function ViewerStage(props: ViewerStageProps) {
       ? { top: LOUPE_TOP, left: LOUPE_MARGIN }
       : { top: LOUPE_TOP, right: LOUPE_MARGIN }
 
+  // v2.13: 2분할 보조 창은 'sub-' 접두사로 testid 를 구분한다 (기본 단일/주 창은 접두사 없음)
+  const tp = props.testIdPrefix ?? ''
+  const tid = (id: string) => `${tp}${id}`
+
   return (
     <>
       <div
         ref={containerRef}
         className={`viewer-canvas-host${props.measureMode ? ' is-measuring' : ''}`}
-        data-testid="viewer-host"
+        data-testid={tid('viewer-host')}
       />
-      <svg className="measure-overlay" aria-hidden="true" data-testid="measure-overlay">
+      <svg className="measure-overlay" aria-hidden="true" data-testid={tid('measure-overlay')}>
         {props.highlight && highlightPos && (
           <g transform={`translate(${highlightPos.x.toFixed(1)}, ${highlightPos.y.toFixed(1)})`} className="ov-highlight">
             <circle r="16" />
@@ -698,7 +710,7 @@ export function ViewerStage(props: ViewerStageProps) {
           return (
             <g key={l.key} className="ov-measure">
               <line x1={l.a.x} y1={l.a.y} x2={l.b.x} y2={l.b.y} />
-              <g className="ov-label" data-testid="measure-line-label" transform={`translate(${lx.toFixed(1)}, ${ly.toFixed(1)})`}>
+              <g className="ov-label" data-testid={tid('measure-line-label')} transform={`translate(${lx.toFixed(1)}, ${ly.toFixed(1)})`}>
                 <rect width={labelW} height={labelH} rx="6" />
                 <text x={labelW / 2} y="15" textAnchor="middle">
                   {l.label}
@@ -714,12 +726,12 @@ export function ViewerStage(props: ViewerStageProps) {
 
         {/* v2.7 실시간 측정: 첫 점 → 현재 후보(OSNAP·ORTHO 적용) 선 + 길이 라벨 + 스냅 마커 */}
         {props.measureMode && live && livePos && (
-          <g className="ov-live" data-testid="measure-live-overlay" data-ortho={live.orthoLocked ? '1' : '0'} data-axis={live.axis ?? ''} data-active={live.active ? '1' : '0'}>
+          <g className="ov-live" data-testid={tid('measure-live-overlay')} data-ortho={live.orthoLocked ? '1' : '0'} data-axis={live.axis ?? ''} data-active={live.active ? '1' : '0'}>
             {pendingPos && (
               <>
                 <line className="ov-live-line" x1={pendingPos.x} y1={pendingPos.y} x2={livePos.x} y2={livePos.y} />
                 {liveLabel && (
-                  <g className="ov-label ov-label-live" data-testid="measure-live-label" transform={`translate(${liveLabel.x.toFixed(1)}, ${liveLabel.y.toFixed(1)})`}>
+                  <g className="ov-label ov-label-live" data-testid={tid('measure-live-label')} transform={`translate(${liveLabel.x.toFixed(1)}, ${liveLabel.y.toFixed(1)})`}>
                     <rect width={liveLabel.w} height={liveLabel.h} rx="6" />
                     <text x={liveLabel.w / 2} y="17" textAnchor="middle">
                       {liveLabel.text}
@@ -727,7 +739,7 @@ export function ViewerStage(props: ViewerStageProps) {
                   </g>
                 )}
                 {live.orthoLocked && (
-                  <g className="ov-ortho-tag" data-testid="measure-ortho-tag" transform={`translate(${(livePos.x + 12).toFixed(1)}, ${(livePos.y - 26).toFixed(1)})`}>
+                  <g className="ov-ortho-tag" data-testid={tid('measure-ortho-tag')} transform={`translate(${(livePos.x + 12).toFixed(1)}, ${(livePos.y - 26).toFixed(1)})`}>
                     <rect width="42" height="18" rx="4" />
                     <text x="21" y="13" textAnchor="middle">
                       직교
@@ -736,9 +748,9 @@ export function ViewerStage(props: ViewerStageProps) {
                 )}
               </>
             )}
-            <SnapMarker x={livePos.x} y={livePos.y} kind={live.b.snap} testId="live-snap-marker" className={live.active ? 'is-active' : ''} />
+            <SnapMarker x={livePos.x} y={livePos.y} kind={live.b.snap} testId={tid('live-snap-marker')} className={live.active ? 'is-active' : ''} />
             {live.b.snap !== 'free' && (
-              <SnapKindTag x={livePos.x} y={livePos.y} kind={live.b.snap} viewW={viewW} viewH={viewH} />
+              <SnapKindTag x={livePos.x} y={livePos.y} kind={live.b.snap} viewW={viewW} viewH={viewH} testId={tid('live-snap-label')} />
             )}
           </g>
         )}
@@ -750,7 +762,7 @@ export function ViewerStage(props: ViewerStageProps) {
             <circle r="10" className="ov-ring" />
             <g
               className="ov-label ov-label-pending"
-              data-testid="measure-pending-label"
+              data-testid={tid('measure-pending-label')}
               transform={`translate(${(pendingLabel.x - pendingPos.x).toFixed(1)}, ${(pendingLabel.y - pendingPos.y).toFixed(1)})`}
             >
               <rect width={pendingLabel.w} height={pendingLabel.h} rx="5" />
@@ -767,7 +779,7 @@ export function ViewerStage(props: ViewerStageProps) {
         <div
           ref={loupeBoxRef}
           className={`measure-loupe${loupeOn ? ' is-on' : ''}`}
-          data-testid="measure-loupe"
+          data-testid={tid('measure-loupe')}
           data-active={loupeOn ? '1' : '0'}
           data-corner={loupeCorner}
           data-zoom={LOUPE_ZOOM}
@@ -872,7 +884,7 @@ function drawSnapLabel2D(ctx: CanvasRenderingContext2D, x: number, y: number, te
 }
 
 /** 도면 SVG 오버레이의 스냅 종류 라벨(초록 테두리 + 어두운 배경) — 루페와 양쪽에서 보인다 */
-function SnapKindTag({ x, y, kind, viewW, viewH }: { x: number; y: number; kind: SnapKind; viewW: number; viewH: number }) {
+function SnapKindTag({ x, y, kind, viewW, viewH, testId }: { x: number; y: number; kind: SnapKind; viewW: number; viewH: number; testId?: string }) {
   const text = snapKindLabel(kind)
   const w = Math.max(34, text.length * 11 + 12)
   const h = 18
@@ -883,7 +895,7 @@ function SnapKindTag({ x, y, kind, viewW, viewH }: { x: number; y: number; kind:
   if (viewH > 0 && ty + h > viewH - 4) ty = y - 11 - h
   if (ty < 4) ty = 4
   return (
-    <g className="ov-snap-tag" data-testid="live-snap-label" data-snap={kind} transform={`translate(${tx.toFixed(1)}, ${ty.toFixed(1)})`}>
+    <g className="ov-snap-tag" data-testid={testId ?? 'live-snap-label'} data-snap={kind} transform={`translate(${tx.toFixed(1)}, ${ty.toFixed(1)})`}>
       <rect width={w} height={h} rx="4" />
       <text x={w / 2} y="13" textAnchor="middle">
         {text}

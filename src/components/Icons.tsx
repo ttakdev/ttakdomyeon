@@ -72,6 +72,16 @@ export function IconFit(p: P) {
   )
 }
 
+export function IconSplit(p: P) {
+  return (
+    <svg {...base(p)}>
+      <rect x="3.5" y="4" width="17" height="16" rx="2.2" />
+      <path d="M12 4v16" />
+      <path d="M6.5 8h2.5M6.5 11h2.5M15 13h2.5M15 16h2.5" />
+    </svg>
+  )
+}
+
 export function IconContrast(p: P) {
   return (
     <svg {...base(p)}>

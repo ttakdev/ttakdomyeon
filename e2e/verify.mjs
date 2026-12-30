@@ -3849,8 +3849,8 @@ print(json.dumps(res))
     )
     const beforeMeasure = await page.evaluate(() => ({ st: window.__ttakdomyeon.getSnapState().status, line: window.__ttakdomyeon.getSnapStatusLine(), idx: window.__ttakdomyeon.getIndexState() }))
     check(
-      'v2.9 측정 전: 스냅 상태 idle · 상태 1줄 "v2.12 · 스냅 대기" · 지연 인덱스(스냅 아직 없음)',
-      beforeMeasure.st === 'idle' && beforeMeasure.line === 'v2.12 · 스냅 대기' && beforeMeasure.idx.snap === false,
+      'v2.9 측정 전: 스냅 상태 idle · 상태 1줄 "v2.13 · 스냅 대기" · 지연 인덱스(스냅 아직 없음)',
+      beforeMeasure.st === 'idle' && beforeMeasure.line === 'v2.13 · 스냅 대기' && beforeMeasure.idx.snap === false,
       JSON.stringify({ st: beforeMeasure.st, line: beforeMeasure.line })
     )
 
@@ -3887,8 +3887,8 @@ print(json.dumps(res))
       line: window.__ttakdomyeon.getSnapStatusLine(),
     }))
     check(
-      'v2.10 측정 패널 진단 1줄 제거: snap-status-line 미노출 · 패널에 스냅 진단·안내문 없음 · getSnapStatusLine()="v2.12 · 스냅 준비됨 · 점 98 · 선 21 · 원 7" · 상태 ready',
-      panelClean.snapStatusLine === 0 && !panelClean.panelHasStatusText && panelClean.line === 'v2.12 · 스냅 준비됨 · 점 98 · 선 21 · 원 7' && stV29.status === 'ready' && stV29.points === 98,
+      'v2.10 측정 패널 진단 1줄 제거: snap-status-line 미노출 · 패널에 스냅 진단·안내문 없음 · getSnapStatusLine()="v2.13 · 스냅 준비됨 · 점 98 · 선 21 · 원 7" · 상태 ready',
+      panelClean.snapStatusLine === 0 && !panelClean.panelHasStatusText && panelClean.line === 'v2.13 · 스냅 준비됨 · 점 98 · 선 21 · 원 7' && stV29.status === 'ready' && stV29.points === 98,
       JSON.stringify({ ...panelClean, state: stV29.status })
     )
 
@@ -3903,8 +3903,8 @@ print(json.dumps(res))
     await page.locator('[data-testid="settings-modal"] button[aria-label="닫기"]').click()
     await page.waitForSelector('[data-testid="settings-modal"]', { state: 'detached' })
     check(
-      'v2.9 설정 창: 버전 + 스냅 상태 1줄("v2.12 · 스냅 준비됨 …") + 상세(블록 정의 5 · 인스턴스 8 · 블록 기하 18 · 최상위 기하 4)',
-      settingsSnap.line === 'v2.12 · 스냅 준비됨 · 점 98 · 선 21 · 원 7' &&
+      'v2.9 설정 창: 버전 + 스냅 상태 1줄("v2.13 · 스냅 준비됨 …") + 상세(블록 정의 5 · 인스턴스 8 · 블록 기하 18 · 최상위 기하 4)',
+      settingsSnap.line === 'v2.13 · 스냅 준비됨 · 점 98 · 선 21 · 원 7' &&
         settingsSnap.status === 'ready' &&
         /블록 정의 5/.test(settingsSnap.detail ?? '') &&
         /펼친 인스턴스 8/.test(settingsSnap.detail ?? '') &&
@@ -4076,13 +4076,13 @@ print(json.dumps(res))
       error: window.__ttakdomyeon.formatSnapStatus({ status: 'error', error: '메모리 부족' }),
     }))
     check(
-      'v2.9 상태 1줄 서식: "v2.12 · 스냅 대기" / "v2.12 · 스냅 생성 중... 42%" / "v2.12 · 스냅 생성 중..." / "v2.12 · 스냅 준비됨 · 점 142,300 · 선 85,200 · 원 4,120" / "v2.12 · 스냅 상한 초과(일부 생략) · …" / "v2.12 · 스냅 빌드 실패: 메모리 부족"',
-      fmt.idle === 'v2.12 · 스냅 대기' &&
-        fmt.building === 'v2.12 · 스냅 생성 중... 42%' &&
-        fmt.buildingNoP === 'v2.12 · 스냅 생성 중...' &&
-        fmt.ready === 'v2.12 · 스냅 준비됨 · 점 142,300 · 선 85,200 · 원 4,120' &&
-        fmt.truncated === 'v2.12 · 스냅 상한 초과(일부 생략) · 점 142,300 · 선 85,200 · 원 4,120' &&
-        fmt.error === 'v2.12 · 스냅 빌드 실패: 메모리 부족',
+      'v2.9 상태 1줄 서식: "v2.13 · 스냅 대기" / "v2.13 · 스냅 생성 중... 42%" / "v2.13 · 스냅 생성 중..." / "v2.13 · 스냅 준비됨 · 점 142,300 · 선 85,200 · 원 4,120" / "v2.13 · 스냅 상한 초과(일부 생략) · …" / "v2.13 · 스냅 빌드 실패: 메모리 부족"',
+      fmt.idle === 'v2.13 · 스냅 대기' &&
+        fmt.building === 'v2.13 · 스냅 생성 중... 42%' &&
+        fmt.buildingNoP === 'v2.13 · 스냅 생성 중...' &&
+        fmt.ready === 'v2.13 · 스냅 준비됨 · 점 142,300 · 선 85,200 · 원 4,120' &&
+        fmt.truncated === 'v2.13 · 스냅 상한 초과(일부 생략) · 점 142,300 · 선 85,200 · 원 4,120' &&
+        fmt.error === 'v2.13 · 스냅 빌드 실패: 메모리 부족',
       JSON.stringify(fmt)
     )
 
@@ -4095,13 +4095,13 @@ print(json.dumps(res))
       panelLines: document.querySelectorAll('[data-testid="snap-status-line"]').length,
     }))
     check(
-      'v2.9 상한 초과(truncated) 상태: debugSnapBuild(maxBlockEntities=3) → state=truncated · reasons=["block-entities"] · 상태 1줄 "v2.12 · 스냅 상한 초과(일부 생략) · 점 37 · 선 6 · 원 3" · 측정 패널 snap-status-line 0개(v2.10: 설정 창 전용)',
+      'v2.9 상한 초과(truncated) 상태: debugSnapBuild(maxBlockEntities=3) → state=truncated · reasons=["block-entities"] · 상태 1줄 "v2.13 · 스냅 상한 초과(일부 생략) · 점 37 · 선 6 · 원 3" · 측정 패널 snap-status-line 0개(v2.10: 설정 창 전용)',
       trRes.state.status === 'truncated' &&
         trRes.state.stats?.truncated === true &&
         (trRes.state.stats?.truncationReasons ?? []).includes('block-entities') &&
         trDom.status === 'truncated' &&
         trDom.panelLines === 0 &&
-        /^v2\.12 · 스냅 상한 초과\(일부 생략\) · 점 37 · 선 6 · 원 3$/.test(trDom.text ?? ''),
+        /^v2\.13 · 스냅 상한 초과\(일부 생략\) · 점 37 · 선 6 · 원 3$/.test(trDom.text ?? ''),
       JSON.stringify({ state: trRes.state.status, reasons: trRes.state.stats?.truncationReasons, dom: trDom })
     )
     await page.locator('[data-testid="header-settings"]').click()
@@ -4114,8 +4114,8 @@ print(json.dumps(res))
     await page.locator('[data-testid="settings-modal"] button[aria-label="닫기"]').click()
     await page.waitForSelector('[data-testid="settings-modal"]', { state: 'detached' })
     check(
-      'v2.9 설정 창 truncated 상세: "v2.12 · 스냅 상한 초과(일부 생략) …" · 생략 사유 "블록 기하 상한" 노출',
-      setTrunc.status === 'truncated' && /^v2\.12 · 스냅 상한 초과\(일부 생략\) · 점 37 · 선 6 · 원 3$/.test(setTrunc.line ?? '') && /생략 사유: 블록 기하 상한/.test(setTrunc.detail ?? ''),
+      'v2.9 설정 창 truncated 상세: "v2.13 · 스냅 상한 초과(일부 생략) …" · 생략 사유 "블록 기하 상한" 노출',
+      setTrunc.status === 'truncated' && /^v2\.13 · 스냅 상한 초과\(일부 생략\) · 점 37 · 선 6 · 원 3$/.test(setTrunc.line ?? '') && /생략 사유: 블록 기하 상한/.test(setTrunc.detail ?? ''),
       JSON.stringify(setTrunc)
     )
 
@@ -4129,7 +4129,7 @@ print(json.dumps(res))
       idx: window.__ttakdomyeon.getIndexState(),
     }))
     check(
-      'v2.9 예외 방어: buildSnapIndexFromDxf 예외 → state=error · 오류 메시지·스택 요약 기록 · 상태 1줄 "v2.12 · 스냅 빌드 실패: 메모리 부족(테스트)" · 측정 패널 snap-status-line 0개 · snap=false',
+      'v2.9 예외 방어: buildSnapIndexFromDxf 예외 → state=error · 오류 메시지·스택 요약 기록 · 상태 1줄 "v2.13 · 스냅 빌드 실패: 메모리 부족(테스트)" · 측정 패널 snap-status-line 0개 · snap=false',
       errRes.ok === false &&
         errRes.state.status === 'error' &&
         errRes.state.error === '메모리 부족(테스트)' &&
@@ -4137,7 +4137,7 @@ print(json.dumps(res))
         errRes.state.errorDetail.length > 0 &&
         errDom.status === 'error' &&
         errDom.panelLines === 0 &&
-        errDom.text === 'v2.12 · 스냅 빌드 실패: 메모리 부족(테스트)' &&
+        errDom.text === 'v2.13 · 스냅 빌드 실패: 메모리 부족(테스트)' &&
         errDom.idx.snap === false,
       JSON.stringify({ state: errRes.state.status, error: errRes.state.error, detail: (errRes.state.errorDetail ?? '').slice(0, 80), dom: errDom.text })
     )
@@ -4151,7 +4151,7 @@ print(json.dumps(res))
     await page.waitForSelector('[data-testid="settings-modal"]', { state: 'detached' })
     check(
       'v2.9 설정 창 error 상세: 실패 1줄 + 스택 요약 노출',
-      setErr.line === 'v2.12 · 스냅 빌드 실패: 메모리 부족(테스트)' && typeof setErr.detail === 'string' && setErr.detail.length > 0,
+      setErr.line === 'v2.13 · 스냅 빌드 실패: 메모리 부족(테스트)' && typeof setErr.detail === 'string' && setErr.detail.length > 0,
       JSON.stringify(setErr)
     )
 
@@ -4161,7 +4161,7 @@ print(json.dumps(res))
     const restoreDom = await page.evaluate(() => window.__ttakdomyeon.getSnapStatusLine())
     check(
       'v2.9 스냅 빌드 복구: 다시 빌드 → ready · 점 98 · 선 21 · 원 7 · 상태 1줄 복귀',
-      restore.ok === true && restore.state.status === 'ready' && restore.state.points === 98 && restore.state.segs === 21 && restore.state.arcs === 7 && restoreDom === 'v2.12 · 스냅 준비됨 · 점 98 · 선 21 · 원 7',
+      restore.ok === true && restore.state.status === 'ready' && restore.state.points === 98 && restore.state.segs === 21 && restore.state.arcs === 7 && restoreDom === 'v2.13 · 스냅 준비됨 · 점 98 · 선 21 · 원 7',
       JSON.stringify({ status: restore.state.status, p: restore.state.points, dom: restoreDom })
     )
 
@@ -4289,8 +4289,8 @@ print(json.dumps(res))
     })
     await page.screenshot({ path: path.join(DL, 'ttakdomyeon-v29-status-bar.png') })
     check(
-      'v2.9 OCS 미러 블록 UI: 210=(0,0,-1) B_TEE 원 중심 (14500,4250) 스냅 — 초록 ○ 마커 · 라벨 "중심" · 루페 data-snap=center/label=중심 · 상태 1줄 "v2.12 · 스냅 준비됨 · …"',
-      ocsUI.snap === 'center' && ocsUI.hasCircle && ocsUI.label === '중심' && ocsUI.loupeSnap === 'center' && ocsUI.loupeLabel === '중심' && ocsUI.statusState === 'ready' && ocsUI.panelStatusLines === 0 && /^v2\.12 · 스냅 준비됨 · 점 98 · 선 21 · 원 7$/.test(ocsUI.statusLine ?? ''),
+      'v2.9 OCS 미러 블록 UI: 210=(0,0,-1) B_TEE 원 중심 (14500,4250) 스냅 — 초록 ○ 마커 · 라벨 "중심" · 루페 data-snap=center/label=중심 · 상태 1줄 "v2.13 · 스냅 준비됨 · …"',
+      ocsUI.snap === 'center' && ocsUI.hasCircle && ocsUI.label === '중심' && ocsUI.loupeSnap === 'center' && ocsUI.loupeLabel === '중심' && ocsUI.statusState === 'ready' && ocsUI.panelStatusLines === 0 && /^v2\.13 · 스냅 준비됨 · 점 98 · 선 21 · 원 7$/.test(ocsUI.statusLine ?? ''),
       JSON.stringify(ocsUI)
     )
     await page.mouse.up()
@@ -4336,8 +4336,8 @@ print(json.dumps(res))
     await page.waitForTimeout(150)
     const stL = await page.evaluate(() => window.__ttakdomyeon.getSnapState())
     check(
-      'v2.9 큰 원점 스냅 상태 1줄: "v2.12 · 스냅 준비됨 · 점 48 · 선 15 · 원 2" · truncated=false',
-      stL.status === 'ready' && stL.points === 48 && stL.segs === 15 && stL.arcs === 2 && (await page.evaluate(() => window.__ttakdomyeon.getSnapStatusLine())) === 'v2.12 · 스냅 준비됨 · 점 48 · 선 15 · 원 2' && (await page.locator('[data-testid="snap-status-line"]').count()) === 0,
+      'v2.9 큰 원점 스냅 상태 1줄: "v2.13 · 스냅 준비됨 · 점 48 · 선 15 · 원 2" · truncated=false',
+      stL.status === 'ready' && stL.points === 48 && stL.segs === 15 && stL.arcs === 2 && (await page.evaluate(() => window.__ttakdomyeon.getSnapStatusLine())) === 'v2.13 · 스냅 준비됨 · 점 48 · 선 15 · 원 2' && (await page.locator('[data-testid="snap-status-line"]').count()) === 0,
       JSON.stringify({ status: stL.status, points: stL.points, segs: stL.segs, arcs: stL.arcs })
     )
 
@@ -4570,7 +4570,7 @@ print(json.dumps(res))
   }))
   check('v2.10 기록 토글 다시 접힘: aria-expanded=false · measure-list 사라짐', histClosed.expanded === 'false' && histClosed.list === 0, JSON.stringify(histClosed))
 
-  // 설정 창 안 스냅 상태 1줄(v2.12 · 스냅 준비됨 …) + 캡처 — 측정 패널에는 여전히 없음
+  // 설정 창 안 스냅 상태 1줄(v2.13 · 스냅 준비됨 …) + 캡처 — 측정 패널에는 여전히 없음
   await page.locator('[data-testid="header-settings"]').click()
   await page.waitForSelector('[data-testid="settings-modal"]')
   await page.waitForTimeout(200)
@@ -4584,8 +4584,8 @@ print(json.dumps(res))
   await page.locator('[data-testid="settings-modal"] button[aria-label="닫기"]').click()
   await page.waitForSelector('[data-testid="settings-modal"]', { state: 'detached' })
   check(
-    'v2.10 설정 창 안 스냅 상태 1줄: settings-snap-status = "v2.12 · 스냅 준비됨 · 점 98 · 선 21 · 원 7" · data-status=ready · 상세 “블록 정의 5” · 측정 패널 snap-status-line 0개',
-    set210.line === 'v2.12 · 스냅 준비됨 · 점 98 · 선 21 · 원 7' && set210.status === 'ready' && /블록 정의 5/.test(set210.detail ?? '') && set210.panelSnapStatus === 0,
+    'v2.10 설정 창 안 스냅 상태 1줄: settings-snap-status = "v2.13 · 스냅 준비됨 · 점 98 · 선 21 · 원 7" · data-status=ready · 상세 “블록 정의 5” · 측정 패널 snap-status-line 0개',
+    set210.line === 'v2.13 · 스냅 준비됨 · 점 98 · 선 21 · 원 7' && set210.status === 'ready' && /블록 정의 5/.test(set210.detail ?? '') && set210.panelSnapStatus === 0,
     JSON.stringify(set210)
   )
 
@@ -4768,7 +4768,7 @@ print(json.dumps(res))
     await page.waitForTimeout(150)
     const back = await page.evaluate(() => ({ stats: window.__ttakdomyeon.getSnapIndexStats(), line: window.__ttakdomyeon.getSnapStatusLine(), status: window.__ttakdomyeon.getSnapState().status }))
     check(
-      'v2.11 뷰포트 우선 스냅 인덱스: 뒤쪽 구역만 수집 — 점 476 · 선 160 · 원 0 · 최상위 기하 157 · truncated=false · region 이 더미(x 0..19,800) 제외 · 상태 1줄 "v2.12 · 스냅 준비됨 · 점 476 · 선 160 · 원 0"',
+      'v2.11 뷰포트 우선 스냅 인덱스: 뒤쪽 구역만 수집 — 점 476 · 선 160 · 원 0 · 최상위 기하 157 · truncated=false · region 이 더미(x 0..19,800) 제외 · 상태 1줄 "v2.13 · 스냅 준비됨 · 점 476 · 선 160 · 원 0"',
       back.status === 'ready' &&
         back.stats &&
         back.stats.points === 476 &&
@@ -4779,7 +4779,7 @@ print(json.dumps(res))
         back.stats.region &&
         back.stats.region.minX > 100000 &&
         back.stats.region.maxX >= BX + 10000 &&
-        back.line === 'v2.12 · 스냅 준비됨 · 점 476 · 선 160 · 원 0',
+        back.line === 'v2.13 · 스냅 준비됨 · 점 476 · 선 160 · 원 0',
       JSON.stringify({ p: back.stats?.points, s: back.stats?.segs, a: back.stats?.arcs, top: back.stats?.stats?.topLevelEntities, region: back.stats?.region, line: back.line })
     )
 
@@ -5420,6 +5420,516 @@ print(json.dumps({'thicknessPx':int(col.sum()),'totalRed':int(red.sum()),'w':int
     JSON.stringify({ afterReloadHigh, highUiAfterReload: { ...highUiAfterReload, window: undefined }, backNormal, afterReloadNormal })
   )
 
+  await ctx.close()
+}
+
+// ===========================================================================
+// 4.17) v2.13 — 2분할 보기(하단 바 1탭 토글 · 위/아래·좌/우 50:50 · 독립 Pan/Zoom · 보조 창 다른 도면 열기
+//        · 파일명 뱃지 · 독립 스냅/레이어/단위 · 분할 OFF 즉시 해제) + UI 포인트 색상 4종(기본 슬레이트)
+//        — 익명 픽스처 v213-display.dxf · v212-display.dxf
+// ===========================================================================
+{
+  const isHit = (h, x, y, kind) => !!h && Math.abs(h.x - x) < 1e-6 && Math.abs(h.y - y) < 1e-6 && (h.kind ?? h.snap) === kind
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 })
+  const page = await ctx.newPage()
+  wire(page, bucket, 'v213-split')
+  await page.goto(BASE, { waitUntil: 'load' })
+  await page.waitForSelector('[data-testid="empty-state"]', { timeout: 20000 })
+  await page.locator('[data-testid="file-input"]').setInputFiles(path.join(FIX, 'v213-display.dxf'))
+  await waitLoaded(page)
+
+  const meta213 = await page.evaluate(() => window.__ttakdomyeon.getMeta())
+  check(
+    'v2.13 픽스처 로드(v213-display.dxf): 엔티티 8 · 문자 1 · 경고 없음 · UTF-8 · mm — 익명 프레임(V213-A)·원/선(V213-B)·사각형(V213-C)·문자 "V213 SPLIT"',
+    meta213 && meta213.fileName === 'v213-display.dxf' && meta213.entityCount === 8 && meta213.textCount === 1 && (meta213.warnings?.length ?? 0) === 0 && /UTF-8/.test(meta213.encoding) && meta213.insunits === 4,
+    JSON.stringify({ ent: meta213?.entityCount, txt: meta213?.textCount, warn: meta213?.warnings, enc: meta213?.encoding, ins: meta213?.insunits })
+  )
+
+  // ---- (A) 기본 UI 포인트 색상 = 슬레이트 (CSS 변수 · 저장값 없음) -------------------------
+  const palDefault = await page.evaluate(() => ({
+    ds: document.documentElement.dataset.palette,
+    accent: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim().toLowerCase(),
+    banner: getComputedStyle(document.documentElement).getPropertyValue('--banner-bg').trim().toLowerCase(),
+    sub: getComputedStyle(document.documentElement).getPropertyValue('--accent-sub').trim().toLowerCase(),
+    ls: localStorage.getItem('ttakdomyeon.palette'),
+    palette: window.__ttakdomyeon.getPalette(),
+  }))
+  check(
+    'v2.13 기본 UI 포인트 색상 = 슬레이트: data-palette=slate · --accent #d6dee8 · --banner-bg #222936 · --accent-sub #f1f5f9 · localStorage 저장값 없음(기본 사용)',
+    palDefault.ds === 'slate' && palDefault.accent === '#d6dee8' && palDefault.banner === '#222936' && palDefault.sub === '#f1f5f9' && palDefault.ls === null && palDefault.palette === 'slate',
+    JSON.stringify(palDefault)
+  )
+
+  // ---- (B) 하단 바 '분할' 1탭 토글 버튼 — 단일 화면 기본 상태 -----------------------------
+  const beforeSplit = await page.evaluate(() => {
+    const btn = document.querySelector('[data-testid="btn-split"]')
+    return {
+      btnCount: document.querySelectorAll('[data-testid="btn-split"]').length,
+      btnText: (btn?.innerText ?? '').replace(/\s+/g, ' ').trim(),
+      pressed: btn?.getAttribute('aria-pressed'),
+      toolbarButtons: document.querySelectorAll('[data-testid="toolbar"] .tool-btn').length,
+      primaryPane: document.querySelectorAll('[data-testid="split-pane-primary"]').length,
+      secondaryPane: document.querySelectorAll('[data-testid="split-pane-secondary"]').length,
+      hosts: document.querySelectorAll('[data-testid="viewer-host"]').length,
+      subHosts: document.querySelectorAll('[data-testid="sub-viewer-host"]').length,
+      splitState: window.__ttakdomyeon.getSplitState(),
+      paletteUiOnMain: document.querySelectorAll('[data-testid="palette-group"]').length,
+    }
+  })
+  check(
+    'v2.13 하단 탭 바에 보이는 분할 1탭 버튼(설정 안 아님): 분할 · 단일 · aria-pressed=false · 툴바 6버튼 · 단일 화면에선 보조 창 0 · 메인 화면에 색상 선택 UI 0',
+    beforeSplit.btnCount === 1 && beforeSplit.btnText === '분할 단일' && beforeSplit.pressed === 'false' && beforeSplit.toolbarButtons === 6 &&
+      beforeSplit.secondaryPane === 0 && beforeSplit.hosts === 1 && beforeSplit.subHosts === 0 && beforeSplit.splitState.splitOn === false && beforeSplit.paletteUiOnMain === 0,
+    JSON.stringify(beforeSplit)
+  )
+
+  // ---- (C) 분할 1탭 ON: 같은 도면이 두 창에 (보조 창은 원본 바이트 공유 · 지연 스냅) --------
+  await page.locator('[data-testid="btn-split"]').click()
+  await page.waitForSelector('[data-testid="split-pane-secondary"]', { timeout: 5000 })
+  await page.waitForFunction(() => {
+    const s = window.__ttakdomyeon.getSplitState()
+    return s.hasSubViewer && s.subReady && s.subFileName === 'v213-display.dxf'
+  }, null, { timeout: 30000 })
+  await page.waitForTimeout(600)
+  const splitOnState = await page.evaluate(() => {
+    const btn = document.querySelector('[data-testid="btn-split"]')
+    const a = document.querySelector('[data-testid="split-pane-primary"]')
+    const b = document.querySelector('[data-testid="split-pane-secondary"]')
+    const d = document.querySelector('[data-testid="split-divider"]')
+    const ra = a.getBoundingClientRect()
+    const rb = b.getBoundingClientRect()
+    const rd = d.getBoundingClientRect()
+    return {
+      btnText: (btn?.innerText ?? '').replace(/\s+/g, ' ').trim(),
+      pressed: btn?.getAttribute('aria-pressed'),
+      splitState: window.__ttakdomyeon.getSplitState(),
+      activeA: a.dataset.active,
+      activeB: b.dataset.active,
+      outlineA: getComputedStyle(a).outlineWidth,
+      outlineB: getComputedStyle(b).outlineWidth,
+      outlineStyleA: getComputedStyle(a).outlineStyle,
+      outlineStyleB: getComputedStyle(b).outlineStyle,
+      badge: document.querySelector('[data-testid="split-secondary-badge"]')?.textContent?.trim(),
+      primaryTag: document.querySelector('[data-testid="split-primary-tag"]')?.textContent?.trim(),
+      openBtn: document.querySelector('[data-testid="split-secondary-open"]')?.textContent?.trim(),
+      flexDir: getComputedStyle(document.querySelector('.split-panes')).flexDirection,
+      rects: {
+        a: { x: ra.x, y: ra.y, w: ra.width, h: ra.height, right: ra.right, bottom: ra.bottom },
+        b: { x: rb.x, y: rb.y, w: rb.width, h: rb.height, right: rb.right, bottom: rb.bottom },
+        d: { x: rd.x, y: rd.y, w: rd.width, h: rd.height },
+      },
+      subHosts: document.querySelectorAll('[data-testid="sub-viewer-host"]').length,
+      subCanvas: document.querySelectorAll('[data-testid="sub-viewer-host"] canvas').length,
+      mainIdx: window.__ttakdomyeon.getIndexState(),
+    }
+  })
+  check(
+    'v2.13 분할 1탭 ON: btn-text "분할 2분할" · aria-pressed=true · 보조 창(두 번째 뷰어)이 같은 도면(v213-display.dxf · 8 엔티티 · 원본 DXF 바이트 공유 subOwnFile=false)을 열고 · 보조 창 구석에 파일명 뱃지 + "파일 열기" 버튼 · 보조 스냅 인덱스는 아직 미생성(지연)',
+    splitOnState.btnText === '분할 2분할' && splitOnState.pressed === 'true' && splitOnState.splitState.splitOn === true && splitOnState.splitState.activePane === 'main' &&
+      splitOnState.splitState.subFileName === 'v213-display.dxf' && splitOnState.splitState.subEntityCount === 8 && splitOnState.splitState.subOwnFile === false &&
+      splitOnState.splitState.subSnapPoints === null &&
+      splitOnState.badge === 'v213-display.dxf' && splitOnState.openBtn === '파일 열기' && /1 · v213-display\.dxf/.test(splitOnState.primaryTag ?? '') &&
+      splitOnState.subHosts === 1 && splitOnState.subCanvas === 1 && splitOnState.mainIdx.snap === false,
+    JSON.stringify(splitOnState)
+  )
+  check(
+    'v2.13 데스크톱(1280×800 ≥768px) 좌/우 50:50 분할: flex-direction=row · 두 창 폭 동일(≈638px) · 얇은 구분선 3px 이 좌우 사이 · 활성 창(1번)에 accent 테두리(2px)·비활성 창 테두리 0',
+    splitOnState.flexDir === 'row' && Math.abs(splitOnState.rects.a.w - splitOnState.rects.b.w) <= 1 && Math.abs(splitOnState.rects.a.h - splitOnState.rects.b.h) <= 1 &&
+      Math.abs(splitOnState.rects.a.right - splitOnState.rects.d.x) <= 1 && Math.abs(splitOnState.rects.d.x + splitOnState.rects.d.w - splitOnState.rects.b.x) <= 1 &&
+      splitOnState.rects.d.w >= 2 && splitOnState.rects.d.w <= 4 && Math.abs(splitOnState.rects.a.y - splitOnState.rects.b.y) <= 1 &&
+      splitOnState.activeA === '1' && splitOnState.activeB === '0' && parseFloat(splitOnState.outlineA) >= 2 && splitOnState.outlineStyleA === 'solid' && splitOnState.outlineStyleB === 'none',
+    JSON.stringify({ flex: splitOnState.flexDir, rects: splitOnState.rects, active: [splitOnState.activeA, splitOnState.activeB], outline: [splitOnState.outlineA, splitOnState.outlineB] })
+  )
+
+  // ---- (D) 두 창 독립 Pan/Zoom: 보조 창 휠 확대 → 주 창 카메라 불변 / 주 창 드래그 → 보조 창 불변 ----
+  const camOf = (pane) =>
+    page.evaluate((pane) => {
+      const v = window.__ttakdomyeon.getPaneViewer(pane)
+      const c = v.GetCamera()
+      return { x: c.position.x, y: c.position.y, zoom: c.zoom, width: (c.right - c.left) / c.zoom }
+    }, pane)
+  const camBefore = { main: await camOf('main'), sub: await camOf('sub') }
+  const subBox = await page.locator('[data-testid="sub-viewer-host"] canvas').boundingBox()
+  await page.mouse.move(subBox.x + subBox.width / 2, subBox.y + subBox.height / 2)
+  await page.mouse.wheel(0, -400)
+  await page.waitForTimeout(350)
+  const camAfterSubZoom = { main: await camOf('main'), sub: await camOf('sub') }
+  const mainBox = await page.locator('[data-testid="viewer-host"] canvas').boundingBox()
+  await page.mouse.move(mainBox.x + mainBox.width / 2, mainBox.y + mainBox.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(mainBox.x + mainBox.width / 2 + 80, mainBox.y + mainBox.height / 2 + 40, { steps: 8 })
+  await page.mouse.up()
+  await page.waitForTimeout(350)
+  const camAfterMainPan = { main: await camOf('main'), sub: await camOf('sub') }
+  const sameCam = (a, b) => Math.abs(a.x - b.x) < 1e-3 && Math.abs(a.y - b.y) < 1e-3 && Math.abs(a.zoom - b.zoom) < 1e-4 && Math.abs(a.width - b.width) < 1e-3
+  check(
+    'v2.13 두 창 독립 줌: 보조 창 휠 확대(zoom 1 → >1.1, 보이는 폭 축소) · 주 창 카메라 x·y·zoom·폭 완전 불변',
+    camAfterSubZoom.sub.zoom > camBefore.sub.zoom * 1.05 && camAfterSubZoom.sub.width < camBefore.sub.width * 0.95 && sameCam(camAfterSubZoom.main, camBefore.main),
+    JSON.stringify({ before: camBefore, afterSubZoom: camAfterSubZoom })
+  )
+  check(
+    'v2.13 두 창 독립 Pan: 주 창 마우스 드래그로 주 창 중심 이동 · 보조 창 카메라 완전 불변',
+    Math.hypot(camAfterMainPan.main.x - camAfterSubZoom.main.x, camAfterMainPan.main.y - camAfterSubZoom.main.y) > 10 && sameCam(camAfterMainPan.sub, camAfterSubZoom.sub),
+    JSON.stringify({ afterSubZoom: camAfterSubZoom, afterMainPan: camAfterMainPan })
+  )
+
+  // ---- (E) 보조 창 다른 DXF 파일 열기: v212-display.dxf + 파일명 뱃지 ---------------------
+  await page.locator('[data-testid="split-secondary-file-input"]').setInputFiles(path.join(FIX, 'v212-display.dxf'))
+  await page.waitForFunction(() => {
+    const s = window.__ttakdomyeon.getSplitState()
+    return s.subReady && s.subFileName === 'v212-display.dxf'
+  }, null, { timeout: 30000 })
+  await page.waitForTimeout(700)
+  const afterDiffFile = await page.evaluate(() => ({
+    split: window.__ttakdomyeon.getSplitState(),
+    badge: document.querySelector('[data-testid="split-secondary-badge"]')?.textContent?.trim(),
+    mainMeta: window.__ttakdomyeon.getMeta()?.fileName,
+    mainMetaEnt: window.__ttakdomyeon.getMeta()?.entityCount,
+    primaryTag: document.querySelector('[data-testid="split-primary-tag"]')?.textContent?.trim(),
+    activePane: window.__ttakdomyeon.getSplitState().activePane,
+  }))
+  await page.screenshot({ path: path.join(DL, 'ttakdomyeon-v213-desktop-split.png') })
+  check(
+    'v2.13 보조 창 다른 도면 동시 열기: v212-display.dxf(18 엔티티)를 보조 창에 따로 열고 · 파일명 뱃지 "v212-display.dxf" 갱신 · 주 창은 v213-display.dxf(8 엔티티) 그대로 · subOwnFile=true · 활성 창은 보조 창 (캡처 ttakdomyeon-v213-desktop-split.png)',
+    afterDiffFile.split.subFileName === 'v212-display.dxf' && afterDiffFile.split.subEntityCount === 18 && afterDiffFile.split.subOwnFile === true &&
+      afterDiffFile.badge === 'v212-display.dxf' && afterDiffFile.mainMeta === 'v213-display.dxf' && afterDiffFile.mainMetaEnt === 8 &&
+      /1 · v213-display\.dxf/.test(afterDiffFile.primaryTag ?? '') && afterDiffFile.activePane === 'sub',
+    JSON.stringify(afterDiffFile)
+  )
+
+  // ---- (F) 활성 창 선택(탭) · 보조 창 자체 스냅 인덱스/측정/단위 — 주 창과 독립 ------------
+  // 주 창 빈 곳을 탭 → 주 창 활성 확인 후, 보조 창 캔버스를 탭 → 보조 창 활성(테두리 이동)
+  await page.mouse.click(mainBox.x + mainBox.width / 2, mainBox.y + mainBox.height / 2)
+  await page.waitForTimeout(150)
+  const activeMain = await page.evaluate(() => ({ pane: window.__ttakdomyeon.getSplitState().activePane, a: document.querySelector('[data-testid="split-pane-primary"]').dataset.active, b: document.querySelector('[data-testid="split-pane-secondary"]').dataset.active }))
+  await page.mouse.click(subBox.x + subBox.width / 2, subBox.y + subBox.height / 2)
+  await page.waitForTimeout(150)
+  const activeSub = await page.evaluate(() => ({ pane: window.__ttakdomyeon.getSplitState().activePane, a: document.querySelector('[data-testid="split-pane-primary"]').dataset.active, b: document.querySelector('[data-testid="split-pane-secondary"]').dataset.active }))
+  check(
+    'v2.13 활성 창 선택(탭): 주 창 클릭 → activePane=main · 1번 창 data-active=1/2번 0 · 보조 창 클릭 → activePane=sub · 2번 창 data-active=1/1번 0 (측정·이동·줌·레이어가 활성 창에 적용)',
+    activeMain.pane === 'main' && activeMain.a === '1' && activeMain.b === '0' && activeSub.pane === 'sub' && activeSub.a === '0' && activeSub.b === '1',
+    JSON.stringify({ activeMain, activeSub })
+  )
+
+  // 보조 창에서 측정 ON → 보조 창 전용 스냅 인덱스 생성 (주 창 스냅 인덱스는 여전히 idle)
+  await page.locator('[data-testid="btn-measure"]').click()
+  await page.waitForSelector('[data-testid="measure-panel"]')
+  await page.waitForFunction(() => {
+    const s = window.__ttakdomyeon.getSubSnapState().status
+    return s === 'ready' || s === 'truncated' || s === 'error'
+  }, null, { timeout: 60000 })
+  await page.waitForTimeout(200)
+  const subSnapInfo = await page.evaluate(() => ({
+    subSnap: window.__ttakdomyeon.getSubSnapIndexStats(),
+    subState: window.__ttakdomyeon.getSubSnapState().status,
+    mainIdx: window.__ttakdomyeon.getIndexState(),
+    guide: document.querySelector('[data-testid="measure-guide"]')?.textContent?.trim(),
+  }))
+  check(
+    'v2.13 보조 창 독립 스냅 인덱스: 보조 창(v212-display)에서만 측정 ON → 보조 스냅 인덱스 점 56 · 선 17 · 원 1 · truncated=false · 레이어 V212-RED/V212-SNAP · 주 창 스냅 인덱스는 아직 미생성(snap=false)',
+    subSnapInfo.subState === 'ready' && subSnapInfo.subSnap && subSnapInfo.subSnap.points === 56 && subSnapInfo.subSnap.segs === 17 && subSnapInfo.subSnap.arcs === 1 && subSnapInfo.subSnap.truncated === false &&
+      subSnapInfo.subSnap.layers.includes('V212-RED') && subSnapInfo.subSnap.layers.includes('V212-SNAP') && subSnapInfo.mainIdx.snap === false && subSnapInfo.guide === '1점 선택',
+    JSON.stringify(subSnapInfo)
+  )
+
+  // 보조 창 UI에서 v212 끝점 (2000,-3600) 정밀 포착 → 보조 마커/루페/라벨 · 확정
+  const subPoint = (wx, wy) =>
+    page.evaluate(([wx, wy]) => {
+      const v = window.__ttakdomyeon.getPaneViewer('sub')
+      const o = v.GetOrigin()
+      const r = v.GetCanvas().getBoundingClientRect()
+      const c = v.SceneToCanvasCoord(wx - o.x, wy - o.y)
+      return { x: r.left + c.x, y: r.top + c.y }
+    }, [wx, wy])
+  const subPt = await subPoint(2000, -3600)
+  await page.mouse.move(subPt.x, subPt.y)
+  await page.mouse.down()
+  await page.waitForTimeout(280)
+  const subLive = await page.evaluate(() => {
+    const mk = document.querySelector('[data-testid="sub-live-snap-marker"]')
+    const lb = document.querySelector('[data-testid="sub-live-snap-label"]')
+    const lp = document.querySelector('[data-testid="sub-measure-loupe"]')
+    const st = window.__ttakdomyeon.getSubMeasureState()
+    const mainSt = window.__ttakdomyeon.getMeasureState()
+    return { snap: mk?.dataset.snap ?? null, label: lb?.textContent?.trim() ?? null, loupe: lp?.dataset.active ?? null, loupeSnap: lp?.dataset.snap ?? null, live: st.live?.b ?? null, mainLive: mainSt.live, mainPending: mainSt.pending }
+  })
+  await page.mouse.up()
+  await page.waitForTimeout(220)
+  const subPending = await page.evaluate(() => ({ sub: window.__ttakdomyeon.getSubMeasureState().pending, subN: window.__ttakdomyeon.getSubMeasureState().measurements.length, mainPending: window.__ttakdomyeon.getMeasureState().pending, mainN: window.__ttakdomyeon.getMeasureState().measurements.length }))
+  check(
+    'v2.13 보조 창 측정 UI: v212 끝점 (2000,-3600) 위에서 보조 창 전용 루페(sub-measure-loupe active) · 초록 마커 data-snap=end · 라벨 "끝점" · live=(2000,-3600) end → 손 떼면 보조 pending=(2000,-3600) end · 주 창 측정 상태는 비어 있음(독립)',
+    subLive.snap === 'end' && subLive.label === '끝점' && subLive.loupe === '1' && subLive.loupeSnap === 'end' && isHit(subLive.live, 2000, -3600, 'end') &&
+      subLive.mainLive == null && subLive.mainPending == null &&
+      isHit(subPending.sub, 2000, -3600, 'end') && subPending.subN === 0 && subPending.mainPending == null && subPending.mainN === 0,
+    JSON.stringify({ subLive, subPending })
+  )
+  await page.locator('[data-testid="measure-clear"]').click()
+  await page.waitForTimeout(150)
+  const subCleared = await page.evaluate(() => ({ sub: window.__ttakdomyeon.getSubMeasureState(), mainPending: window.__ttakdomyeon.getMeasureState().pending }))
+  check('v2.13 보조 창 측정 초기화: 보조 pending null·measurements 0 · 주 창 측정 상태 영향 없음', subCleared.sub.pending === null && subCleared.sub.measurements.length === 0 && subCleared.mainPending === null, JSON.stringify(subCleared))
+
+  // 보조 창 단위 독립: m 로 바꿔도 주 창 단위(mm) 그대로
+  await page.locator('[data-testid="unit-m"]').click()
+  await page.waitForTimeout(150)
+  const unitState = await page.evaluate(() => ({ subUnit: window.__ttakdomyeon.getSubUnit(), lsSub: localStorage.getItem('ttakdomyeon.unit.sub'), lsMain: localStorage.getItem('ttakdomyeon.unit'), panelActive: document.querySelector('[data-testid="unit-m"]')?.className }))
+  await page.locator('[data-testid="unit-mm"]').click()
+  await page.waitForTimeout(150)
+  const unitBack = await page.evaluate(() => ({ subUnit: window.__ttakdomyeon.getSubUnit(), lsMain: localStorage.getItem('ttakdomyeon.unit') }))
+  check(
+    'v2.13 보조 창 단위 독립: 측정 패널 m 선택 → 보조 단위 m(ttakdomyeon.unit.sub=m) · 주 창 단위는 mm 그대로(ttakdomyeon.unit=mm) → mm 복귀',
+    unitState.subUnit === 'm' && unitState.lsSub === 'm' && unitState.lsMain === 'mm' && /is-active/.test(unitState.panelActive ?? '') && unitBack.subUnit === 'mm' && unitBack.lsMain === 'mm',
+    JSON.stringify({ unitState, unitBack })
+  )
+
+  // 보조 창 레이어 독립: 보조 창 레이어 시트는 V212 레이어만 보여 주고, V212-RED 끄기는 보조 창에만 적용
+  await page.locator('[data-testid="btn-layers"]').click()
+  await page.waitForSelector('[data-testid="layers-sheet"]')
+  const subLayerRows = await page.locator('[data-testid="layers-sheet"] .layer-row').allInnerTexts()
+  const subLayerNames = subLayerRows.map((s) => s.split('\n')[0].trim())
+  await page.locator('[data-testid="layer-row-V212-RED"]').click()
+  await page.waitForTimeout(250)
+  const layerState = await page.evaluate(() => ({ hiddenSub: window.__ttakdomyeon.getHiddenLayers('sub'), hiddenMain: window.__ttakdomyeon.getHiddenLayers('main') }))
+  await page.locator('[data-testid="layer-row-V212-RED"]').click()
+  await page.waitForTimeout(200)
+  const layerBack = await page.evaluate(() => ({ hiddenSub: window.__ttakdomyeon.getHiddenLayers('sub') }))
+  await page.locator('[data-testid="layers-sheet"] button[aria-label="닫기"]').click()
+  await page.waitForSelector('[data-testid="layers-sheet"]', { state: 'detached' })
+  check(
+    'v2.13 보조 창 레이어 독립: 보조 창 활성에서 레이어 시트 = 보조 도면 레이어(V212-RED·V212-SNAP, V213-A 없음) · V212-RED 끄면 보조 hiddenLayers=[V212-RED] · 주 창 hiddenLayers=[](독립) → 다시 켜면 복귀',
+    subLayerNames.includes('V212-RED') && subLayerNames.includes('V212-SNAP') && !subLayerNames.includes('V213-A') &&
+      layerState.hiddenSub.includes('V212-RED') && layerState.hiddenMain.length === 0 && layerBack.hiddenSub.length === 0,
+    JSON.stringify({ subLayerNames, layerState, layerBack })
+  )
+
+  // 측정 OFF 후 주 창 활성 → 주 창 스냅 인덱스 생성 (보조 창 인덱스는 유지)
+  await page.locator('[data-testid="btn-measure"]').click()
+  await page.waitForTimeout(200)
+  await page.mouse.click(mainBox.x + mainBox.width / 2, mainBox.y + mainBox.height / 2)
+  await page.waitForTimeout(150)
+  await page.locator('[data-testid="btn-measure"]').click()
+  await page.waitForFunction(() => window.__ttakdomyeon.getIndexState().snap === true, null, { timeout: 60000 })
+  await page.waitForFunction(() => window.__ttakdomyeon.getSnapState().status !== 'building', null, { timeout: 8000 })
+  await page.waitForTimeout(150)
+  const mainSnapInfo = await page.evaluate(() => ({
+    active: window.__ttakdomyeon.getSplitState().activePane,
+    main: window.__ttakdomyeon.getSnapIndexStats(),
+    sub: window.__ttakdomyeon.getSubSnapIndexStats(),
+  }))
+  await page.locator('[data-testid="btn-measure"]').click()
+  await page.waitForTimeout(150)
+  check(
+    'v2.13 주 창 스냅 인덱스 독립: 주 창 활성에서 측정 ON → 주 창(v213-display) 스냅 인덱스 생성(레이어 V213-A·V213-B·V213-C · truncated=false) · 보조 창 인덱스(56점)는 그대로 유지',
+    mainSnapInfo.active === 'main' && mainSnapInfo.main && mainSnapInfo.main.points > 0 && mainSnapInfo.main.truncated === false &&
+      mainSnapInfo.main.layers.includes('V213-A') && mainSnapInfo.main.layers.includes('V213-B') && mainSnapInfo.main.layers.includes('V213-C') &&
+      mainSnapInfo.sub && mainSnapInfo.sub.points === 56,
+    JSON.stringify({ active: mainSnapInfo.active, main: mainSnapInfo.main && { points: mainSnapInfo.main.points, layers: mainSnapInfo.main.layers, truncated: mainSnapInfo.main.truncated }, subPoints: mainSnapInfo.sub?.points })
+  )
+
+  // ---- (G) 분할 OFF: 보조 뷰어/WebGL/메모리 즉시 해제 · 단일 화면 정상 동작 ---------------
+  await page.locator('[data-testid="btn-split"]').click()
+  await page.waitForSelector('[data-testid="split-pane-secondary"]', { state: 'detached', timeout: 5000 })
+  await page.waitForTimeout(500)
+  const splitOff = await page.evaluate(() => ({
+    btnText: (document.querySelector('[data-testid="btn-split"]')?.innerText ?? '').replace(/\s+/g, ' ').trim(),
+    pressed: document.querySelector('[data-testid="btn-split"]')?.getAttribute('aria-pressed'),
+    splitState: window.__ttakdomyeon.getSplitState(),
+    mainMeta: window.__ttakdomyeon.getMeta()?.fileName,
+    paneCount: document.querySelectorAll('.split-pane').length,
+    divider: document.querySelectorAll('[data-testid="split-divider"]').length,
+    hosts: document.querySelectorAll('[data-testid="viewer-host"]').length,
+    subHosts: document.querySelectorAll('[data-testid="sub-viewer-host"]').length,
+    subCanvas: document.querySelectorAll('[data-testid="sub-viewer-host"] canvas').length,
+    subViewer: !!window.__ttakdomyeon.getPaneViewer('sub'),
+    mainViewer: !!window.__ttakdomyeon.getPaneViewer('main'),
+    mainCanvasBox: (() => { const r = document.querySelector('[data-testid="viewer-host"] canvas').getBoundingClientRect(); return { w: Math.round(r.width), h: Math.round(r.height) } })(),
+  }))
+  // 단일 화면 회귀 0: 맞춤 버튼 → 주 창 카메라가 다시 전체 맞춤으로 바뀐다
+  await page.locator('[data-testid="btn-fit"]').click()
+  await page.waitForTimeout(300)
+  const fitCam = await camOf('main')
+  check(
+    'v2.13 분할 OFF(1탭 다시 누름): 버튼 "분할 단일" · aria-pressed=false · 보조 창 DOM 0 · 보조 뷰어 Destroy(null) · sub 상태 초기화(파일·스냅·숨김 레이어 0) · 캔버스 1개(주 창)만 남고 주 도면 v213-display.dxf 유지 · 맞춤 동작',
+    splitOff.btnText === '분할 단일' && splitOff.pressed === 'false' && splitOff.splitState.splitOn === false && splitOff.splitState.hasSubViewer === false && splitOff.splitState.subFileName === null && splitOff.splitState.subSnapPoints === null &&
+      splitOff.splitState.subHiddenLayers.length === 0 && splitOff.paneCount === 1 && splitOff.divider === 0 && splitOff.hosts === 1 && splitOff.subHosts === 0 && splitOff.subCanvas === 0 &&
+      splitOff.subViewer === false && splitOff.mainViewer === true && splitOff.mainMeta === 'v213-display.dxf' && splitOff.mainCanvasBox.w === 1280 && splitOff.mainCanvasBox.h > 500 && fitCam.zoom === 1 && fitCam.width > 3000,
+    JSON.stringify({ splitOff, fitCam })
+  )
+
+  // ---- (H) 설정 창 UI 포인트 색상 4종 (기본 슬레이트 · 스냅 자력 6/10/18 · 얇은 선 유지) ----
+  await page.locator('[data-testid="header-settings"]').click()
+  await page.waitForSelector('[data-testid="settings-modal"]')
+  const settingsPal = await page.evaluate(() => {
+    const modal = document.querySelector('[data-testid="settings-modal"]')
+    const btns = [...modal.querySelectorAll('[data-testid="palette-group"] button')]
+    return {
+      inSettings: modal.querySelectorAll('[data-testid="palette-group"]').length,
+      outside: [...document.querySelectorAll('[data-testid="palette-group"]')].filter((el) => !modal.contains(el)).length,
+      labels: btns.map((b) => b.textContent.replace('✓', '').trim()),
+      checked: btns.map((b) => b.getAttribute('aria-checked')),
+      ids: btns.map((b) => b.dataset.testid),
+      snapLow: document.querySelector('[data-testid="snap-strength-low"]')?.textContent?.trim(),
+      snapNormal: document.querySelector('[data-testid="snap-strength-normal"]')?.textContent?.trim(),
+      snapHigh: document.querySelector('[data-testid="snap-strength-high"]')?.textContent?.trim(),
+      snapNormalChecked: document.querySelector('[data-testid="snap-strength-normal"]')?.getAttribute('aria-checked'),
+      thinChecked: document.querySelector('[data-testid="thin-lines-toggle"]')?.checked,
+      statusLine: document.querySelector('[data-testid="settings-snap-status"]')?.textContent ?? '',
+    }
+  })
+  await page.waitForTimeout(320)
+  await page.screenshot({ path: path.join(DL, 'ttakdomyeon-v213-settings.png') })
+  check(
+    'v2.13 설정 창 UI 포인트 색상 4종(설정 창 안에만): 슬레이트(기본 ✓)·엠버 골드·안전 주황·차분한 블루 · 스냅 자력 약 6px/보통 10px(기본)/강 18px 유지 · 얇은 선 ON 유지 · 상태 1줄 "v2.13 · 스냅 준비됨 · 점 … · 선 … · 원 …" (캡처 ttakdomyeon-v213-settings.png)',
+    settingsPal.inSettings === 1 && settingsPal.outside === 0 &&
+      settingsPal.labels.join('|') === '슬레이트|엠버 골드|안전 주황|차분한 블루' && settingsPal.checked.join(',') === 'true,false,false,false' &&
+      settingsPal.ids.join(',') === 'palette-slate,palette-amber,palette-orange,palette-blue' &&
+      settingsPal.snapLow === '약 6px' && settingsPal.snapNormal === '보통 10px' && settingsPal.snapHigh === '강 18px' && settingsPal.snapNormalChecked === 'true' && settingsPal.thinChecked === true &&
+      /^v2\.13 · 스냅 준비됨 · 점 \d+ · 선 \d+ · 원 \d+$/.test(settingsPal.statusLine),
+    JSON.stringify(settingsPal)
+  )
+
+  // 4종 전환 + CSS 변수 값 정확히 일치
+  const pickPalette = async (id) => {
+    await page.locator(`[data-testid="palette-${id}"]`).click()
+    await page.waitForTimeout(180)
+    return page.evaluate((id) => ({
+      ds: document.documentElement.dataset.palette,
+      accent: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim().toLowerCase(),
+      banner: getComputedStyle(document.documentElement).getPropertyValue('--banner-bg').trim().toLowerCase(),
+      sub: getComputedStyle(document.documentElement).getPropertyValue('--accent-sub').trim().toLowerCase(),
+      ls: localStorage.getItem('ttakdomyeon.palette'),
+      palette: window.__ttakdomyeon.getPalette(),
+      checked: document.querySelector(`[data-testid="palette-${id}"]`)?.getAttribute('aria-checked'),
+      slateChecked: document.querySelector('[data-testid="palette-slate"]')?.getAttribute('aria-checked'),
+    }), id)
+  }
+  const palAmber = await pickPalette('amber')
+  check(
+    'v2.13 테마 엠버 골드: data-palette=amber · --accent #e5a93b · --banner-bg #2b2214 · --accent-sub #fde68a · localStorage ttakdomyeon.palette=amber · aria-checked amber=true/slate=false',
+    palAmber.ds === 'amber' && palAmber.accent === '#e5a93b' && palAmber.banner === '#2b2214' && palAmber.sub === '#fde68a' && palAmber.ls === 'amber' && palAmber.palette === 'amber' && palAmber.checked === 'true' && palAmber.slateChecked === 'false',
+    JSON.stringify(palAmber)
+  )
+  await page.locator('[data-testid="settings-modal"] button[aria-label="닫기"]').click()
+  await page.waitForSelector('[data-testid="settings-modal"]', { state: 'detached' })
+  await page.waitForTimeout(250)
+  const amberScreenshotState = await page.evaluate(() => {
+    const btn = document.querySelector('[data-testid="btn-split"]')
+    const toolbar = getComputedStyle(document.querySelector('[data-testid="toolbar"]'))
+    return { ds: document.documentElement.dataset.palette, accent: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim().toLowerCase(), toolbarBg: toolbar.backgroundColor }
+  })
+  await page.screenshot({ path: path.join(DL, 'ttakdomyeon-v213-amber-theme.png') })
+  check(
+    'v2.13 엠버 골드 메인 화면 적용: 설정을 닫아도 data-palette=amber · --accent #e5a93b 유지 (캡처 ttakdomyeon-v213-amber-theme.png)',
+    amberScreenshotState.ds === 'amber' && amberScreenshotState.accent === '#e5a93b',
+    JSON.stringify(amberScreenshotState)
+  )
+
+  await page.locator('[data-testid="header-settings"]').click()
+  await page.waitForSelector('[data-testid="settings-modal"]')
+  const palOrange = await pickPalette('orange')
+  const palBlue = await pickPalette('blue')
+  check(
+    'v2.13 테마 안전 주황: --accent #e07a38 · --banner-bg #2b1b12 · --accent-sub #fed7aa · localStorage=orange',
+    palOrange.ds === 'orange' && palOrange.accent === '#e07a38' && palOrange.banner === '#2b1b12' && palOrange.sub === '#fed7aa' && palOrange.ls === 'orange' && palOrange.palette === 'orange' && palOrange.checked === 'true',
+    JSON.stringify(palOrange)
+  )
+  check(
+    'v2.13 테마 차분한 블루: --accent #5589b8 · --banner-bg #172536 · --accent-sub #dbeafe · localStorage=blue',
+    palBlue.ds === 'blue' && palBlue.accent === '#5589b8' && palBlue.banner === '#172536' && palBlue.sub === '#dbeafe' && palBlue.ls === 'blue' && palBlue.palette === 'blue' && palBlue.checked === 'true',
+    JSON.stringify(palBlue)
+  )
+
+  // 새로고침 후 팔레트 유지(blue → slate)
+  await page.reload({ waitUntil: 'load' })
+  await page.waitForSelector('[data-testid="empty-state"]', { timeout: 20000 })
+  const afterReloadBlue = await page.evaluate(() => ({
+    ds: document.documentElement.dataset.palette,
+    accent: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim().toLowerCase(),
+    palette: window.__ttakdomyeon.getPalette(),
+    ls: localStorage.getItem('ttakdomyeon.palette'),
+  }))
+  await page.locator('[data-testid="header-settings"]').click()
+  await page.waitForSelector('[data-testid="settings-modal"]')
+  const blueCheckedAfterReload = await page.locator('[data-testid="palette-blue"]').getAttribute('aria-checked')
+  const palSlate = await pickPalette('slate')
+  await page.locator('[data-testid="settings-modal"] button[aria-label="닫기"]').click()
+  await page.waitForSelector('[data-testid="settings-modal"]', { state: 'detached' })
+  await page.reload({ waitUntil: 'load' })
+  await page.waitForSelector('[data-testid="empty-state"]', { timeout: 20000 })
+  const afterReloadSlate = await page.evaluate(() => ({
+    ds: document.documentElement.dataset.palette,
+    accent: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim().toLowerCase(),
+    banner: getComputedStyle(document.documentElement).getPropertyValue('--banner-bg').trim().toLowerCase(),
+    sub: getComputedStyle(document.documentElement).getPropertyValue('--accent-sub').trim().toLowerCase(),
+    palette: window.__ttakdomyeon.getPalette(),
+    ls: localStorage.getItem('ttakdomyeon.palette'),
+  }))
+  check(
+    'v2.13 UI 포인트 색상 localStorage 유지(새로고침): 차분한 블루 저장 → 재방문 후에도 data-palette=blue·--accent #5589b8·설정 창 blue ✓ → 슬레이트 선택 → 재방문 후 slate·#d6dee8·#222936·#f1f5f9 유지',
+    afterReloadBlue.ds === 'blue' && afterReloadBlue.accent === '#5589b8' && afterReloadBlue.palette === 'blue' && afterReloadBlue.ls === 'blue' && blueCheckedAfterReload === 'true' &&
+      palSlate.ds === 'slate' && palSlate.accent === '#d6dee8' && palSlate.ls === 'slate' &&
+      afterReloadSlate.ds === 'slate' && afterReloadSlate.accent === '#d6dee8' && afterReloadSlate.banner === '#222936' && afterReloadSlate.sub === '#f1f5f9' && afterReloadSlate.palette === 'slate' && afterReloadSlate.ls === 'slate',
+    JSON.stringify({ afterReloadBlue, blueCheckedAfterReload, palSlate, afterReloadSlate })
+  )
+
+  await ctx.close()
+}
+
+// ---- (I) 모바일 390×844(터치) — 위/아래 50:50 분할 + 분할 버튼 노출 ---------------
+{
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true })
+  const page = await ctx.newPage()
+  wire(page, bucket, 'v213-split-mobile')
+  await page.goto(BASE, { waitUntil: 'load' })
+  await page.waitForSelector('[data-testid="empty-state"]', { timeout: 20000 })
+  await page.locator('[data-testid="file-input"]').setInputFiles(path.join(FIX, 'v213-display.dxf'))
+  await waitLoaded(page)
+  const mobileBtn = await page.evaluate(() => {
+    const tb = document.querySelector('[data-testid="toolbar"]')
+    const btn = document.querySelector('[data-testid="btn-split"]')
+    const r = btn.getBoundingClientRect()
+    return { text: (btn.innerText ?? '').replace(/\s+/g, ' ').trim(), visible: r.width > 0 && r.height > 0 && r.top >= 0 && r.bottom <= window.innerHeight, toolbarOverflow: tb.scrollWidth - tb.clientWidth, toolbarBottom: tb.getBoundingClientRect().bottom, innerHeight: window.innerHeight }
+  })
+  await page.locator('[data-testid="btn-split"]').tap()
+  await page.waitForSelector('[data-testid="split-pane-secondary"]', { timeout: 5000 })
+  await page.waitForFunction(() => {
+    const s = window.__ttakdomyeon.getSplitState()
+    return s.hasSubViewer && s.subReady && s.subFileName === 'v213-display.dxf'
+  }, null, { timeout: 30000 })
+  await page.waitForTimeout(700)
+  const mobileSplit = await page.evaluate(() => {
+    const a = document.querySelector('[data-testid="split-pane-primary"]').getBoundingClientRect()
+    const b = document.querySelector('[data-testid="split-pane-secondary"]').getBoundingClientRect()
+    const d = document.querySelector('[data-testid="split-divider"]').getBoundingClientRect()
+    const cv = document.querySelector('[data-testid="sub-viewer-host"] canvas').getBoundingClientRect()
+    return {
+      flexDir: getComputedStyle(document.querySelector('.split-panes')).flexDirection,
+      a: { x: a.x, y: a.y, w: a.width, h: a.height, bottom: a.bottom },
+      b: { x: b.x, y: b.y, w: b.width, h: b.height, top: b.top },
+      d: { x: d.x, y: d.y, w: d.width, h: d.height },
+      subCanvas: { w: Math.round(cv.width), h: Math.round(cv.height) },
+      badge: document.querySelector('[data-testid="split-secondary-badge"]')?.textContent?.trim(),
+    }
+  })
+  await page.screenshot({ path: path.join(DL, 'ttakdomyeon-v213-mobile-split.png') })
+  check(
+    'v2.13 모바일 390×844: 하단 바 분할 버튼 보임(툴바 넘침 0) · 탭 1번으로 분할 ON → 위/아래 50:50(세로 flex column · 두 창 높이 ≈351px 동일 · 폭 390 · 구분선 3px 가 사이) · 보조 캔버스가 아래 창 크기로 렌더 · 뱃지 v213-display.dxf (캡처 ttakdomyeon-v213-mobile-split.png)',
+    mobileBtn.text === '분할 단일' && mobileBtn.visible && mobileBtn.toolbarOverflow <= 0 &&
+      mobileSplit.flexDir === 'column' && Math.abs(mobileSplit.a.w - mobileSplit.b.w) <= 1 && Math.abs(mobileSplit.a.w - 390) <= 1 &&
+      Math.abs(mobileSplit.a.h - mobileSplit.b.h) <= 1 && Math.abs(mobileSplit.a.bottom - mobileSplit.d.y) <= 1 && Math.abs(mobileSplit.d.y + mobileSplit.d.h - mobileSplit.b.top) <= 1 &&
+      mobileSplit.d.h >= 2 && mobileSplit.d.h <= 4 && Math.abs(mobileSplit.a.x - mobileSplit.b.x) <= 1 &&
+      mobileSplit.subCanvas.w === 390 && mobileSplit.subCanvas.h >= 150 && mobileSplit.badge === 'v213-display.dxf',
+    JSON.stringify({ mobileBtn, mobileSplit })
+  )
+  // 분할 OFF 정리 (모바일)
+  await page.locator('[data-testid="btn-split"]').tap()
+  await page.waitForSelector('[data-testid="split-pane-secondary"]', { state: 'detached', timeout: 5000 })
+  await page.waitForTimeout(400)
+  const mobileOff = await page.evaluate(() => ({ split: window.__ttakdomyeon.getSplitState(), hosts: document.querySelectorAll('[data-testid="viewer-host"]').length, subCanvas: document.querySelectorAll('[data-testid="sub-viewer-host"] canvas').length }))
+  check(
+    'v2.13 모바일 분할 OFF: 탭 1번으로 단일 화면 복귀 · 보조 뷰어 해제(hasSubViewer=false · sub 캔버스 0) · 단일 캔버스 1개',
+    mobileOff.split.splitOn === false && mobileOff.split.hasSubViewer === false && mobileOff.hosts === 1 && mobileOff.subCanvas === 0,
+    JSON.stringify(mobileOff)
+  )
   await ctx.close()
 }
 

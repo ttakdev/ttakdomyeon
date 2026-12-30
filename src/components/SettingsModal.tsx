@@ -2,10 +2,14 @@ import { Modal } from './Modal'
 import type { SnapStatusInfo } from '../types'
 import { describeTruncationReasons } from '../lib/snapStatus'
 import type { SnapStrength } from '../lib/snap'
+import { UI_PALETTES, type UiPalette } from '../lib/theme'
 
 interface SettingsModalProps {
   open: boolean
   onClose: () => void
+  /** v2.13: UI 포인트 색상 팔레트 4종 (기본 슬레이트) */
+  palette: UiPalette
+  onChangePalette: (p: UiPalette) => void
   ortho: boolean
   onToggleOrtho: (on: boolean) => void
   /** v2.12: 스냅 자력(민감도) 3단계 — 약 6 / 보통 10(기본) / 강 18 CSS px (사용자 확정 "6 10 18 좋다") */
@@ -26,10 +30,12 @@ const STRENGTH_OPTIONS: { value: SnapStrength; label: string; px: number }[] = [
   { value: 'high', label: '강', px: 18 },
 ]
 
-/** 딱도면 v2.12 설정 창 — 직교(ORTHO)·스냅 자력(약/보통/강)·얇은 선 + 스냅 인덱스 진단 상태 */
+/** 딱도면 v2.13 설정 창 — UI 포인트 색상 4종 · 직교(ORTHO)·스냅 자력(약/보통/강)·얇은 선 + 스냅 인덱스 진단 상태 */
 export function SettingsModal({
   open,
   onClose,
+  palette,
+  onChangePalette,
   ortho,
   onToggleOrtho,
   snapStrength,
@@ -45,6 +51,40 @@ export function SettingsModal({
   return (
     <Modal title="설정" onClose={onClose} testId="settings-modal">
       <div className="info-body settings-body">
+        <div className="info-section-title">화면 색상</div>
+        <div className="info-vault" data-testid="settings-palette">
+          <div className="vault-setting-row vault-setting-col" data-testid="palette-row">
+            <div>
+              <b>UI 포인트 색상</b>
+              <span>버튼·배너·측정선의 포인트 색 — 밝은 하늘색 대신 눈이 편한 4가지 팔레트. 선택은 이 기기에만 저장돼요.</span>
+            </div>
+            <div className="palette-grid" role="radiogroup" aria-label="UI 포인트 색상" data-testid="palette-group">
+              {UI_PALETTES.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={palette === p.id}
+                  className={`palette-option${palette === p.id ? ' is-active' : ''}`}
+                  data-testid={`palette-${p.id}`}
+                  onClick={() => onChangePalette(p.id)}
+                  title={`${p.label} — 포인트 ${p.accent} · 배너 ${p.banner}`}
+                >
+                  <span className="palette-swatch" style={{ background: p.banner, borderColor: p.accent }} aria-hidden>
+                    <span className="palette-swatch-dot" style={{ background: p.accent }} />
+                    <span className="palette-swatch-sub" style={{ background: p.sub }} />
+                  </span>
+                  <span className="palette-label">{p.label}</span>
+                  {palette === p.id && (
+                    <span className="palette-check" aria-hidden>
+                      ✓
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
         <div className="info-section-title">측정</div>
         <div className="info-vault" data-testid="settings-measure">
           <div className="vault-setting-row">

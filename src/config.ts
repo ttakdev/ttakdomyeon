@@ -2,8 +2,8 @@
 
 export const APP_NAME = '딱도면'
 export const APP_VERSION = '0.1.0'
-/** 사용자에게 보여 주는 릴리스 표기 (v2.12 … 설정 창 상태 1줄) */
-export const APP_RELEASE = 'v2.12'
+/** 사용자에게 보여 주는 릴리스 표기 (v2.13 … 설정 창 상태 1줄) */
+export const APP_RELEASE = 'v2.13'
 export const APP_TAGLINE = '광고 없음 · 오프라인 DWG/DXF 뷰어'
 
 // 공개 GitHub 저장소 (정보 모달의 소스 코드 링크)

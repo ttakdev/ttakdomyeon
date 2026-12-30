@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
-import type { DxfViewer } from 'dxf-viewer'
+import { DxfViewer } from 'dxf-viewer'
 import { assetUrl, FONT_PATHS, SAMPLE_DXF_PATH, TTAKGONGSU_STORE_URL } from './config'
 import type { DrawingMeta, LayerInfo, LiveState, Measurement, MeasurePoint, Point2, SnapIndex, SnapStatusInfo, TextHit, TextIndex, Theme, Unit } from './types'
 import { setViewerPixelRatio, useDxfViewer } from './lib/useDxfViewer'
+import { PALETTE_STORAGE_KEY, parsePalette, UI_PALETTES, type UiPalette } from './lib/theme'
 import { convertDwgToDxf, createDxfWorker, drawingUnitToMm } from './lib/dwg'
 import {
   findAuxSnap,
@@ -115,6 +116,18 @@ export function App() {
 
   const [theme, setTheme] = useState<Theme>(() => (document.documentElement.dataset.theme === 'light' ? 'light' : 'dark'))
   const { viewerRef, viewerReady, messagesRef } = useDxfViewer(containerRef, theme)
+  /** v2.13: UI 포인트 색상 팔레트 4종 (기본 슬레이트) — 설정 창에서만 고른다 */
+  const [palette, setPalette] = useState<UiPalette>(() => parsePalette(document.documentElement.dataset.palette ?? null))
+  const paletteRef = useRef<UiPalette>(palette)
+  paletteRef.current = palette
+  const handleChangePalette = useCallback((p: UiPalette) => {
+    setPalette(p)
+    try {
+      localStorage.setItem(PALETTE_STORAGE_KEY, p)
+    } catch {
+      /* 무시 */
+    }
+  }, [])
 
   const [drawing, setDrawing] = useState<DrawingMeta | null>(null)
   const [layers, setLayers] = useState<LayerInfo[]>([])
@@ -136,6 +149,13 @@ export function App() {
   const [confirmClear, setConfirmClear] = useState(false)
 
   const [measureMode, setMeasureMode] = useState(false)
+  // ---- v2.13: 2분할 보기 상태 (하단 바 분할 1탭 토글 · 활성 창) ----
+  const [splitOn, setSplitOn] = useState(false)
+  const splitOnRef = useRef(splitOn)
+  splitOnRef.current = splitOn
+  const [activePane, setActivePane] = useState<'main' | 'sub'>('main')
+  const activePaneRef = useRef(activePane)
+  activePaneRef.current = activePane
   const [unit, setUnit] = useState<Unit>(() => {
     try {
       const saved = localStorage.getItem('ttakdomyeon.unit')
@@ -194,6 +214,67 @@ export function App() {
   const [highlight, setHighlight] = useState<Point2 | null>(null)
   const highlightTimer = useRef<number | null>(null)
 
+  // ---- v2.13: 2분할 보조 창(두 번째 DxfViewer) — 분할 OFF 시 통째로 Destroy·해제 ----
+  const subContainerRef = useRef<HTMLDivElement | null>(null)
+  const subViewerRef = useRef<DxfViewer | null>(null)
+  const [subViewerReady, setSubViewerReady] = useState(false)
+  const subMessagesRef = useRef<string[]>([])
+  const subFileInputRef = useRef<HTMLInputElement | null>(null)
+  const [subDrawing, setSubDrawing] = useState<DrawingMeta | null>(null)
+  const subDrawingRef = useRef<DrawingMeta | null>(null)
+  subDrawingRef.current = subDrawing
+  const [subLayers, setSubLayers] = useState<LayerInfo[]>([])
+  const [subHiddenLayers, setSubHiddenLayers] = useState<Set<string>>(new Set())
+  const subHiddenLayersRef = useRef<Set<string>>(new Set())
+  subHiddenLayersRef.current = subHiddenLayers
+  const [subMeasurements, setSubMeasurements] = useState<Measurement[]>([])
+  const subMeasurementsRef = useRef<Measurement[]>([])
+  subMeasurementsRef.current = subMeasurements
+  const [subPending, setSubPending] = useState<MeasurePoint | null>(null)
+  const subPendingRef = useRef<MeasurePoint | null>(null)
+  const [subLive, setSubLive] = useState<LiveState | null>(null)
+  const subLiveRef = useRef<LiveState | null>(null)
+  subLiveRef.current = subLive
+  const [subUnit, setSubUnit] = useState<Unit>(() => {
+    try {
+      const saved = localStorage.getItem('ttakdomyeon.unit.sub') ?? localStorage.getItem('ttakdomyeon.unit')
+      if (saved === 'mm' || saved === 'm' || saved === 'in') return saved
+    } catch {
+      /* 무시 */
+    }
+    return 'mm'
+  })
+  const subUnitRef = useRef<Unit>(subUnit)
+  subUnitRef.current = subUnit
+  const [subHighlight, setSubHighlight] = useState<Point2 | null>(null)
+  const subHighlightTimer = useRef<number | null>(null)
+  const [subSnapState, setSubSnapState] = useState<SnapStatusInfo>(IDLE_SNAP_STATUS)
+  const subSnapStateRef = useRef<SnapStatusInfo>(IDLE_SNAP_STATUS)
+  const [subSnapProgress, setSubSnapProgress] = useState<number | null>(null)
+  const subSnapRef = useRef<SnapIndex | null>(null)
+  const subSnapTokenRef = useRef(0)
+  const subSnapBuildingRef = useRef<Promise<SnapIndex | null> | null>(null)
+  const subSourceRef = useRef<{ bytes: Uint8Array; encoding: string } | null>(null)
+  /** 보조 창이 스스로 다른 파일을 열었는지 — 아니면 주 창 도면을 함께 보여 준다 */
+  const subOwnFileRef = useRef(false)
+  const [subBusy, setSubBusy] = useState<BusyState | null>(null)
+  const subTextIndexRef = useRef<TextIndex | null>(null)
+  const subTextBuildingRef = useRef<Promise<TextIndex | null> | null>(null)
+  const [subTextItems, setSubTextItems] = useState<TextHit[]>([])
+  const [subTextIndexState, setSubTextIndexState] = useState<'idle' | 'loading' | 'ready'>('idle')
+  const [subTextProgress, setSubTextProgress] = useState(0)
+  /** 주 창에서 새 도면을 열면 +1 — 보조 창이 같은 도면을 따라 열게 한다 */
+  const [sourceVersion, setSourceVersion] = useState(0)
+  const primarySourceMetaRef = useRef<{
+    name: string
+    kind: 'dwg' | 'dxf' | 'sample'
+    fileSize: number
+    encodingLabel: string
+    insunits: number | null
+    acadver: string | null
+    dwgToDxfMs?: number
+  } | null>(null)
+
   const [busy, setBusy] = useState<BusyState | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [toast, setToast] = useState<string | null>(null)
@@ -237,6 +318,8 @@ export function App() {
   const [viewTick, setViewTick] = useState(0)
   /** 초기 시점/맞춤 적용 기록 (테스트·진단용) */
   const fitLogRef = useRef<string[]>([])
+  /** showToast 를 앞쪽 보조 창 로직에서도 쓰기 위한 참조 (선언 순서 회피) */
+  const showToastRef = useRef<(msg: string) => void>(() => {})
 
   // ---------------------------------------------------------------------------
   // 스냅·문자 인덱스 — 처음 필요할 때만 만든다 (열 때 수십만 엔티티를 훑지 않는다)
@@ -246,42 +329,43 @@ export function App() {
     setSnapState(next)
   }, [])
 
-  /** v2.11: 현재 카메라가 보는 월드 영역(사각형) + 여유 마진 */
-  const viewWorldRect = useCallback(
-    (margin = SNAP_VIEW_MARGIN): SnapRegion | null => {
-      const v = viewerRef.current
-      if (!v) return null
-      try {
-        const c = v.GetCanvas()
-        const w = c.clientWidth || c.width
-        const h = c.clientHeight || c.height
-        if (!(w > 0) || !(h > 0)) return null
-        const o = v.GetOrigin()
-        const ox = o?.x ?? 0
-        const oy = o?.y ?? 0
-        const pts = [v.CanvasToSceneCoord(0, 0), v.CanvasToSceneCoord(w, 0), v.CanvasToSceneCoord(0, h), v.CanvasToSceneCoord(w, h)]
-        let minX = Infinity
-        let minY = Infinity
-        let maxX = -Infinity
-        let maxY = -Infinity
-        for (const p of pts) {
-          const x = p.x + ox
-          const y = p.y + oy
-          if (!Number.isFinite(x) || !Number.isFinite(y)) return null
-          if (x < minX) minX = x
-          if (x > maxX) maxX = x
-          if (y < minY) minY = y
-          if (y > maxY) maxY = y
-        }
-        if (!(maxX > minX) || !(maxY > minY)) return null
-        const padX = (maxX - minX) * margin
-        const padY = (maxY - minY) * margin
-        return { minX: minX - padX, minY: minY - padY, maxX: maxX + padX, maxY: maxY + padY }
-      } catch {
-        return null
+  /** v2.11: 현재 카메라가 보는 월드 영역(사각형) + 여유 마진 — 뷰어를 인자로 받아 주/보조 창 모두 쓴다 */
+  const viewWorldRectOf = useCallback((v: DxfViewer | null, margin = SNAP_VIEW_MARGIN): SnapRegion | null => {
+    if (!v) return null
+    try {
+      const c = v.GetCanvas()
+      const w = c.clientWidth || c.width
+      const h = c.clientHeight || c.height
+      if (!(w > 0) || !(h > 0)) return null
+      const o = v.GetOrigin()
+      const ox = o?.x ?? 0
+      const oy = o?.y ?? 0
+      const pts = [v.CanvasToSceneCoord(0, 0), v.CanvasToSceneCoord(w, 0), v.CanvasToSceneCoord(0, h), v.CanvasToSceneCoord(w, h)]
+      let minX = Infinity
+      let minY = Infinity
+      let maxX = -Infinity
+      let maxY = -Infinity
+      for (const p of pts) {
+        const x = p.x + ox
+        const y = p.y + oy
+        if (!Number.isFinite(x) || !Number.isFinite(y)) return null
+        if (x < minX) minX = x
+        if (x > maxX) maxX = x
+        if (y < minY) minY = y
+        if (y > maxY) maxY = y
       }
-    },
-    [viewerRef]
+      if (!(maxX > minX) || !(maxY > minY)) return null
+      const padX = (maxX - minX) * margin
+      const padY = (maxY - minY) * margin
+      return { minX: minX - padX, minY: minY - padY, maxX: maxX + padX, maxY: maxY + padY }
+    } catch {
+      return null
+    }
+  }, [])
+
+  const viewWorldRect = useCallback(
+    (margin = SNAP_VIEW_MARGIN): SnapRegion | null => viewWorldRectOf(viewerRef.current, margin),
+    [viewWorldRectOf, viewerRef]
   )
 
   /**
@@ -462,6 +546,341 @@ export function App() {
     return p
   }, [])
 
+  // ---------------------------------------------------------------------------
+  // v2.13: 2분할 보조 창 — 두 번째 DxfViewer 생명주기 · 스냅/문자 인덱스 · 파일 열기
+  // ---------------------------------------------------------------------------
+  /** 보조 창 뷰어 생성/해제 — 분할 OFF 시 Destroy() 로 WebGL·메모리 즉시 해제한다 */
+  useEffect(() => {
+    if (!splitOn) return
+    const el = subContainerRef.current
+    if (!el) return
+    let viewer: DxfViewer | null = null
+    try {
+      viewer = new DxfViewer(el, {
+        autoResize: true,
+        clearColor: new THREE.Color(themeRef.current === 'dark' ? '#000000' : '#ffffff'),
+        antialias: true,
+        colorCorrection: true,
+        blackWhiteInversion: true,
+        retainParsedDxf: false,
+        preserveDrawingBuffer: false,
+      })
+      setViewerPixelRatio(viewer, 2)
+      const onMessage = (e: Event) => {
+        const detail = (e as CustomEvent<{ message?: string; level?: string }>).detail
+        if (detail && detail.message && (detail.level === 'warn' || detail.level === 'error')) {
+          subMessagesRef.current.push(detail.message)
+        }
+      }
+      viewer.Subscribe('message', onMessage)
+      subViewerRef.current = viewer
+      setSubViewerReady(true)
+    } catch (err) {
+      console.warn('[딱도면] 보조 뷰어를 만들지 못했어요:', err)
+      showToastRef.current('보조 창을 열지 못했어요. 다시 시도해 주세요.')
+      setSplitOn(false)
+      return
+    }
+    return () => {
+      try {
+        viewer?.Destroy()
+      } catch {
+        /* 정리 중 오류는 무시 */
+      }
+      subViewerRef.current = null
+      setSubViewerReady(false)
+      // 분할 OFF: 보조 창의 인덱스·상태·메모리 참조를 모두 비운다
+      subSnapTokenRef.current += 1
+      subSnapRef.current = null
+      subSnapBuildingRef.current = null
+      subSnapStateRef.current = IDLE_SNAP_STATUS
+      setSubSnapState(IDLE_SNAP_STATUS)
+      setSubSnapProgress(null)
+      subSourceRef.current = null
+      subOwnFileRef.current = false
+      subTextIndexRef.current = null
+      subTextBuildingRef.current = null
+      setSubTextItems([])
+      setSubTextIndexState('idle')
+      setSubTextProgress(0)
+      subHiddenLayersRef.current = new Set()
+      setSubHiddenLayers(new Set())
+      setSubLayers([])
+      subMeasurementsRef.current = []
+      setSubMeasurements([])
+      subPendingRef.current = null
+      setSubPending(null)
+      subLiveRef.current = null
+      setSubLive(null)
+      setSubHighlight(null)
+      subDrawingRef.current = null
+      setSubDrawing(null)
+      setSubBusy(null)
+      setActivePane('main')
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [splitOn])
+
+  /** 보조 창에 DXF 바이트를 열고 레이어·시점을 세팅한다 (같은 파일이면 주 창과 같은 바이트를 그대로 공유) */
+  const subLoadBytes = useCallback(
+    async (req: {
+      bytes: Uint8Array
+      encoding: string
+      encodingLabel: string
+      name: string
+      kind: 'dwg' | 'dxf' | 'sample'
+      fileSize: number
+      insunits: number | null
+      acadver: string | null
+      dwgToDxfMs?: number
+    }): Promise<boolean> => {
+      const viewer = subViewerRef.current
+      if (!viewer) return false
+      const token = ++subSnapTokenRef.current
+      subSourceRef.current = { bytes: req.bytes, encoding: req.encoding }
+      subSnapRef.current = null
+      subSnapBuildingRef.current = null
+      subTextIndexRef.current = null
+      subTextBuildingRef.current = null
+      subSnapStateRef.current = IDLE_SNAP_STATUS
+      setSubSnapState(IDLE_SNAP_STATUS)
+      setSubSnapProgress(null)
+      setSubTextItems([])
+      setSubTextIndexState('idle')
+      setSubTextProgress(0)
+      subMessagesRef.current = []
+      try {
+        const vAny = viewer as unknown as { options: { fileEncoding: string } }
+        vAny.options.fileEncoding = req.encoding
+        viewer.SetClearColor(themeRef.current === 'dark' ? '#000000' : '#ffffff')
+        const blobUrl = URL.createObjectURL(new Blob([req.bytes as unknown as BlobPart], { type: 'application/dxf' }))
+        try {
+          await viewer.Load({ url: blobUrl, fonts: FONT_URLS, workerFactory: createDxfWorker })
+        } finally {
+          URL.revokeObjectURL(blobUrl)
+        }
+        if (subViewerRef.current !== viewer || subSnapTokenRef.current !== token) return false
+        const stats = viewer.GetStats()
+        setViewerPixelRatio(viewer, stats.entityCount > 60000 ? 1.25 : 2)
+        try {
+          viewer.SetThinLines(thinLinesRef.current)
+        } catch {
+          /* 무시 */
+        }
+        const layerList = Array.from(viewer.GetLayers(true)) as LayerInfo[]
+        const mapped: LayerInfo[] = layerList.map((l) => ({ ...l }))
+        setSubLayers(mapped)
+        const hidden = new Set(mapped.filter((l) => !l.visible).map((l) => l.name))
+        subHiddenLayersRef.current = hidden
+        setSubHiddenLayers(hidden)
+        try {
+          const b = viewer.GetBounds()
+          const o = viewer.GetOrigin()
+          const ox = o?.x ?? 0
+          const oy = o?.y ?? 0
+          if (b) viewer.FitView(b.minX - ox, b.maxX - ox, b.minY - oy, b.maxY - oy, FIT_PADDING)
+        } catch {
+          /* 무시 */
+        }
+        subMeasurementsRef.current = []
+        setSubMeasurements([])
+        subPendingRef.current = null
+        setSubPending(null)
+        subLiveRef.current = null
+        setSubLive(null)
+        const meta: DrawingMeta = {
+          fileName: req.name,
+          kind: req.kind,
+          fileSize: req.fileSize,
+          encoding: req.encodingLabel,
+          insunits: req.insunits,
+          acadver: req.acadver,
+          entityCount: stats.entityCount,
+          textCount: stats.textCount,
+          bounds: null,
+          dwgToDxfMs: req.dwgToDxfMs,
+          loadMs: 0,
+          warnings: [...subMessagesRef.current],
+        }
+        subDrawingRef.current = meta
+        setSubDrawing(meta)
+        return true
+      } catch (err) {
+        if (subViewerRef.current === viewer) console.warn('[딱도면] 보조 창 도면 열기 실패:', err)
+        showToastRef.current('보조 창에서 도면을 열지 못했어요. 다른 파일로 다시 시도해 주세요.')
+        return false
+      }
+    },
+    []
+  )
+
+  /** 분할 ON · 주 창 도면이 바뀌면(보조 창이 다른 파일을 연 게 아니면) 보조 창이 같은 도면을 따라 연다 */
+  useEffect(() => {
+    if (!splitOn || !subViewerReady) return
+    if (subOwnFileRef.current) return
+    const src = dxfSourceRef.current
+    const pm = primarySourceMetaRef.current
+    if (!src || !pm) return
+    setSubBusy({ label: '보조 창에 도면을 여는 중…', progress: null })
+    void subLoadBytes({
+      bytes: src.bytes,
+      encoding: src.encoding,
+      encodingLabel: pm.encodingLabel,
+      name: pm.name,
+      kind: pm.kind,
+      fileSize: pm.fileSize,
+      insunits: pm.insunits,
+      acadver: pm.acadver,
+      dwgToDxfMs: pm.dwgToDxfMs,
+    }).finally(() => setSubBusy(null))
+  }, [splitOn, subViewerReady, sourceVersion, subLoadBytes])
+
+  /** 보조 창 뷰포트 우선 스냅 인덱스 빌드 */
+  const runSubSnapBuild = useCallback(async (): Promise<SnapIndex | null> => {
+    const src = subSourceRef.current
+    const v = subViewerRef.current
+    if (!src || !v) return null
+    const token = subSnapTokenRef.current
+    const region = viewWorldRectOf(v, SNAP_VIEW_MARGIN)
+    subSnapStateRef.current = { status: 'building', progress: 0, error: null, errorDetail: null, stats: null, points: null, segs: null, arcs: null }
+    setSubSnapState(subSnapStateRef.current)
+    setSubSnapProgress(0)
+    try {
+      const snap = await buildSnapIndexFromDxf(src.bytes, src.encoding, {
+        onProgress: (f) => {
+          if (subSnapTokenRef.current !== token) return
+          setSubSnapProgress(f)
+          const prev = subSnapStateRef.current
+          if (prev.status === 'building') {
+            const next: SnapStatusInfo = { ...prev, progress: f }
+            subSnapStateRef.current = next
+            setSubSnapState(next)
+          }
+        },
+        isCancelled: () => subSnapTokenRef.current !== token,
+        region,
+      })
+      if (subSnapTokenRef.current !== token) return null
+      subSnapRef.current = snap
+      const next: SnapStatusInfo = {
+        status: snap.truncated ? 'truncated' : 'ready',
+        progress: null,
+        error: null,
+        errorDetail: null,
+        stats: snap.stats,
+        points: snap.xs.length,
+        segs: snap.segLayer.length,
+        arcs: snap.arcLayer.length,
+      }
+      subSnapStateRef.current = next
+      setSubSnapState(next)
+      return snap
+    } catch (err) {
+      if (subSnapTokenRef.current !== token) return null
+      const message = err instanceof Error ? err.message : String(err ?? '')
+      console.warn('[딱도면] 보조 창 스냅 인덱스 생성 실패:', err)
+      subSnapRef.current = null
+      const next: SnapStatusInfo = { status: 'error', progress: null, error: message || '알 수 없는 오류', errorDetail: null, stats: null, points: null, segs: null, arcs: null }
+      subSnapStateRef.current = next
+      setSubSnapState(next)
+      return null
+    } finally {
+      if (subSnapTokenRef.current === token) setSubSnapProgress(null)
+    }
+  }, [viewWorldRectOf])
+
+  const ensureSubSnapIndex = useCallback(async (): Promise<SnapIndex | null> => {
+    const cur = subSnapRef.current
+    if (cur) {
+      const view = cur.region ? viewWorldRectOf(subViewerRef.current, 0.05) : null
+      if (!cur.region || !view || viewCoveredBy(cur.region, view)) return cur
+    }
+    if (subSnapBuildingRef.current) return subSnapBuildingRef.current
+    if (!subSourceRef.current || !subViewerRef.current) return null
+    const p = runSubSnapBuild()
+    subSnapBuildingRef.current = p
+    try {
+      return await p
+    } finally {
+      if (subSnapBuildingRef.current === p) subSnapBuildingRef.current = null
+    }
+  }, [runSubSnapBuild, viewWorldRectOf, viewCoveredBy])
+
+  /** 보조 창 문자 인덱스 — 보조 창이 활성일 때 검색 */
+  const ensureSubTextIndex = useCallback(async (): Promise<TextIndex | null> => {
+    if (subTextIndexRef.current) return subTextIndexRef.current
+    if (subTextBuildingRef.current) return subTextBuildingRef.current
+    const src = subSourceRef.current
+    if (!src) return null
+    const token = subSnapTokenRef.current
+    setSubTextIndexState('loading')
+    setSubTextProgress(0)
+    const p = (async () => {
+      try {
+        const idx = await buildTextIndexFromDxf(src.bytes, src.encoding, {
+          onProgress: (f) => {
+            if (subSnapTokenRef.current === token) setSubTextProgress(f)
+          },
+          isCancelled: () => subSnapTokenRef.current !== token,
+        })
+        if (subSnapTokenRef.current !== token) return null
+        subTextIndexRef.current = idx
+        setSubTextItems(idx.items)
+        setSubTextIndexState('ready')
+        setSubDrawing((prev) => (prev && prev.textCount !== idx.items.length ? { ...prev, textCount: idx.items.length } : prev))
+        return idx
+      } finally {
+        if (subSnapTokenRef.current === token) subTextBuildingRef.current = null
+      }
+    })()
+    subTextBuildingRef.current = p
+    return p
+  }, [])
+
+  // 보조 창도 측정 중 도면을 이동/확대해 수집 영역 밖으로 나가면 그 영역을 다시 모은다
+  useEffect(() => {
+    const v = subViewerRef.current
+    if (!v || !subViewerReady || !splitOn) return
+    let timer = 0
+    const scheduleCheck = () => {
+      if (timer) window.clearTimeout(timer)
+      timer = window.setTimeout(() => {
+        timer = 0
+        if (!measureModeRef.current || activePaneRef.current !== 'sub') return
+        const cur = subSnapRef.current
+        if (!cur || !cur.region) return
+        const view = viewWorldRectOf(subViewerRef.current, 0.05)
+        if (!view || viewCoveredBy(cur.region, view)) return
+        if (subSnapBuildingRef.current) {
+          scheduleCheck()
+          return
+        }
+        const p = runSubSnapBuild()
+        subSnapBuildingRef.current = p
+        void p.finally(() => {
+          if (subSnapBuildingRef.current === p) subSnapBuildingRef.current = null
+        })
+      }, SNAP_REGION_DEBOUNCE_MS)
+    }
+    const onView = () => {
+      if (!measureModeRef.current || activePaneRef.current !== 'sub') return
+      const cur = subSnapRef.current
+      if (!cur || !cur.region) return
+      const view = viewWorldRectOf(subViewerRef.current, 0.05)
+      if (!view || viewCoveredBy(cur.region, view)) return
+      scheduleCheck()
+    }
+    v.Subscribe('viewChanged', onView)
+    return () => {
+      try {
+        v.Unsubscribe('viewChanged', onView)
+      } catch {
+        /* 무시 */
+      }
+      if (timer) window.clearTimeout(timer)
+    }
+  }, [subViewerReady, splitOn, runSubSnapBuild, viewWorldRectOf, viewCoveredBy])
+
   // 테스트·디버깅용 핸들 (모든 처리는 기기 안에서 실행)
   useEffect(() => {
     const w = window as unknown as { __ttakdomyeon?: Record<string, unknown> }
@@ -533,6 +952,53 @@ export function App() {
       resolvePoint: (p1: Point2 | null, x: number, y: number, tol: number, orthoOn: boolean, radiusPx?: number) =>
         resolveMeasurePoint(snapRef.current, hiddenLayersRef.current, p1, x, y, tol, orthoOn, radiusPx ?? snapRadiusPxRef.current),
       measureMetrics: (a: Point2, b: Point2) => measureMetrics(a, b),
+      /* v2.13: 2분할 보기 · UI 포인트 색상 팔레트 검증용 핸들 */
+      getSplitState: () => ({
+        splitOn: splitOnRef.current,
+        activePane: activePaneRef.current,
+        hasSubViewer: !!subViewerRef.current,
+        subReady: !!subDrawingRef.current,
+        subFileName: subDrawingRef.current?.fileName ?? null,
+        subEntityCount: subDrawingRef.current?.entityCount ?? null,
+        subOwnFile: subOwnFileRef.current,
+        subSnapPoints: subSnapRef.current?.xs.length ?? null,
+        subSnapStatus: subSnapStateRef.current.status,
+        subHiddenLayers: [...subHiddenLayersRef.current],
+      }),
+      getPaneViewer: (pane: 'main' | 'sub') => (pane === 'sub' ? subViewerRef.current : viewerRef.current),
+      setSplit: (on: boolean) => setSplitOn(on),
+      activatePane: (pane: 'main' | 'sub') => {
+        if (splitOnRef.current) setActivePane(pane)
+      },
+      getHiddenLayers: (pane: 'main' | 'sub' = 'main') => [...(pane === 'sub' ? subHiddenLayersRef.current : hiddenLayersRef.current)],
+      getSubSnapState: () => subSnapStateRef.current,
+      getSubSnapIndexStats: () => {
+        const s = subSnapRef.current
+        if (!s) return null
+        return {
+          points: s.xs.length,
+          segs: s.segLayer.length,
+          arcs: s.arcLayer.length,
+          layers: s.layerNames,
+          truncated: s.truncated,
+          region: s.region ?? null,
+          stats: s.stats,
+        }
+      },
+      getSubMeasureState: () => ({
+        measureMode: measureModeRef.current,
+        pending: subPendingRef.current,
+        live: subLiveRef.current,
+        measurements: subMeasurementsRef.current,
+        unit: subUnitRef.current,
+      }),
+      getSubUnit: () => subUnitRef.current,
+      getSubInsunits: () => subDrawingRef.current?.insunits ?? null,
+      resolveSubPoint: (p1: Point2 | null, x: number, y: number, tol: number, orthoOn: boolean, radiusPx?: number) =>
+        resolveMeasurePoint(subSnapRef.current, subHiddenLayersRef.current, p1, x, y, tol, orthoOn, radiusPx ?? snapRadiusPxRef.current),
+      getPalette: () => paletteRef.current,
+      setPalette: (p: UiPalette) => handleChangePalette(p),
+      getPaletteDefs: () => UI_PALETTES,
       vault: {
         list: listDrawings,
         stats: getStorageStats,
@@ -541,13 +1007,14 @@ export function App() {
         updateView: updateViewState,
       },
     }
-  }, [viewerRef, ensureSnapIndex, ensureTextIndex, runSnapBuild, viewWorldRect])
+  }, [viewerRef, ensureSnapIndex, ensureTextIndex, runSnapBuild, viewWorldRect, handleChangePalette])
 
   const showToast = useCallback((msg: string) => {
     setToast(msg)
     if (toastTimer.current) window.clearTimeout(toastTimer.current)
     toastTimer.current = window.setTimeout(() => setToast(null), 3200)
   }, [])
+  showToastRef.current = showToast
 
   // -------------------------------------------------------------------------
   // 보관함 목록 새로고침
@@ -722,6 +1189,7 @@ export function App() {
     }
     setError(null)
     setDrawer(null)
+    setActivePane('main')
     clearViewTimers()
     suppressViewRef.current = true
     currentVaultIdRef.current = null
@@ -818,6 +1286,17 @@ export function App() {
        */
       const stats = viewer.GetStats()
       const quickHeader = readDxfHeaderQuick(dxfBytes)
+      /* v2.13: 보조 창이 같은 도면을 따라 열 수 있게 원본 바이트 메타를 기록한다 */
+      primarySourceMetaRef.current = {
+        name,
+        kind,
+        fileSize,
+        encodingLabel: enc.label,
+        insunits: quickHeader.insunits,
+        acadver: quickHeader.acadver,
+        dwgToDxfMs,
+      }
+      setSourceVersion((v) => v + 1)
       /* 대형 도면(수만 엔티티+)은 모바일 DPR 3에서 WebGL 셰이더 부하가 크므로 픽셀 비율을 낮춘다 */
       setViewerPixelRatio(viewer, stats.entityCount > 60000 ? 1.25 : 2)
 
@@ -943,6 +1422,64 @@ export function App() {
     void loadRequestRef.current({ type: 'vault', meta: m })
   }, [])
 
+  /** v2.13: 보조 창에서 다른 도면 파일(DWG/DXF)을 따로 연다 — 주 창에는 영향 없음 */
+  const openSubFile = useCallback(
+    async (file: File) => {
+      const ext = file.name.split('.').pop()?.toLowerCase() ?? ''
+      if (ext !== 'dwg' && ext !== 'dxf') {
+        showToast(`DWG 또는 DXF 파일만 열 수 있어요. 선택한 파일: ${file.name}`)
+        return
+      }
+      if (file.size === 0) {
+        showToast(`빈 파일이에요: ${file.name}`)
+        return
+      }
+      if (file.size > MAX_FILE_BYTES) {
+        showToast(`${Math.round(MAX_FILE_BYTES / 1024 / 1024)}MB보다 큰 도면은 열지 못했어요: ${file.name}`)
+        return
+      }
+      setActivePane('sub')
+      setSubBusy({ label: ext === 'dwg' ? 'DWG를 해석하는 중…' : '도면을 여는 중…', progress: null })
+      try {
+        const buffer = await file.arrayBuffer()
+        let dxfBytes: Uint8Array
+        let dwgMs: number | undefined
+        if (ext === 'dwg') {
+          if (!looksLikeDwg(buffer)) throw new Error('DWG 파일 형식이 아니에요. 확장자만 .dwg인 다른 파일일 수 있어요.')
+          const result = await convertDwgToDxf(buffer)
+          dxfBytes = result.dxf
+          dwgMs = result.convertMs
+          setSubBusy({ label: '도면을 그리는 중…', progress: null })
+        } else {
+          dxfBytes = new Uint8Array(buffer)
+          if (!looksLikeAsciiDxf(dxfBytes)) throw new Error('DXF 파일을 읽지 못했어요. ASCII DXF(텍스트) 파일인지 확인해 주세요.')
+        }
+        const enc = detectDxfEncoding(dxfBytes)
+        const quick = readDxfHeaderQuick(dxfBytes)
+        subOwnFileRef.current = true
+        await subLoadBytes({
+          bytes: dxfBytes,
+          encoding: enc.encoding,
+          encodingLabel: enc.label,
+          name: file.name,
+          kind: ext as 'dwg' | 'dxf',
+          fileSize: file.size,
+          insunits: quick.insunits,
+          acadver: quick.acadver,
+          dwgToDxfMs: dwgMs,
+        })
+      } catch (err) {
+        console.warn('[딱도면] 보조 창 파일 열기 실패:', err)
+        showToast(friendlyError(err))
+      } finally {
+        setSubBusy(null)
+      }
+    },
+    [subLoadBytes, showToast]
+  )
+  const openSubFileRef = useRef(openSubFile)
+  openSubFileRef.current = openSubFile
+
   // -------------------------------------------------------------------------
   // 보관함 동작 (즐겨찾기 · 삭제 · 전체 비우기 · 자동 저장 설정)
   // -------------------------------------------------------------------------
@@ -1058,6 +1595,11 @@ export function App() {
     }
     const metaEl = document.querySelector('meta[name="theme-color"]')
     metaEl?.setAttribute('content', theme === 'dark' ? '#0a0e14' : '#f4f7fb')
+    try {
+      subViewerRef.current?.SetClearColor(theme === 'dark' ? '#000000' : '#ffffff')
+    } catch {
+      /* 무시 */
+    }
     const v = viewerRef.current
     if (v && viewerReady && drawing) {
       try {
@@ -1076,6 +1618,19 @@ export function App() {
       /* 무시 */
     }
   }, [unit])
+
+  // v2.13: UI 포인트 색상 팔레트 — html[data-palette] 로 CSS 변수 적용 (저장은 설정에서 바꿀 때만)
+  useEffect(() => {
+    document.documentElement.dataset.palette = palette
+  }, [palette])
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('ttakdomyeon.unit.sub', subUnit)
+    } catch {
+      /* 무시 */
+    }
+  }, [subUnit])
 
   // -------------------------------------------------------------------------
   // 드래그 & 드롭
@@ -1118,8 +1673,56 @@ export function App() {
   // -------------------------------------------------------------------------
   // 뷰어 조작
   // -------------------------------------------------------------------------
+  const isSubPaneActive = () => splitOnRef.current && activePaneRef.current === 'sub'
+
+  /** v2.13: 분할 중 탭한 창을 활성 창으로 (테두리 표시 · 측정/레이어/맞춤이 이 창에 적용) */
+  const activatePane = useCallback(
+    (pane: 'main' | 'sub') => {
+      if (!splitOnRef.current) return
+      if (activePaneRef.current === pane) return
+      setActivePane(pane)
+      if (measureModeRef.current) {
+        if (pane === 'sub') {
+          if (!subSnapRef.current) void ensureSubSnapIndex()
+        } else if (!snapRef.current) {
+          void ensureSnapIndex()
+        }
+      }
+    },
+    [ensureSnapIndex, ensureSubSnapIndex]
+  )
+
+  /** v2.13: 하단 바 '분할' 1탭 토글 — 켜면 2분할, 다시 누르면 단일 화면 복귀(보조 뷰어 즉시 해제) */
+  const handleToggleSplit = useCallback(() => {
+    const next = !splitOnRef.current
+    setActivePane('main')
+    if (measureModeRef.current) {
+      pendingRef.current = null
+      setPending(null)
+      subPendingRef.current = null
+      setSubPending(null)
+      setLive(null)
+      setSubLive(null)
+    }
+    setSplitOn(next)
+  }, [])
+
   const handleFit = () => {
     if (!drawing) return
+    if (isSubPaneActive()) {
+      const v = subViewerRef.current
+      if (!v) return
+      try {
+        const b = v.GetBounds()
+        const o = v.GetOrigin()
+        const ox = o?.x ?? 0
+        const oy = o?.y ?? 0
+        if (b) v.FitView(b.minX - ox, b.maxX - ox, b.minY - oy, b.maxY - oy, FIT_PADDING)
+      } catch {
+        /* 무시 */
+      }
+      return
+    }
     fitWithPadding()
   }
 
@@ -1140,6 +1743,19 @@ export function App() {
   }
 
   const handleToggleLayer = (name: string, show: boolean) => {
+    if (isSubPaneActive()) {
+      const sv = subViewerRef.current
+      if (!sv) return
+      sv.ShowLayer(name, show)
+      setSubLayers((prev) => prev.map((l) => (l.name === name ? { ...l, visible: show } : l)))
+      setSubHiddenLayers((prev) => {
+        const next = new Set(prev)
+        if (show) next.delete(name)
+        else next.add(name)
+        return next
+      })
+      return
+    }
     const v = viewerRef.current
     if (!v) return
     v.ShowLayer(name, show)
@@ -1154,6 +1770,16 @@ export function App() {
   }
 
   const handleAllLayers = (show: boolean) => {
+    if (isSubPaneActive()) {
+      const sv = subViewerRef.current
+      if (!sv) return
+      for (const l of subLayers) {
+        if (l.visible !== show) sv.ShowLayer(l.name, show)
+      }
+      setSubLayers((prev) => prev.map((l) => ({ ...l, visible: show })))
+      setSubHiddenLayers(show ? new Set() : new Set(subLayers.map((l) => l.name)))
+      return
+    }
     const v = viewerRef.current
     if (!v) return
     for (const l of layers) {
@@ -1165,6 +1791,24 @@ export function App() {
   }
 
   const handleBulkLayers = (names: string[], show: boolean) => {
+    if (isSubPaneActive()) {
+      const sv = subViewerRef.current
+      if (!sv) return
+      const setSub = new Set(names)
+      for (const l of subLayers) {
+        if (setSub.has(l.name) && l.visible !== show) sv.ShowLayer(l.name, show)
+      }
+      setSubLayers((prev) => prev.map((l) => (setSub.has(l.name) ? { ...l, visible: show } : l)))
+      setSubHiddenLayers((prev) => {
+        const next = new Set(prev)
+        for (const n of names) {
+          if (show) next.delete(n)
+          else next.add(n)
+        }
+        return next
+      })
+      return
+    }
     const v = viewerRef.current
     if (!v) return
     const set = new Set(names)
@@ -1185,7 +1829,9 @@ export function App() {
 
   const handleOpenSearch = () => {
     setDrawer('search')
-    if (!textIndexRef.current) void ensureTextIndex()
+    if (isSubPaneActive()) {
+      if (!subTextIndexRef.current) void ensureSubTextIndex()
+    } else if (!textIndexRef.current) void ensureTextIndex()
   }
 
   const handleTapPoint = (p: MeasurePoint) => {
@@ -1204,36 +1850,83 @@ export function App() {
     }
   }
 
+  /** v2.13: 보조 창 측정 점 확정 */
+  const handleSubTapPoint = (p: MeasurePoint) => {
+    if (subPendingRef.current === null) {
+      subPendingRef.current = p
+      setSubPending(p)
+      setReadoutClosed(false)
+      setSubLive(null)
+    } else {
+      const a = subPendingRef.current
+      subPendingRef.current = null
+      setSubPending(null)
+      setSubMeasurements((prev) => [...prev, { a, b: p }])
+      setReadoutClosed(false)
+      setSubLive(null)
+    }
+  }
+
   /** ViewerStage 의 실시간 후보(OSNAP·ORTHO) 업데이트 */
   const handleLiveChange = useCallback((next: LiveState | null) => {
     setLive(next)
   }, [])
+  const handleSubLiveChange = useCallback((next: LiveState | null) => {
+    setSubLive(next)
+  }, [])
 
   const handleToggleMeasure = () => {
     setMeasureMode((m) => {
+      const subActive = isSubPaneActive()
       if (m) {
         pendingRef.current = null
         setPending(null)
+        subPendingRef.current = null
+        setSubPending(null)
+      } else if (subActive) {
+        if (!subSnapRef.current) void ensureSubSnapIndex()
       } else if (!snapRef.current) {
         /* 스냅 포인트는 측정을 처음 켤 때만 만든다 */
         void ensureSnapIndex()
       }
       setLive(null)
+      setSubLive(null)
       setReadoutClosed(false)
       return !m
     })
   }
 
   const handleClearMeasure = () => {
-    pendingRef.current = null
-    setPending(null)
-    setMeasurements([])
-    setLive(null)
+    if (isSubPaneActive()) {
+      subPendingRef.current = null
+      setSubPending(null)
+      setSubMeasurements([])
+      setSubLive(null)
+    } else {
+      pendingRef.current = null
+      setPending(null)
+      setMeasurements([])
+      setLive(null)
+    }
     setReadoutClosed(true)
   }
 
   /** 하단 바 ×: 진행 중인 첫 점을 버리거나, 방금 완료한 측정을 삭제한다 */
   const handleMeasureCancel = () => {
+    if (isSubPaneActive()) {
+      if (subPendingRef.current) {
+        subPendingRef.current = null
+        setSubPending(null)
+        setSubLive(null)
+        return
+      }
+      subPendingRef.current = null
+      setSubPending(null)
+      setSubLive(null)
+      setReadoutClosed(true)
+      setSubMeasurements((prev) => prev.slice(0, -1))
+      return
+    }
     if (pendingRef.current) {
       pendingRef.current = null
       setPending(null)
@@ -1249,10 +1942,23 @@ export function App() {
 
   /** 하단 바 ✓: 측정을 유지하고 실시간 값 표시를 닫는다 */
   const handleMeasureDone = () => {
+    if (isSubPaneActive()) {
+      subPendingRef.current = null
+      setSubPending(null)
+      setSubLive(null)
+      setReadoutClosed(true)
+      return
+    }
     pendingRef.current = null
     setPending(null)
     setLive(null)
     setReadoutClosed(true)
+  }
+
+  /** v2.13: 활성 창의 측정 단위 변경 (보조 창은 별도 ttakdomyeon.unit.sub 저장) */
+  const handleChangeUnit = (u: Unit) => {
+    if (isSubPaneActive()) setSubUnit(u)
+    else setUnit(u)
   }
 
   const handleToggleOrtho = useCallback((on: boolean) => {
@@ -1288,6 +1994,11 @@ export function App() {
       } catch {
         /* 무시 */
       }
+      try {
+        subViewerRef.current?.SetThinLines(on)
+      } catch {
+        /* 무시 */
+      }
     },
     [viewerRef]
   )
@@ -1304,6 +2015,28 @@ export function App() {
   }, [viewerReady, viewerRef])
 
   const handleSearchJump = (hit: TextHit) => {
+    if (isSubPaneActive()) {
+      const sv = subViewerRef.current
+      if (sv) {
+        const so = sv.GetOrigin()
+        const sox = so?.x ?? 0
+        const soy = so?.y ?? 0
+        try {
+          const scam = sv.GetCamera()
+          const scurW = scam.right - scam.left
+          const sfactor = drawingUnitToMm(subDrawing?.insunits ?? null).factor
+          const starget = Math.min(scurW, Math.max(scurW * 0.35, 1200 / sfactor))
+          sv.SetView(new THREE.Vector3(hit.x - sox, hit.y - soy, 0), starget)
+        } catch {
+          /* 무시 */
+        }
+      }
+      setSubHighlight({ x: hit.x, y: hit.y })
+      if (subHighlightTimer.current) window.clearTimeout(subHighlightTimer.current)
+      subHighlightTimer.current = window.setTimeout(() => setSubHighlight(null), 3000)
+      setDrawer(null)
+      return
+    }
     const v = viewerRef.current
     if (!v) return
     const o = v.GetOrigin()
@@ -1342,9 +2075,23 @@ export function App() {
     setShowNotice(true)
   }
 
-  const visibleLayers = layers.filter((l) => l.visible).length
   const snapStatusLine = formatSnapStatusLine(snapState)
-  const showMeasurePanel = !!drawing && (measureMode || measurements.length > 0)
+  // v2.13: 활성 창(분할 중 탭한 창)의 상태 — 측정 패널·레이어·검색·설정이 활성 창을 따른다
+  const isSubActive = splitOn && activePane === 'sub'
+  const activeMeasurements = isSubActive ? subMeasurements : measurements
+  const activePending = isSubActive ? subPending : pending
+  const activeLive = isSubActive ? subLive : live
+  const activeUnit = isSubActive ? subUnit : unit
+  const activeInsunits = isSubActive ? (subDrawing?.insunits ?? null) : (drawing?.insunits ?? null)
+  const activeSnapProgress = isSubActive ? subSnapProgress : snapProgress
+  const activeSnapState = isSubActive ? subSnapState : snapState
+  const activeSnapStatusLine = isSubActive ? formatSnapStatusLine(subSnapState) : snapStatusLine
+  const activeLayers = isSubActive ? subLayers : layers
+  const activeVisibleLayers = activeLayers.filter((l) => l.visible).length
+  const activeTextItems = isSubActive ? subTextItems : textItems
+  const activeTextIndexState = isSubActive ? subTextIndexState : textIndexState
+  const activeTextProgress = isSubActive ? subTextProgress : textProgress
+  const showMeasurePanel = !!drawing && (measureMode || activeMeasurements.length > 0)
   const currentVaultMeta = currentVaultId ? vaultItems.find((m) => m.id === currentVaultId) ?? null : null
   const currentFavorite = currentVaultMeta?.favorite ?? false
 
@@ -1353,28 +2100,107 @@ export function App() {
       <Header onOpenFile={() => fileInputRef.current?.click()} onSample={openSample} onInfo={() => setShowInfo(true)} onSettings={() => setShowSettings(true)} busy={!!busy} />
 
       <main className="app-main">
-        <div className="stage">
-          <ViewerStage
-            containerRef={containerRef}
-            viewerRef={viewerRef}
-            viewerReady={viewerReady}
-            measureMode={measureMode}
-            ortho={ortho}
-            snapRadiusPx={snapRadiusPx}
-            unit={unit}
-            insunits={drawing?.insunits ?? null}
-            measurements={measurements}
-            pending={pending}
-            highlight={highlight}
-            hiddenLayers={hiddenLayers}
-            snapRef={snapRef}
-            onTapPoint={handleTapPoint}
-            onLive={handleLiveChange}
-          />
+        <div className={`stage${splitOn ? ' is-split' : ''}`} data-testid="stage" data-split={splitOn ? '1' : '0'}>
+          <div className="split-panes" data-testid="split-panes">
+            <div
+              className={`split-pane split-pane-primary${splitOn && activePane === 'main' ? ' is-active' : ''}`}
+              data-testid="split-pane-primary"
+              data-active={splitOn && activePane === 'main' ? '1' : '0'}
+              onPointerDownCapture={() => activatePane('main')}
+            >
+              <ViewerStage
+                containerRef={containerRef}
+                viewerRef={viewerRef}
+                viewerReady={viewerReady}
+                measureMode={measureMode && (!splitOn || activePane === 'main')}
+                ortho={ortho}
+                snapRadiusPx={snapRadiusPx}
+                unit={unit}
+                insunits={drawing?.insunits ?? null}
+                measurements={measurements}
+                pending={pending}
+                highlight={highlight}
+                hiddenLayers={hiddenLayers}
+                snapRef={snapRef}
+                onTapPoint={handleTapPoint}
+                onLive={handleLiveChange}
+              />
+              {splitOn && drawing && (
+                <span className="split-pane-tag" data-testid="split-primary-tag">
+                  1 · {drawing.fileName}
+                </span>
+              )}
+            </div>
+
+            {splitOn && (
+              <>
+                <div className="split-divider" data-testid="split-divider" aria-hidden />
+                <div
+                  className={`split-pane split-pane-secondary${activePane === 'sub' ? ' is-active' : ''}`}
+                  data-testid="split-pane-secondary"
+                  data-active={activePane === 'sub' ? '1' : '0'}
+                  onPointerDownCapture={() => activatePane('sub')}
+                >
+                  <ViewerStage
+                    containerRef={subContainerRef}
+                    viewerRef={subViewerRef}
+                    viewerReady={subViewerReady}
+                    testIdPrefix="sub-"
+                    measureMode={measureMode && activePane === 'sub'}
+                    ortho={ortho}
+                    snapRadiusPx={snapRadiusPx}
+                    unit={subUnit}
+                    insunits={subDrawing?.insunits ?? null}
+                    measurements={subMeasurements}
+                    pending={subPending}
+                    highlight={subHighlight}
+                    hiddenLayers={subHiddenLayers}
+                    snapRef={subSnapRef}
+                    onTapPoint={handleSubTapPoint}
+                    onLive={handleSubLiveChange}
+                  />
+                  <div className="split-secondary-bar" data-testid="split-secondary-bar">
+                    <span className="split-file-badge" data-testid="split-secondary-badge" title={subDrawing?.fileName ?? '보조 창'}>
+                      {subBusy ? '여는 중…' : subDrawing ? subDrawing.fileName : '보조 창'}
+                    </span>
+                    <button
+                      type="button"
+                      className="split-open-btn"
+                      onClick={() => subFileInputRef.current?.click()}
+                      aria-label="보조 창에서 다른 도면 열기"
+                      data-testid="split-secondary-open"
+                    >
+                      파일 열기
+                    </button>
+                  </div>
+                  <input
+                    ref={subFileInputRef}
+                    type="file"
+                    accept=".dwg,.dxf,application/acad,application/x-acad,image/vnd.dwg,application/dxf"
+                    className="visually-hidden-input"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0]
+                      e.target.value = ''
+                      if (f) void openSubFileRef.current(f)
+                    }}
+                    tabIndex={-1}
+                    aria-hidden="true"
+                    data-testid="split-secondary-file-input"
+                  />
+                  {subBusy && (
+                    <div className="split-busy" data-testid="split-secondary-busy" role="status">
+                      <span className="spinner" aria-hidden />
+                      <span>{subBusy.label}</span>
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
 
           {drawing && measureMode && (
             <div className="measure-guide" data-testid="measure-guide" role="status">
-              <span className="measure-guide-text">{pending ? '2점 선택' : '1점 선택'}</span>
+              <span className="measure-guide-text">{activePending ? '2점 선택' : '1점 선택'}</span>
               <button type="button" className="measure-guide-close" onClick={handleToggleMeasure} aria-label="측정 모드 닫기" data-testid="measure-guide-close">
                 <IconClose width={16} height={16} />
               </button>
@@ -1428,15 +2254,15 @@ export function App() {
 
           {showMeasurePanel && (
             <MeasurePanel
-              unit={unit}
-              onUnit={setUnit}
-              insunits={drawing?.insunits ?? null}
-              measurements={measurements}
-              pending={pending}
-              live={live}
+              unit={activeUnit}
+              onUnit={handleChangeUnit}
+              insunits={activeInsunits}
+              measurements={activeMeasurements}
+              pending={activePending}
+              live={activeLive}
               readoutClosed={readoutClosed}
               measureMode={measureMode}
-              snapProgress={snapProgress}
+              snapProgress={activeSnapProgress}
               onClear={handleClearMeasure}
               onCancel={handleMeasureCancel}
               onDone={handleMeasureDone}
@@ -1481,11 +2307,13 @@ export function App() {
             <Toolbar
               theme={theme}
               measureMode={measureMode}
-              visibleCount={visibleLayers}
-              layerCount={layers.length}
+              splitOn={splitOn}
+              visibleCount={activeVisibleLayers}
+              layerCount={activeLayers.length}
               onFit={handleFit}
               onToggleTheme={handleToggleTheme}
               onLayers={() => setDrawer('layers')}
+              onToggleSplit={handleToggleSplit}
               onToggleMeasure={handleToggleMeasure}
               onSearch={handleOpenSearch}
             />
@@ -1510,10 +2338,10 @@ export function App() {
       />
 
       {drawer === 'layers' && (
-        <LayersSheet layers={layers} onToggle={handleToggleLayer} onAll={handleAllLayers} onBulkToggle={handleBulkLayers} onClose={() => setDrawer(null)} />
+        <LayersSheet layers={activeLayers} onToggle={handleToggleLayer} onAll={handleAllLayers} onBulkToggle={handleBulkLayers} onClose={() => setDrawer(null)} />
       )}
       {drawer === 'search' && (
-        <SearchSheet items={textItems} loading={textIndexState === 'loading'} progress={textProgress} onJump={handleSearchJump} onClose={() => setDrawer(null)} />
+        <SearchSheet items={activeTextItems} loading={activeTextIndexState === 'loading'} progress={activeTextProgress} onJump={handleSearchJump} onClose={() => setDrawer(null)} />
       )}
       {drawer === 'vault' && (
         <RecentSheet
@@ -1540,6 +2368,8 @@ export function App() {
       <SettingsModal
         open={showSettings}
         onClose={() => setShowSettings(false)}
+        palette={palette}
+        onChangePalette={handleChangePalette}
         ortho={ortho}
         onToggleOrtho={handleToggleOrtho}
         snapStrength={snapStrength}
@@ -1547,8 +2377,8 @@ export function App() {
         onChangeSnapStrength={handleChangeSnapStrength}
         thinLines={thinLines}
         onToggleThinLines={handleToggleThinLines}
-        snapStatus={snapState}
-        snapStatusLine={snapStatusLine}
+        snapStatus={activeSnapState}
+        snapStatusLine={activeSnapStatusLine}
       />
       <TtakGongsuModal open={showTtak} onClose={() => setShowTtak(false)} onStoreClick={handleTtakStoreClick} />
       <TtakStoreNotice open={showNotice} onClose={() => setShowNotice(false)} />

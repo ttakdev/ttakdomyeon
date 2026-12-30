@@ -1797,6 +1797,38 @@ export function buildV212Display() {
   return w.text()
 }
 
+// 15) v213-display.dxf — 딱도면 v2.13: 2분할 보기(같은 도면 2곳 · 다른 도면 동시 열기) · UI 포인트 색상 4종 검증용 익명 픽스처.
+//   - 레이어: V213-A(흰), V213-B(초록), V213-C(빨강) — 레이어 토글 독립성 검증용
+//   - 엔티티 8: 사각 프레임 LINE 4 + 원 1 + 수평선 1 + 닫힌 LWPOLYLINE 1 + TEXT 1('V213 SPLIT')
+//   - 전체 bbox x 0..4000 · y 0..3000
+// ===========================================================================
+export function buildV213Display() {
+  const w = new DxfWriter()
+  writeHeader(w, { ltscale: 1 })
+  writeLayerTable(w, [
+    { name: '0', color: 7 },
+    { name: 'V213-A', color: 7 },
+    { name: 'V213-B', color: 3 },
+    { name: 'V213-C', color: 1 },
+  ])
+  w.section('BLOCKS')
+  beginBlock(w, '*Model_Space', [0, 0])
+  endBlock(w)
+  w.endsec()
+  w.section('ENTITIES')
+  line(w, 'V213-A', 0, 0, 4000, 0, { handle: 'D301' })
+  line(w, 'V213-A', 4000, 0, 4000, 3000, { handle: 'D302' })
+  line(w, 'V213-A', 4000, 3000, 0, 3000, { handle: 'D303' })
+  line(w, 'V213-A', 0, 3000, 0, 0, { handle: 'D304' })
+  circle(w, 'V213-B', 2000, 1500, 600, { handle: 'D305' })
+  line(w, 'V213-B', 1000, 1500, 3000, 1500, { handle: 'D306' })
+  lwpoly(w, 'V213-C', [[2800, 500], [3600, 500], [3600, 1100], [2800, 1100]], true, { handle: 'D307' })
+  textEnt(w, 'V213-A', 'V213 SPLIT', 600, 2650, 220, { handle: 'D308' })
+  w.endsec()
+  w.g(0, 'EOF')
+  return w.text()
+}
+
 // CLI
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const a = buildXclipBasic()
@@ -1825,6 +1857,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   fs.writeFileSync(path.join(FIX, 'v211-huge-snap.dxf'), m211)
   const n212 = buildV212Display()
   fs.writeFileSync(path.join(FIX, 'v212-display.dxf'), n212)
+  const n213 = buildV213Display()
+  fs.writeFileSync(path.join(FIX, 'v213-display.dxf'), n213)
   console.log(`[gen-stress-dxf] xclip-basic.dxf ${(a.length / 1024).toFixed(1)} KB`)
   console.log(`[gen-stress-dxf] stress-135layers.dxf ${(b.length / 1024 / 1024).toFixed(2)} MB`)
   console.log(`[gen-stress-dxf] v22-display.dxf ${(d.length / 1024).toFixed(1)} KB`)
@@ -1838,6 +1872,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   console.log(`[gen-stress-dxf] v29-large-origin.dxf ${(l29.length / 1024).toFixed(1)} KB`)
   console.log(`[gen-stress-dxf] v211-huge-snap.dxf ${(m211.length / 1024).toFixed(1)} KB`)
   console.log(`[gen-stress-dxf] v212-display.dxf ${(n212.length / 1024).toFixed(1)} KB`)
+  console.log(`[gen-stress-dxf] v213-display.dxf ${(n213.length / 1024).toFixed(1)} KB`)
   // --big: 성능 실측용 대형 변형(약 27만 엔티티, 21MB급 현장 DWG 의 DXF 규모에 가깝게)
   if (process.argv.includes('--big')) {
     const c = buildStress135(10)
