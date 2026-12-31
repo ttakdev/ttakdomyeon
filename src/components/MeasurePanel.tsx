@@ -43,15 +43,17 @@ export function MeasurePanel({ unit, onUnit, insunits, measurements, pending, li
 
   const unitInfo = drawingUnitToMm(insunits)
   const rows = measurements.map((m) => {
-    const dUnits = Math.hypot(m.b.x - m.a.x, m.b.y - m.a.y)
+    // v1.0.2: 원터치로 탭한 선분·호·원은 실제 길이(호 길이·원 둘레) 사용
+    const dUnits = m.pick ? m.pick.length : Math.hypot(m.b.x - m.a.x, m.b.y - m.a.y)
     return dUnits * unitInfo.factor
   })
 
   // 하단 실시간 값: 진행 중(pending + live) 값 → 방금 완료한 측정값(✓ 누르기 전까지)
-  const livePair = pending && live ? { a: pending, b: live.b, orthoLocked: live.orthoLocked } : null
+  const livePair = pending && live ? { a: pending, b: live.b, orthoLocked: live.orthoLocked, pick: null } : null
   const last = measurements.length > 0 ? measurements[measurements.length - 1] : null
-  const shown = livePair ?? (!readoutClosed && last ? { a: last.a, b: last.b, orthoLocked: false } : null)
-  const met = shown ? measureMetrics(shown.a, shown.b) : null
+  const shown = livePair ?? (!readoutClosed && last ? { a: last.a, b: last.b, orthoLocked: false, pick: last.pick ?? null } : null)
+  const met = shown ? (shown.pick ? { length: shown.pick.length, angle: shown.pick.angle, dx: shown.pick.dx, dy: shown.pick.dy } : measureMetrics(shown.a, shown.b)) : null
+  const pick = shown?.pick ?? null
   const lengthText = met ? formatDistance(met.length * unitInfo.factor, unit) : '—'
   const angleText = met ? formatAngle(met.angle) : '—'
   const dxText = met ? formatDelta(met.dx, unitInfo.factor, unit) : '—'
@@ -74,7 +76,7 @@ export function MeasurePanel({ unit, onUnit, insunits, measurements, pending, li
           <span style={{ width: `${snapPct}%` }} />
         </div>
       )}
-      <div className="measure-readout" data-testid="measure-readout" data-live={livePair ? '1' : '0'} data-ortho={shown?.orthoLocked ? '1' : '0'}>
+      <div className="measure-readout" data-testid="measure-readout" data-live={livePair ? '1' : '0'} data-ortho={shown?.orthoLocked ? '1' : '0'} data-entity={pick && pick.kind !== 'segment' ? pick.kind : undefined}>
         <div className="measure-readout-grid">
           <div className="measure-readout-row">
             <span className="measure-readout-label">길이</span>
@@ -110,6 +112,14 @@ export function MeasurePanel({ unit, onUnit, insunits, measurements, pending, li
           </button>
         </div>
       </div>
+
+      {pick && pick.kind !== 'segment' && (
+        <div className="measure-entity-note" data-testid="measure-entity-note">
+          {pick.kind === 'circle'
+            ? `원 · R ${formatDistance((pick.radius ?? 0) * unitInfo.factor, unit)} (Ø ${formatDistance((pick.diameter ?? (pick.radius ?? 0) * 2) * unitInfo.factor, unit)})`
+            : `호 · R ${formatDistance((pick.radius ?? 0) * unitInfo.factor, unit)} · 중심각 ${(pick.sweepDeg ?? 0).toFixed(1)}°`}
+        </div>
+      )}
 
       <div className="measure-top">
         <div className="segmented" role="group" aria-label={`측정 단위 전환 · ${unitNote}`} title={unitNote}>

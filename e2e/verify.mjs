@@ -491,8 +491,8 @@ const bucket = { consoleErrors: [], consoleWarnings: [], pageErrors: [], failedR
   const infoFieldTipText = (await infoFieldTip.count()) === 1 ? await infoFieldTip.innerText() : ''
   check(
     'v1.0.0 정보(i) 창: 딱공수 소개 카드 옆(바로 아래) 현장꿀팁연구소 유튜브 1줄 링크 — @fieldtip_lab',
-    (await infoFieldTip.count()) === 1 && infoFieldTipHref === 'https://www.youtube.com/@fieldtip_lab' && /현장꿀팁연구소/.test(infoFieldTipText) && /@fieldtip_lab/.test(infoFieldTipText) && infoText.includes('딱도면 v1.0.1'),
-    JSON.stringify({ href: infoFieldTipHref, text: infoFieldTipText, hasVersion: infoText.includes('딱도면 v1.0.1') })
+    (await infoFieldTip.count()) === 1 && infoFieldTipHref === 'https://www.youtube.com/@fieldtip_lab' && /현장꿀팁연구소/.test(infoFieldTipText) && /@fieldtip_lab/.test(infoFieldTipText) && infoText.includes('딱도면 v1.0.2'),
+    JSON.stringify({ href: infoFieldTipHref, text: infoFieldTipText, hasVersion: infoText.includes('딱도면 v1.0.2') })
   )
   await page.waitForTimeout(350)
   await page.screenshot({ path: path.join(OUT, 'info-modal.png') })
@@ -7370,7 +7370,7 @@ print(json.dumps({'thicknessPx':int(col.sum()),'totalRed':int(red.sum())}))
   check(
     'v1.0.1 네이티브 설정 슬림: 「UI 포인트 색상」 1줄 접힘(현재 컬러칩 + 슬레이트 ›) · 직교 1줄 설명 · 스냅 인덱스 진단/개발 노트/사족 문구 0건 · 맨 아래 버전 정보 v1.0.1',
     setState.native && !setState.paletteGroupOpen && setState.hasChip && /UI 포인트 색상/.test(setState.rowText) && /슬레이트/.test(setState.rowText) &&
-      setState.rowH <= 76 && !setState.hasSnapInfo && !setState.hasDevNote && setState.orthoDesc && /버전 정보 v1\.0\.1/.test(setState.version),
+      setState.rowH <= 76 && !setState.hasSnapInfo && !setState.hasDevNote && setState.orthoDesc && /버전 정보 v1\.0\.2/.test(setState.version),
     JSON.stringify(setState)
   )
   await page.waitForSelector('.toast', { state: 'detached', timeout: 6000 }).catch(() => {})
@@ -7406,7 +7406,7 @@ print(json.dumps({'thicknessPx':int(col.sum()),'totalRed':int(red.sum())}))
     const links = [...(m?.querySelectorAll('a') ?? [])].map((a) => a.getAttribute('href'))
     const pkgMatches = txt.match(/com\.ttakgongsu\.app/g) ?? []
     return {
-      version: txt.includes('딱도면 v1.0.1'),
+      version: txt.includes('딱도면 v1.0.2'),
       deviceRun: txt.includes('모두 기기 안에서 실행돼요'),
       browserRun: txt.includes('브라우저 안에서 실행돼요'),
       vaultSection: /이 기기 보관함|IndexedDB/.test(txt),
@@ -7611,7 +7611,7 @@ print(json.dumps({'thicknessPx':int(col.sum()),'totalRed':int(red.sum())}))
   await webCtx.close()
   check(
     'v1.0.1 웹 정보·설정 회귀: 정보 버전 「딱도면 v1.0.1」 · 웹 보관함 섹션 유지 · 개인정보처리방침 링크는 앱 전용(웹 0개) · 웹 설정은 기존 4색 즉시 노출 + 스냅 진단 유지',
-    /딱도면 v1\.0\.1/.test(webInfo) && webFieldTipHref === 'https://www.youtube.com/@fieldtip_lab' && webInfoVault === 1 && webPrivacyLink === 0 &&
+    /딱도면 v1\.0\.2/.test(webInfo) && webFieldTipHref === 'https://www.youtube.com/@fieldtip_lab' && webInfoVault === 1 && webPrivacyLink === 0 &&
       webSettings.paletteVisible && webSettings.snapInfo,
     JSON.stringify({ webInfoVault, webPrivacyLink, webSettings })
   )

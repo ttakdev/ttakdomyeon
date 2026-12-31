@@ -1,14 +1,21 @@
 import { useEffect, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import * as THREE from 'three'
 import type { DxfViewer } from 'dxf-viewer'
-import type { LiveState, MeasurePoint, Measurement, Point2, SnapIndex, SnapKind, Unit } from '../types'
+import type { LiveState, MeasureModeKind, MeasurePoint, Measurement, Point2, SnapIndex, SnapKind, Unit } from '../types'
 import { drawingUnitToMm, formatDistance, measureMetrics, resolveMeasurePoint, snapKindLabel } from '../lib/dwg'
+import { PICK_TOLERANCE_PX } from '../lib/snap'
 
 interface ViewerStageProps {
   containerRef: RefObject<HTMLDivElement | null>
   viewerRef: RefObject<DxfViewer | null>
   viewerReady: boolean
   measureMode: boolean
+  /** v1.0.2: 측정 방식 — 2점(기본) · 원터치(탭한 선 하나) */
+  measureKind: MeasureModeKind
+  /** v1.0.2: 2점 모드 스냅 필터 — 끝점만 */
+  endpointOnly: boolean
+  /** v1.0.2: 2점 모드 스냅 필터 — 첫 점과 같은 레이어만 */
+  sameLayerOnly: boolean
   ortho: boolean
   /** v2.12: 현재 스냅 자력 반경(CSS px) — 설정 창 약 6 / 보통 10(기본) / 강 18 */
   snapRadiusPx: number
@@ -21,6 +28,8 @@ interface ViewerStageProps {
   snapRef: RefObject<SnapIndex | null>
   onTapPoint: (p: MeasurePoint) => void
   onLive: (live: LiveState | null) => void
+  /** v1.0.2: 원터치 탭 — 도면 좌표와 허용 반경(도면 단위)을 넘긴다 */
+  onPickEntity: (x: number, y: number, tol: number) => void
   /** v2.13: 2분할 보조 창이면 'sub-' — 오버레이·캔버스 testid 를 겹치지 않게 구분한다 */
   testIdPrefix?: string
 }
@@ -273,6 +282,28 @@ export function ViewerStage(props: ViewerStageProps) {
     return { cx: px, cy: py }
   }
 
+  /** v1.0.2: 화면 포인터 위치 → 도면 좌표 + 1 CSS px 당 도면 단위 (원터치 탭 선택용) */
+  const tapWorldAt = (clientX: number, clientY: number): { wx: number; wy: number; unitsPerPx: number } | null => {
+    const v = viewerRef.current
+    if (!v) return null
+    try {
+      const rect = v.GetCanvas().getBoundingClientRect()
+      const px = clientX - rect.left
+      const py = clientY - rect.top
+      if (px < 0 || py < 0 || px > rect.width || py > rect.height) return null
+      const scene = v.CanvasToSceneCoord(px, py)
+      const origin = v.GetOrigin()
+      const wx = scene.x + (origin?.x ?? 0)
+      const wy = scene.y + (origin?.y ?? 0)
+      const s0 = v.CanvasToSceneCoord(0, 0)
+      const s1 = v.CanvasToSceneCoord(1, 1)
+      const unitsPerPx = Math.max(Math.abs(s1.x - s0.x), Math.abs(s1.y - s0.y)) || 1
+      return { wx, wy, unitsPerPx }
+    } catch {
+      return null
+    }
+  }
+
   /** 화면 포인터 위치 → 도면 좌표 · OSNAP · ORTHO 후보 계산 (v2.16: 터치 루페는 위쪽 오프셋 + 0.75× 감속 커서를 쓴다) */
   const computeAt = (clientX: number, clientY: number, active: boolean, sessionOverride?: CaptureSession | null): { live: LiveState; cx: number; cy: number; corner: 'top-left' | 'top-right' } | null => {
     const p = propsRef.current
@@ -297,8 +328,13 @@ export function ViewerStage(props: ViewerStageProps) {
     const unitsPerPx = Math.max(Math.abs(s1.x - s0.x), Math.abs(s1.y - s0.y)) || 1
     const radiusPx = p.snapRadiusPx
     const tol = unitsPerPx * radiusPx
-    const res = resolveMeasurePoint(p.snapRef.current, p.hiddenLayers, p.pending, wx, wy, tol, p.ortho, radiusPx)
-    const next: LiveState = { b: { x: res.x, y: res.y, snap: res.kind }, orthoLocked: res.orthoLocked, axis: res.axis, active }
+    // v1.0.2: 끝점만 · 같은 레이어(첫 점이 스냅된 레이어) 스냅 필터
+    const sameLayerId = p.sameLayerOnly && p.pending ? (p.pending.layerId ?? null) : null
+    const res = resolveMeasurePoint(p.snapRef.current, p.hiddenLayers, p.pending, wx, wy, tol, p.ortho, radiusPx, {
+      endpointOnly: p.endpointOnly,
+      sameLayerId,
+    })
+    const next: LiveState = { b: { x: res.x, y: res.y, snap: res.kind, layerId: res.layerId ?? undefined }, orthoLocked: res.orthoLocked, axis: res.axis, active }
     return { live: next, cx, cy, corner: loupeCornerFor(cx, cy) }
   }
 
@@ -576,6 +612,8 @@ export function ViewerStage(props: ViewerStageProps) {
       | { stage: 'pan'; pointerId: number }
       | { stage: 'pinch' }
     let gesture: TouchGesture = { stage: 'idle' }
+    // v1.0.2: 원터치 모드 탭 추적 — 짧은 제자리 탭(움직임 < LONG_PRESS_MOVE_TOL)이면 그 위치의 선을 고른다
+    let tapCand: { pointerId: number; x: number; y: number; moved: boolean } | null = null
 
     const flush = () => {
       raf = 0
@@ -664,6 +702,17 @@ export function ViewerStage(props: ViewerStageProps) {
     const onWinPointerDown = (e: PointerEvent) => {
       if (!propsRef.current.measureMode) return
       if (e.target !== canvas) return
+      // v1.0.2 원터치 측정: 루페·캡처 없이 탭만 추적한다 (드래그는 OrbitControls 팬/줌 그대로 통과)
+      if (propsRef.current.measureKind === 'onetouch') {
+        if (e.pointerType === 'mouse') {
+          if (e.button !== 0) return
+        } else if (!e.isPrimary) {
+          tapCand = null
+          return
+        }
+        tapCand = { pointerId: e.pointerId, x: e.clientX, y: e.clientY, moved: false }
+        return
+      }
       if (e.pointerType === 'touch') {
         // v2.11: 1손가락 터치는 즉시 캡처하지 않는다 — 롱프레스 타이머만 걸고,
         // OrbitControls 의 touchstart(1손가락 Pan 대기)는 그대로 받게 둔다.
@@ -694,6 +743,7 @@ export function ViewerStage(props: ViewerStageProps) {
       if (e.target !== canvas) return
       if (e.touches.length >= 2) {
         // 두 손가락: 진행 중이던 롱프레스 타이머·루페 캡처를 즉시 취소하고 핀치 줌/이동은 OrbitControls 에 넘긴다
+        tapCand = null
         if (gesture.stage === 'pending') window.clearTimeout(gesture.timer)
         if (captureRef.current) cancelCapture()
         gesture = { stage: 'pinch' }
@@ -737,6 +787,13 @@ export function ViewerStage(props: ViewerStageProps) {
 
     const onWinPointerMove = (e: PointerEvent) => {
       if (!propsRef.current.measureMode) return
+      // v1.0.2 원터치: 탭 후보가 움직이면 탭 취소 (도면 팬/줌으로 통과)
+      if (propsRef.current.measureKind === 'onetouch') {
+        if (tapCand && e.pointerId === tapCand.pointerId) {
+          if (Math.hypot(e.clientX - tapCand.x, e.clientY - tapCand.y) >= LONG_PRESS_MOVE_TOL) tapCand.moved = true
+        }
+        return
+      }
       if (gesture.stage === 'pending') {
         if (e.pointerId !== gesture.pointerId) return
         gesture.lastX = e.clientX
@@ -759,6 +816,15 @@ export function ViewerStage(props: ViewerStageProps) {
     }
 
     const onWinPointerUp = (e: PointerEvent) => {
+      // v1.0.2 원터치: 제자리 탭이면 그 지점에서 가장 가까운 선 하나를 고른다
+      if (propsRef.current.measureKind === 'onetouch') {
+        const t = tapCand
+        tapCand = null
+        if (!t || e.pointerId !== t.pointerId || t.moved || !propsRef.current.measureMode) return
+        const hit = tapWorldAt(e.clientX, e.clientY)
+        if (hit) propsRef.current.onPickEntity(hit.wx, hit.wy, hit.unitsPerPx * PICK_TOLERANCE_PX)
+        return
+      }
       if (gesture.stage === 'pending' && e.pointerId === gesture.pointerId) {
         // 1초 미만 짧은 탭: 그 위치 점 확정 (스냅 적용)
         window.clearTimeout(gesture.timer)
@@ -784,6 +850,7 @@ export function ViewerStage(props: ViewerStageProps) {
     }
 
     const onWinPointerCancel = (e: PointerEvent) => {
+      tapCand = null
       if (gesture.stage === 'pending' && e.pointerId === gesture.pointerId) {
         window.clearTimeout(gesture.timer)
         gesture = { stage: 'idle' }
@@ -832,6 +899,7 @@ export function ViewerStage(props: ViewerStageProps) {
       loupeQueuedRef.current = null
       if (gesture.stage === 'pending') window.clearTimeout(gesture.timer)
       gesture = { stage: 'idle' }
+      tapCand = null
       captureRef.current = null
       // v2.15: 뷰어가 바뀌거나 언마운트될 때 루페용 GPU 자원을 해제한다
       disposeLoupeGpu()
@@ -848,6 +916,14 @@ export function ViewerStage(props: ViewerStageProps) {
       setLoupeOn(false)
     }
   }, [props.measureMode])
+
+  // v1.0.2: 측정 방식(2점 ↔ 원터치)을 바꾸면 진행 중인 캡처·루페·후보를 비운다
+  useEffect(() => {
+    captureRef.current = null
+    liveRef.current = null
+    setLive(null)
+    setLoupeOn(false)
+  }, [props.measureKind])
 
   const viewer = viewerRef.current
   const origin = viewer && viewerReady ? viewer.GetOrigin() : null
@@ -867,14 +943,47 @@ export function ViewerStage(props: ViewerStageProps) {
   const viewH = containerRef.current?.clientHeight ?? 0
 
   const markers: Marker[] = []
-  const lines: { key: string; a: Point2; b: Point2; label: string; mid: Point2 }[] = []
+  const lines: { key: string; a: Point2; b: Point2; label: string; mid: Point2; path?: Point2[] }[] = []
 
   for (let i = 0; i < props.measurements.length; i++) {
     const m = props.measurements[i]
+    const pick = m.pick
+    // v1.0.2: 원터치로 탭한 호·원은 곡선 경로로 그리고, 라벨은 실제 길이(호 길이·원 둘레)
+    if (pick && pick.kind !== 'segment' && pick.cx !== undefined && pick.cy !== undefined && pick.radius !== undefined) {
+      const cx = pick.cx
+      const cy = pick.cy
+      const r = pick.radius
+      const a0 = pick.a0 ?? 0
+      const span = pick.kind === 'circle' ? Math.PI * 2 : Math.max(0, (pick.a1 ?? a0) - a0)
+      const N = pick.kind === 'circle' ? 64 : Math.max(8, Math.min(64, Math.ceil((span / (Math.PI * 2)) * 64)))
+      const path: Point2[] = []
+      for (let k = 0; k <= N; k++) {
+        const ang = a0 + (span * k) / N
+        const c = toCanvas({ x: cx + r * Math.cos(ang), y: cy + r * Math.sin(ang) })
+        if (c) path.push(c)
+      }
+      const midAng = a0 + span / 2
+      const mid = toCanvas({ x: cx + r * Math.cos(midAng), y: cy + r * Math.sin(midAng) })
+      if (path.length < 2 || !mid) continue
+      const mm = pick.length * unitInfo.factor
+      lines.push({
+        key: `m${i}`,
+        a: path[0],
+        b: path[path.length - 1],
+        label: formatDistance(mm, props.unit),
+        mid,
+        path,
+      })
+      if (pick.kind === 'arc') {
+        markers.push({ key: `ma${i}`, x: path[0].x, y: path[0].y, snap: m.a.snap })
+        markers.push({ key: `mb${i}`, x: path[path.length - 1].x, y: path[path.length - 1].y, snap: m.b.snap })
+      }
+      continue
+    }
     const a = toCanvas(m.a)
     const b = toCanvas(m.b)
     if (!a || !b) continue
-    const dUnits = Math.hypot(m.b.x - m.a.x, m.b.y - m.a.y)
+    const dUnits = pick ? pick.length : Math.hypot(m.b.x - m.a.x, m.b.y - m.a.y)
     const mm = dUnits * unitInfo.factor
     lines.push({
       key: `m${i}`,
@@ -983,7 +1092,15 @@ export function ViewerStage(props: ViewerStageProps) {
           const ly = lb ? lb.y : l.mid.y - labelH - 10
           return (
             <g key={l.key} className="ov-measure">
-              <line x1={l.a.x} y1={l.a.y} x2={l.b.x} y2={l.b.y} />
+              {l.path ? (
+                <polyline
+                  className="ov-measure-path"
+                  data-testid={tid('measure-entity-path')}
+                  points={l.path.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')}
+                />
+              ) : (
+                <line x1={l.a.x} y1={l.a.y} x2={l.b.x} y2={l.b.y} />
+              )}
               <g className="ov-label" data-testid={tid('measure-line-label')} transform={`translate(${lx.toFixed(1)}, ${ly.toFixed(1)})`}>
                 <rect width={labelW} height={labelH} rx="6" />
                 <text x={labelW / 2} y="15" textAnchor="middle">
@@ -1048,8 +1165,8 @@ export function ViewerStage(props: ViewerStageProps) {
         )}
       </svg>
 
-      {/* v2.7 흰 테두리 정사각형 루페(돋보기) */}
-      {props.measureMode && (
+      {/* v2.7 흰 테두리 정사각형 루페(돋보기) — v1.0.2 원터치 모드에서는 표시하지 않는다 */}
+      {props.measureMode && props.measureKind === '2pt' && (
         <div
           ref={loupeBoxRef}
           className={`measure-loupe${loupeOn ? ' is-on' : ''}`}

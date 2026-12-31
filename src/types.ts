@@ -17,6 +17,8 @@ export type SnapKind = 'end' | 'mid' | 'center' | 'intersection' | 'perp' | 'nea
 
 export interface MeasurePoint extends Point2 {
   snap: SnapKind
+  /** v1.0.2: 스냅된 엔티티의 레이어 id (같은 레이어 필터용 · 자유점이면 없음) */
+  layerId?: number
 }
 
 /** 측정 중 두 번째 점의 실시간 후보 (OSNAP·ORTHO 적용 결과) */
@@ -30,9 +32,36 @@ export interface LiveState {
   active: boolean
 }
 
+export type MeasureEntityKind = 'segment' | 'arc' | 'circle'
+
+/** v1.0.2 측정 방식 — 2점(기본) · 원터치(탭한 선 하나) */
+export type MeasureModeKind = '2pt' | 'onetouch'
+
+/** v1.0.2 원터치 측정 — 탭한 단일 엔티티(선분·호·원)에서 계산한 실제 측정값 */
+export interface MeasurePick {
+  kind: MeasureEntityKind
+  /** 도면 단위 실제 길이 — 선분 길이 · 호 길이 · 원 둘레 */
+  length: number
+  angle: number
+  dx: number
+  dy: number
+  /** 호/원 반지름 (도면 단위) */
+  radius?: number
+  diameter?: number
+  /** 호 중심각(도) */
+  sweepDeg?: number
+  /** 호/원 중심과 각도(rad, CCW) — 오버레이 곡선 그리기용 */
+  cx?: number
+  cy?: number
+  a0?: number
+  a1?: number
+}
+
 export interface Measurement {
   a: MeasurePoint
   b: MeasurePoint
+  /** v1.0.2: 원터치로 탭한 선분·호·원의 정확한 측정값 (없으면 2점 측정) */
+  pick?: MeasurePick
 }
 
 export interface TextHit {

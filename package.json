@@ -1,7 +1,7 @@
 {
   "name": "ttakdomyeon",
   "private": true,
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "딱도면 — 광고 0 · 무로그인 · 100% 오프라인 DWG/DXF 뷰어 (PWA)",
   "license": "GPL-3.0-or-later",
   "type": "module",
@@ -16,8 +16,10 @@
     "build": "node scripts/apply-patches.mjs && npm run assets && tsc --noEmit && vite build && node scripts/postbuild-sw.mjs",
     "preview": "vite preview",
     "verify": "node e2e/verify.mjs",
+    "verify:v102": "node tests/verify-v102.mjs",
     "icons": "python3 scripts/make-icons.py",
-    "sample": "node scripts/gen-sample-dxf.mjs"
+    "sample": "node scripts/gen-sample-dxf.mjs",
+    "test": "node --test tests/snap.test.ts"
   },
   "dependencies": {
     "@capacitor/android": "^9.2.1",

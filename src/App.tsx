@@ -2,16 +2,19 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { DxfViewer } from 'dxf-viewer'
 import { assetUrl, FONT_PATHS, SAMPLE_DXF_PATH, TTAKGONGSU_STORE_URL } from './config'
-import type { DrawingMeta, LayerInfo, LiveState, Measurement, MeasurePoint, Point2, SnapIndex, SnapStatusInfo, TextHit, TextIndex, Theme, Unit } from './types'
+import type { DrawingMeta, LayerInfo, LiveState, Measurement, MeasurePoint, MeasureModeKind, Point2, SnapIndex, SnapStatusInfo, TextHit, TextIndex, Theme, Unit } from './types'
 import { setViewerPixelRatio, useDxfViewer } from './lib/useDxfViewer'
 import { PALETTE_STORAGE_KEY, parsePalette, UI_PALETTES, type UiPalette } from './lib/theme'
 import { convertDwgToDxf, createDxfWorker, drawingUnitToMm } from './lib/dwg'
 import {
+  entityPickToMeasurement,
   findAuxSnap,
+  findNearestSegment,
   findNearestSnap,
   measureMetrics,
   resolveMeasurePoint,
   SNAP_RADIUS_PX,
+  type EntityPick,
 } from './lib/snap'
 import { buildSnapIndexFromDxf, buildTextIndexFromDxf, readDxfHeaderQuick, type SnapLimits, type SnapRegion } from './lib/dxfScan'
 import { formatSnapStatusLine, IDLE_SNAP_STATUS } from './lib/snapStatus'
@@ -176,6 +179,32 @@ export function App() {
   liveRef.current = live
   /** 완료(✓)를 눌러 하단 실시간 값을 닫은 상태 */
   const [readoutClosed, setReadoutClosed] = useState(false)
+  /** v1.0.2: 측정 방식 — 2점(기본) · 원터치(탭한 선 하나) */
+  const [measureKind, setMeasureKind] = useState<MeasureModeKind>('2pt')
+  const measureKindRef = useRef<MeasureModeKind>(measureKind)
+  measureKindRef.current = measureKind
+  /** v1.0.2: 2점 모드 스냅 필터 — 끝점만(K_END) · 같은 레이어(첫 점 레이어) */
+  const [endpointOnly, setEndpointOnly] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('ttakdomyeon.snap.endpointOnly') === '1'
+    } catch {
+      return false
+    }
+  })
+  const endpointOnlyRef = useRef(endpointOnly)
+  endpointOnlyRef.current = endpointOnly
+  const [sameLayerOnly, setSameLayerOnly] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('ttakdomyeon.snap.sameLayer') === '1'
+    } catch {
+      return false
+    }
+  })
+  const sameLayerOnlyRef = useRef(sameLayerOnly)
+  sameLayerOnlyRef.current = sameLayerOnly
+  /** v1.0.2: 원터치 모드 상단 안내 힌트 (잠시 표시 후 사라짐) */
+  const [oneTouchHint, setOneTouchHint] = useState<string | null>(null)
+  const oneTouchHintTimer = useRef<number | null>(null)
   /** v2.7 직교(ORTHO) 스냅 — 기본 ON, 설정 창에서 켜고 끈다 */
   const [ortho, setOrtho] = useState<boolean>(() => {
     try {
@@ -913,7 +942,13 @@ export function App() {
         live: liveRef.current,
         measurements: measurementsRef.current,
         ortho: orthoRef.current,
+        kind: measureKindRef.current,
+        endpointOnly: endpointOnlyRef.current,
+        sameLayerOnly: sameLayerOnlyRef.current,
       }),
+      /* v1.0.2: 원터치 선택 검증용 — 도면 좌표에서 가장 가까운 단일 선분·호·원 */
+      pickAtWorld: (x: number, y: number, tol: number) => findNearestSegment(snapRef.current, hiddenLayersRef.current, x, y, tol),
+      pickSubAtWorld: (x: number, y: number, tol: number) => findNearestSegment(subSnapRef.current, subHiddenLayersRef.current, x, y, tol),
       snapAtWorld: (x: number, y: number, tol: number) => findNearestSnap(snapRef.current, hiddenLayersRef.current, x, y, tol),
       /* v2.8 보조 스냅(수직·최근접) 검증용 */
       snapAuxAtWorld: (x: number, y: number, tol: number, p1: Point2 | null = null) => findAuxSnap(snapRef.current, hiddenLayersRef.current, x, y, tol, p1),
@@ -940,8 +975,8 @@ export function App() {
           stats: s.stats,
         }
       },
-      resolvePoint: (p1: Point2 | null, x: number, y: number, tol: number, orthoOn: boolean, radiusPx?: number) =>
-        resolveMeasurePoint(snapRef.current, hiddenLayersRef.current, p1, x, y, tol, orthoOn, radiusPx ?? SNAP_RADIUS_PX),
+      resolvePoint: (p1: Point2 | null, x: number, y: number, tol: number, orthoOn: boolean, radiusPx?: number, opts?: { endpointOnly?: boolean; sameLayerId?: number | null }) =>
+        resolveMeasurePoint(snapRef.current, hiddenLayersRef.current, p1, x, y, tol, orthoOn, radiusPx ?? SNAP_RADIUS_PX, opts),
       measureMetrics: (a: Point2, b: Point2) => measureMetrics(a, b),
       /* v2.13: 2분할 보기 · UI 포인트 색상 팔레트 검증용 핸들 */
       getSplitState: () => ({
@@ -985,8 +1020,8 @@ export function App() {
       }),
       getSubUnit: () => subUnitRef.current,
       getSubInsunits: () => subDrawingRef.current?.insunits ?? null,
-      resolveSubPoint: (p1: Point2 | null, x: number, y: number, tol: number, orthoOn: boolean, radiusPx?: number) =>
-        resolveMeasurePoint(subSnapRef.current, subHiddenLayersRef.current, p1, x, y, tol, orthoOn, radiusPx ?? SNAP_RADIUS_PX),
+      resolveSubPoint: (p1: Point2 | null, x: number, y: number, tol: number, orthoOn: boolean, radiusPx?: number, opts?: { endpointOnly?: boolean; sameLayerId?: number | null }) =>
+        resolveMeasurePoint(subSnapRef.current, subHiddenLayersRef.current, p1, x, y, tol, orthoOn, radiusPx ?? SNAP_RADIUS_PX, opts),
       getPalette: () => paletteRef.current,
       setPalette: (p: UiPalette) => handleChangePalette(p),
       getPaletteDefs: () => UI_PALETTES,
@@ -2003,6 +2038,125 @@ export function App() {
     setSubLive(next)
   }, [])
 
+  /** v1.0.2: 원터치 모드 상단 안내 힌트 (잠시 표시 후 사라짐) */
+  const flashOneTouchHint = useCallback((msg: string | null) => {
+    if (oneTouchHintTimer.current) {
+      window.clearTimeout(oneTouchHintTimer.current)
+      oneTouchHintTimer.current = null
+    }
+    setOneTouchHint(msg)
+    if (msg) {
+      oneTouchHintTimer.current = window.setTimeout(() => {
+        oneTouchHintTimer.current = null
+        setOneTouchHint(null)
+      }, 2400)
+    }
+  }, [])
+
+  /** v1.0.2: 측정 방식 전환 (2점 ↔ 원터치) — 진행 중인 첫 점·실시간 후보 정리 */
+  const handleMeasureKind = useCallback(
+    (kind: MeasureModeKind) => {
+      setMeasureKind(kind)
+      pendingRef.current = null
+      setPending(null)
+      subPendingRef.current = null
+      setSubPending(null)
+      setLive(null)
+      setSubLive(null)
+      setReadoutClosed(false)
+      flashOneTouchHint(null)
+      if (kind === 'onetouch') {
+        // 원터치도 스냅 인덱스가 필요하다 — 미리 준비해 둔다
+        if (isSubPaneActive()) {
+          if (!subSnapRef.current) void ensureSubSnapIndex()
+        } else if (!snapRef.current) {
+          void ensureSnapIndex()
+        }
+      }
+    },
+    [flashOneTouchHint, ensureSnapIndex, ensureSubSnapIndex]
+  )
+
+  /** v1.0.2: 2점 스냅 필터 토글 (localStorage 저장) */
+  const handleToggleEndpointOnly = useCallback(() => {
+    setEndpointOnly((v) => {
+      const next = !v
+      try {
+        localStorage.setItem('ttakdomyeon.snap.endpointOnly', next ? '1' : '0')
+      } catch {
+        /* 무시 */
+      }
+      return next
+    })
+  }, [])
+
+  const handleToggleSameLayerOnly = useCallback(() => {
+    setSameLayerOnly((v) => {
+      const next = !v
+      try {
+        localStorage.setItem('ttakdomyeon.snap.sameLayer', next ? '1' : '0')
+      } catch {
+        /* 무시 */
+      }
+      return next
+    })
+  }, [])
+
+  /** v1.0.2: 원터치 선택 결과를 기록에 추가 (해당 창의 측정 목록) */
+  const addPickToPane = useCallback(
+    (pane: 'main' | 'sub', pick: EntityPick) => {
+      const m = entityPickToMeasurement(pick)
+      if (pane === 'sub') {
+        subPendingRef.current = null
+        setSubPending(null)
+        subMeasurementsRef.current = [...subMeasurementsRef.current, m]
+        setSubMeasurements((prev) => [...prev, m])
+      } else {
+        pendingRef.current = null
+        setPending(null)
+        measurementsRef.current = [...measurementsRef.current, m]
+        setMeasurements((prev) => [...prev, m])
+      }
+      setLive(null)
+      setSubLive(null)
+      setReadoutClosed(false)
+      flashOneTouchHint(null)
+    },
+    [flashOneTouchHint]
+  )
+
+  /** v1.0.2: 주 창 원터치 탭 — 가까운 단일 선분·호·원 선택 (스냅 인덱스가 아직 없으면 먼저 만든다) */
+  const handlePickMain = useCallback(
+    async (wx: number, wy: number, tol: number) => {
+      if (!measureModeRef.current || measureKindRef.current !== 'onetouch') return
+      const snap = await ensureSnapIndex()
+      if (!measureModeRef.current || measureKindRef.current !== 'onetouch') return
+      const pick = snap ? findNearestSegment(snap, hiddenLayersRef.current, wx, wy, tol) : null
+      if (!pick) {
+        flashOneTouchHint('가까운 선을 탭해 주세요')
+        return
+      }
+      addPickToPane('main', pick)
+    },
+    [ensureSnapIndex, addPickToPane, flashOneTouchHint]
+  )
+
+  /** v1.0.2: 보조 창 원터치 탭 */
+  const handlePickSub = useCallback(
+    async (wx: number, wy: number, tol: number) => {
+      if (!measureModeRef.current || measureKindRef.current !== 'onetouch') return
+      const snap = await ensureSubSnapIndex()
+      if (!measureModeRef.current || measureKindRef.current !== 'onetouch') return
+      const pick = snap ? findNearestSegment(snap, subHiddenLayersRef.current, wx, wy, tol) : null
+      if (!pick) {
+        flashOneTouchHint('가까운 선을 탭해 주세요')
+        return
+      }
+      addPickToPane('sub', pick)
+    },
+    [ensureSubSnapIndex, addPickToPane, flashOneTouchHint]
+  )
+
   const handleToggleMeasure = () => {
     setMeasureMode((m) => {
       const subActive = isSubPaneActive()
@@ -2020,6 +2174,7 @@ export function App() {
       setLive(null)
       setSubLive(null)
       setReadoutClosed(false)
+      flashOneTouchHint(null)
       return !m
     })
   }
@@ -2263,6 +2418,9 @@ export function App() {
                 viewerRef={viewerRef}
                 viewerReady={viewerReady}
                 measureMode={measureMode && (!splitOn || activePane === 'main')}
+                measureKind={measureKind}
+                endpointOnly={endpointOnly}
+                sameLayerOnly={sameLayerOnly}
                 ortho={ortho}
                 snapRadiusPx={snapRadiusPx}
                 unit={unit}
@@ -2274,6 +2432,7 @@ export function App() {
                 snapRef={snapRef}
                 onTapPoint={handleTapPoint}
                 onLive={handleLiveChange}
+                onPickEntity={handlePickMain}
               />
               {splitOn && drawing && (
                 <span className="split-pane-tag" data-testid="split-primary-tag">
@@ -2297,6 +2456,9 @@ export function App() {
                     viewerReady={subViewerReady}
                     testIdPrefix="sub-"
                     measureMode={measureMode && activePane === 'sub'}
+                    measureKind={measureKind}
+                    endpointOnly={endpointOnly}
+                    sameLayerOnly={sameLayerOnly}
                     ortho={ortho}
                     snapRadiusPx={snapRadiusPx}
                     unit={subUnit}
@@ -2308,6 +2470,7 @@ export function App() {
                     snapRef={subSnapRef}
                     onTapPoint={handleSubTapPoint}
                     onLive={handleSubLiveChange}
+                    onPickEntity={handlePickSub}
                   />
                   <div className="split-secondary-bar" data-testid="split-secondary-bar">
                     <span className="split-file-badge" data-testid="split-secondary-badge" title={subDrawing?.fileName ?? '보조 창'}>
@@ -2349,12 +2512,64 @@ export function App() {
           </div>
 
           {drawing && measureMode && (
-            <div className="measure-guide" data-testid="measure-guide" role="status">
-              <span className="measure-guide-text">{activePending ? '2점 선택' : '1점 선택'}</span>
-              <button type="button" className="measure-guide-close" onClick={handleToggleMeasure} aria-label="측정 모드 닫기" data-testid="measure-guide-close">
-                <IconClose width={16} height={16} />
-              </button>
-            </div>
+            <>
+              <div className="measure-guide" data-testid="measure-guide" role="status">
+                <span className="measure-guide-text" data-testid="measure-guide-text">
+                  {measureKind === 'onetouch' ? (oneTouchHint ?? '원터치 측정') : activePending ? '2점 선택' : '1점 선택'}
+                </span>
+                <button type="button" className="measure-guide-close" onClick={handleToggleMeasure} aria-label="측정 모드 닫기" data-testid="measure-guide-close">
+                  <IconClose width={16} height={16} />
+                </button>
+              </div>
+              <div className="measure-options" data-testid="measure-options" role="group" aria-label="측정 방식과 스냅 필터">
+                <div className="measure-chips" role="group" aria-label="측정 모드">
+                  <button
+                    type="button"
+                    className={`measure-chip${measureKind === '2pt' ? ' is-active' : ''}`}
+                    aria-pressed={measureKind === '2pt'}
+                    onClick={() => handleMeasureKind('2pt')}
+                    data-testid="measure-mode-2pt"
+                  >
+                    2점
+                  </button>
+                  <button
+                    type="button"
+                    className={`measure-chip${measureKind === 'onetouch' ? ' is-active' : ''}`}
+                    aria-pressed={measureKind === 'onetouch'}
+                    aria-label="원터치 측정"
+                    title="원터치 측정 — 선을 한 번 탭하면 길이·각도가 바로 기록돼요"
+                    onClick={() => handleMeasureKind('onetouch')}
+                    data-testid="measure-mode-onetouch"
+                  >
+                    원터치
+                  </button>
+                </div>
+                {measureKind === '2pt' && (
+                  <div className="measure-chips" role="group" aria-label="스냅 필터">
+                    <button
+                      type="button"
+                      className={`measure-chip${endpointOnly ? ' is-active' : ''}`}
+                      aria-pressed={endpointOnly}
+                      title="끝점만 스냅 — 중간점·중심·교차점을 건너뛰고 선 끝점에만 붙어요"
+                      onClick={handleToggleEndpointOnly}
+                      data-testid="measure-filter-endpoint"
+                    >
+                      끝점만
+                    </button>
+                    <button
+                      type="button"
+                      className={`measure-chip${sameLayerOnly ? ' is-active' : ''}`}
+                      aria-pressed={sameLayerOnly}
+                      title="같은 레이어 — 첫 점과 같은 레이어에만 스냅돼요"
+                      onClick={handleToggleSameLayerOnly}
+                      data-testid="measure-filter-samelayer"
+                    >
+                      같은 레이어
+                    </button>
+                  </div>
+                )}
+              </div>
+            </>
           )}
 
           {!drawing && !native && (

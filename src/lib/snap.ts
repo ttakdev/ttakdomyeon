@@ -8,7 +8,7 @@
 //   우선순위: 끝점 > 교차점 > 중간점/중심 > 수직 > 최근접.
 // - 직교 스냅: 첫 점 기준 0°/90°/180°/270° ±5° 안이면 수평·수직 축에 고정하고,
 //   그 축 위의 OSNAP(교차 좌표 포함)을 우선 포착한다.
-import type { Point2, SnapGrid, SnapIndex } from '../types'
+import type { Measurement, MeasurePoint, Point2, SnapGrid, SnapIndex } from '../types'
 
 export const K_END = 0
 export const K_MID = 1
@@ -37,6 +37,8 @@ export interface SnapHit {
   x: number
   y: number
   kind: SnapHitKind
+  /** v1.0.2: 스냅 후보가 속한 레이어 id (같은 레이어 필터 · 원터치 기록용) */
+  layerId?: number
 }
 
 export interface OrthoSnapResult {
@@ -45,7 +47,25 @@ export interface OrthoSnapResult {
   kind: 'end' | 'mid' | 'center' | 'intersection' | 'perp' | 'near' | 'free'
   orthoLocked: boolean
   axis: 'h' | 'v' | null
+  /** v1.0.2: 스냅된 엔티티의 레이어 id (자유점이면 null) */
+  layerId?: number | null
 }
+
+/** v1.0.2: 스냅 조회 필터 — 끝점만 / 특정 레이어만 */
+export interface SnapQueryOptions {
+  endpointOnly?: boolean
+  /** 이 레이어 id 의 후보만 허용 (null/undefined = 제한 없음) */
+  layerFilter?: number | null
+}
+
+/** v1.0.2: 측정점 확정 옵션 — 2점 모드의 끝점만 · 같은 레이어 필터 */
+export interface MeasureSnapOptions {
+  endpointOnly?: boolean
+  sameLayerId?: number | null
+}
+
+/** v1.0.2 원터치 측정 — 손가락 탭 허용 반경 (CSS px) */
+export const PICK_TOLERANCE_PX = 18
 
 // ---------------------------------------------------------------------------
 // 공간 분할 그리드 (CSR)
@@ -279,12 +299,13 @@ function stampsFor(index: SnapIndex) {
   return s
 }
 
-/** 포인터 주변(±tol)의 선분·원/호 후보를 모은다 */
-function gatherNear(index: SnapIndex, hidden: Set<string>, x: number, y: number, tol: number) {
+/** 포인터 주변(±tol)의 선분·원/호 후보를 모은다 (v1.0.2: layerFilter 로 특정 레이어만) */
+function gatherNear(index: SnapIndex, hidden: Set<string>, x: number, y: number, tol: number, layerFilter: number | null = null) {
   const st = stampsFor(index)
   const gen = st.gen
   const segs: number[] = []
   const arcs: number[] = []
+  const layerOk = (layerId: number) => layerFilter === null || layerId === layerFilter
   // 선분
   const sg = index.segGrid
   if (sg.cols > 0 && index.segLayer.length > 0) {
@@ -300,6 +321,7 @@ function gatherNear(index: SnapIndex, hidden: Set<string>, x: number, y: number,
           if (st.seg[i] === gen) continue
           st.seg[i] = gen
           if (layerExcluded(index, index.segLayer[i], hidden)) continue
+          if (!layerOk(index.segLayer[i])) continue
           segs.push(i)
         }
       }
@@ -310,6 +332,7 @@ function gatherNear(index: SnapIndex, hidden: Set<string>, x: number, y: number,
     if (st.seg[i] === gen) continue
     st.seg[i] = gen
     if (layerExcluded(index, index.segLayer[i], hidden)) continue
+    if (!layerOk(index.segLayer[i])) continue
     segs.push(i)
   }
   // 원/호
@@ -327,6 +350,7 @@ function gatherNear(index: SnapIndex, hidden: Set<string>, x: number, y: number,
           if (st.arc[i] === gen) continue
           st.arc[i] = gen
           if (layerExcluded(index, index.arcLayer[i], hidden)) continue
+          if (!layerOk(index.arcLayer[i])) continue
           arcs.push(i)
         }
       }
@@ -337,6 +361,7 @@ function gatherNear(index: SnapIndex, hidden: Set<string>, x: number, y: number,
     if (st.arc[i] === gen) continue
     st.arc[i] = gen
     if (layerExcluded(index, index.arcLayer[i], hidden)) continue
+    if (!layerOk(index.arcLayer[i])) continue
     arcs.push(i)
   }
   return { segs, arcs }
@@ -382,18 +407,19 @@ function nearestArcs(snap: SnapIndex, arcs: number[], x: number, y: number, cap:
 }
 
 /** 포인터 (x,y) 반경 tol 안의 교차점 중 가장 가까운 것 */
-function nearestIntersection(index: SnapIndex, hidden: Set<string>, x: number, y: number, tol: number): SnapHit | null {
+function nearestIntersection(index: SnapIndex, hidden: Set<string>, x: number, y: number, tol: number, layerFilter: number | null = null): SnapHit | null {
   if (index.segLayer.length === 0 && index.arcLayer.length === 0) return null
-  const gathered = gatherNear(index, hidden, x, y, tol)
+  const gathered = gatherNear(index, hidden, x, y, tol, layerFilter)
   const segs = nearestSegs(index, gathered.segs, x, y, MAX_INTER_CANDIDATES)
   const arcs = nearestArcs(index, gathered.arcs, x, y, MAX_INTER_CANDIDATES)
   const maxD2 = tol * tol
   let bestD2 = maxD2
   let bx = 0
   let by = 0
+  let bestLayer = -1
   let found = false
   const buf: number[] = []
-  const check = (px: number, py: number) => {
+  const check = (px: number, py: number, layerId: number) => {
     const dx = px - x
     const dy = py - y
     const d2 = dx * dx + dy * dy
@@ -401,6 +427,7 @@ function nearestIntersection(index: SnapIndex, hidden: Set<string>, x: number, y
       bestD2 = d2
       bx = px
       by = py
+      bestLayer = layerId
       found = true
     }
   }
@@ -415,7 +442,7 @@ function nearestIntersection(index: SnapIndex, hidden: Set<string>, x: number, y
     for (let j = i + 1; j < segs.length; j++) {
       const b = segs[j]
       const p = segSeg(ax, ay, bx1, by1, S.segX1[b], S.segY1[b], S.segX2[b], S.segY2[b])
-      if (p) check(p[0], p[1])
+      if (p) check(p[0], p[1], S.segLayer[a])
     }
   }
   // 선분 × 원/호
@@ -429,7 +456,7 @@ function nearestIntersection(index: SnapIndex, hidden: Set<string>, x: number, y
       const c = arcs[j]
       buf.length = 0
       segArc(ax, ay, bx1, by1, S.arcCx[c], S.arcCy[c], S.arcR[c], S.arcA0[c], S.arcA1[c], buf)
-      for (let k = 0; k < buf.length; k += 2) check(buf[k], buf[k + 1])
+      for (let k = 0; k < buf.length; k += 2) check(buf[k], buf[k + 1], S.segLayer[a])
     }
   }
   // 원/호 × 원/호
@@ -439,24 +466,36 @@ function nearestIntersection(index: SnapIndex, hidden: Set<string>, x: number, y
       const b = arcs[j]
       buf.length = 0
       arcArc(S.arcCx[a], S.arcCy[a], S.arcR[a], S.arcA0[a], S.arcA1[a], S.arcCx[b], S.arcCy[b], S.arcR[b], S.arcA0[b], S.arcA1[b], buf)
-      for (let k = 0; k < buf.length; k += 2) check(buf[k], buf[k + 1])
+      for (let k = 0; k < buf.length; k += 2) check(buf[k], buf[k + 1], S.arcLayer[a])
     }
   }
-  return found ? { x: bx, y: by, kind: 'intersection' } : null
+  return found ? { x: bx, y: by, kind: 'intersection', layerId: bestLayer >= 0 ? bestLayer : undefined } : null
 }
 
 // ---------------------------------------------------------------------------
 // 포인트 스냅 조회
 // ---------------------------------------------------------------------------
 
-/** 도면 좌표 기준 tol 반경 안에서 가장 가까운 스냅 포인트(끝점·교차점·중간점·중심)를 찾는다. 숨긴 레이어 제외 */
-export function findNearestSnap(snap: SnapIndex | null, hiddenLayers: Set<string>, x: number, y: number, tol: number): SnapHit | null {
+/** 도면 좌표 기준 tol 반경 안에서 가장 가까운 스냅 포인트(끝점·교차점·중간점·중심)를 찾는다. 숨긴 레이어 제외
+ * v1.0.2: opts.endpointOnly = 끝점(K_END)만 · opts.layerFilter = 특정 레이어 후보만 */
+export function findNearestSnap(
+  snap: SnapIndex | null,
+  hiddenLayers: Set<string>,
+  x: number,
+  y: number,
+  tol: number,
+  opts?: SnapQueryOptions
+): SnapHit | null {
   if (!snap || snap.xs.length === 0 || tol <= 0) return null
+  const endpointOnly = !!opts?.endpointOnly
+  const layerFilter = opts?.layerFilter ?? null
   let bestD2 = tol * tol
   let bestRank = 9
   let bestIdx = -1
   const g = snap.grid
   const consider = (i: number) => {
+    if (endpointOnly && snap.kinds[i] !== K_END) return
+    if (layerFilter !== null && snap.layerIds[i] !== layerFilter) return
     const dx = snap.xs[i] - x
     const dy = snap.ys[i] - y
     const d2 = dx * dx + dy * dy
@@ -494,10 +533,11 @@ export function findNearestSnap(snap: SnapIndex | null, hiddenLayers: Set<string
       consider(i)
     }
   }
-  let hit: SnapHit | null = bestIdx >= 0 ? { x: snap.xs[bestIdx], y: snap.ys[bestIdx], kind: kindOf(snap.kinds[bestIdx]) } : null
-  // 교차점(⊗) — 포인트 후보와 거리로 겨룬다 (같으면 끝점 우선)
-  if (snap.segLayer.length > 0 || snap.arcLayer.length > 0) {
-    const inter = nearestIntersection(snap, hiddenLayers, x, y, tol)
+  let hit: SnapHit | null =
+    bestIdx >= 0 ? { x: snap.xs[bestIdx], y: snap.ys[bestIdx], kind: kindOf(snap.kinds[bestIdx]), layerId: snap.layerIds[bestIdx] } : null
+  // 교차점(⊗) — 포인트 후보와 거리로 겨룬다 (같으면 끝점 우선). v1.0.2: 끝점만 모드에서는 교차점 제외
+  if (!endpointOnly && (snap.segLayer.length > 0 || snap.arcLayer.length > 0)) {
+    const inter = nearestIntersection(snap, hiddenLayers, x, y, tol, layerFilter)
     if (inter) {
       const d2i = (inter.x - x) * (inter.x - x) + (inter.y - y) * (inter.y - y)
       if (!hit || d2i < bestD2 - 1e-9 || (Math.abs(d2i - bestD2) <= 1e-9 && rankOf(K_INTER) < bestRank)) {
@@ -524,11 +564,13 @@ export function findAuxSnap(
   x: number,
   y: number,
   tol: number,
-  p1: Point2 | null = null
+  p1: Point2 | null = null,
+  opts?: SnapQueryOptions
 ): SnapHit | null {
   if (!snap || tol <= 0) return null
   if (snap.segLayer.length === 0 && snap.arcLayer.length === 0) return null
-  const gathered = gatherNear(snap, hiddenLayers, x, y, tol)
+  const layerFilter = opts?.layerFilter ?? null
+  const gathered = gatherNear(snap, hiddenLayers, x, y, tol, layerFilter)
   // v2.11: 보조 스냅(NEAR·PERP)은 전수 선형 계산이라 후보를 자를 필요가 없다.
   // 예전에는 앞 96개만 남겨, 줌아웃 시 반경 안의 더 가까운 선을 놓치고 먼 곳에 마커가 튀었다.
   const segs = gathered.segs
@@ -541,8 +583,9 @@ export function findAuxSnap(
     let bestD2 = maxD2 + 1e-9
     let bx = 0
     let by = 0
+    let bestLayer = -1
     let found = false
-    const consider = (px: number, py: number) => {
+    const consider = (px: number, py: number, layerId: number) => {
       const dx = px - x
       const dy = py - y
       const d2 = dx * dx + dy * dy
@@ -550,6 +593,7 @@ export function findAuxSnap(
         bestD2 = d2
         bx = px
         by = py
+        bestLayer = layerId
         found = true
       }
     }
@@ -565,7 +609,7 @@ export function findAuxSnap(
       const t = ((p1.x - ax) * vx + (p1.y - ay) * vy) / L2
       if (t < -1e-9 || t > 1 + 1e-9) continue
       const tt = Math.max(0, Math.min(1, t))
-      consider(ax + tt * vx, ay + tt * vy)
+      consider(ax + tt * vx, ay + tt * vy, S.segLayer[a])
     }
     // 원/호 위 수직발: 중심↔p1 직선이 원과 만나는 두 점 중 호 구간 안이고 포인터 반경 안인 것
     for (let i = 0; i < arcs.length; i++) {
@@ -582,18 +626,19 @@ export function findAuxSnap(
       for (const sgn of [1, -1]) {
         const px = cx + sgn * r * ux
         const py = cy + sgn * r * uy
-        if (angleOnArc(Math.atan2(py - cy, px - cx), S.arcA0[a], S.arcA1[a])) consider(px, py)
+        if (angleOnArc(Math.atan2(py - cy, px - cx), S.arcA0[a], S.arcA1[a])) consider(px, py, S.arcLayer[a])
       }
     }
-    if (found) return { x: bx, y: by, kind: 'perp' }
+    if (found) return { x: bx, y: by, kind: 'perp', layerId: bestLayer >= 0 ? bestLayer : undefined }
   }
 
   // 최근접점(NEAR): 포인터에서 선분/호 위로 가장 가까운 점
   let bestD2 = maxD2 + 1e-9
   let bx = 0
   let by = 0
+  let bestLayer = -1
   let found = false
-  const considerNear = (px: number, py: number) => {
+  const considerNear = (px: number, py: number, layerId: number) => {
     const dx = px - x
     const dy = py - y
     const d2 = dx * dx + dy * dy
@@ -601,6 +646,7 @@ export function findAuxSnap(
       bestD2 = d2
       bx = px
       by = py
+      bestLayer = layerId
       found = true
     }
   }
@@ -615,7 +661,7 @@ export function findAuxSnap(
     let t = ((x - ax) * vx + (y - ay) * vy) / L2
     if (t < 0) t = 0
     else if (t > 1) t = 1
-    considerNear(ax + t * vx, ay + t * vy)
+    considerNear(ax + t * vx, ay + t * vy, S.segLayer[a])
   }
   for (let i = 0; i < arcs.length; i++) {
     const a = arcs[i]
@@ -624,16 +670,16 @@ export function findAuxSnap(
     const r = S.arcR[a]
     const ang = Math.atan2(y - cy, x - cx)
     if (angleOnArc(ang, S.arcA0[a], S.arcA1[a])) {
-      considerNear(cx + r * Math.cos(ang), cy + r * Math.sin(ang))
+      considerNear(cx + r * Math.cos(ang), cy + r * Math.sin(ang), S.arcLayer[a])
     } else {
       // 호 밖이면 호의 두 끝점 중 가까운 쪽이 호 위 최근접점
       const e0 = S.arcA0[a]
       const e1 = S.arcA1[a]
-      considerNear(cx + r * Math.cos(e0), cy + r * Math.sin(e0))
-      considerNear(cx + r * Math.cos(e1), cy + r * Math.sin(e1))
+      considerNear(cx + r * Math.cos(e0), cy + r * Math.sin(e0), S.arcLayer[a])
+      considerNear(cx + r * Math.cos(e1), cy + r * Math.sin(e1), S.arcLayer[a])
     }
   }
-  return found ? { x: bx, y: by, kind: 'near' } : null
+  return found ? { x: bx, y: by, kind: 'near', layerId: bestLayer >= 0 ? bestLayer : undefined } : null
 }
 
 /** 직교 고정 축(p1 을 지나는 수평/수직 무한선) 위에서 (projX, projY) 에 가장 가까운 OSNAP (교차 좌표 포함) */
@@ -645,19 +691,22 @@ export function findAxisSnap(
   projX: number,
   projY: number,
   tol: number,
-  radiusPx: number = SNAP_RADIUS_PX
+  radiusPx: number = SNAP_RADIUS_PX,
+  opts?: SnapQueryOptions
 ): SnapHit | null {
   if (!snap) return null
+  const endpointOnly = !!opts?.endpointOnly
+  const layerFilter = opts?.layerFilter ?? null
   let bestD = tol + 1e-9
   let bestRank = 9
   let best: SnapHit | null = null
-  const consider = (hx: number, hy: number, kind: SnapHitKind, rank: number) => {
+  const consider = (hx: number, hy: number, kind: SnapHitKind, rank: number, layerId?: number) => {
     const along = axis === 'h' ? Math.abs(hx - projX) : Math.abs(hy - projY)
     if (along > tol + 1e-9) return
     if (along < bestD - 1e-9 || (Math.abs(along - bestD) <= 1e-9 && rank < bestRank)) {
       bestD = along
       bestRank = rank
-      best = { x: hx, y: hy, kind }
+      best = { x: hx, y: hy, kind, layerId }
     }
   }
   const axisVal = axis === 'h' ? p1.y : p1.x
@@ -679,20 +728,22 @@ export function findAxisSnap(
         for (let k = g.offsets[cell]; k < g.offsets[cell + 1]; k++) {
           const i = g.items[k]
           if (layerExcluded(snap, snap.layerIds[i], hidden)) continue
+          if (layerFilter !== null && snap.layerIds[i] !== layerFilter) continue
           const px = snap.xs[i]
           const py = snap.ys[i]
           const perp = axis === 'h' ? Math.abs(py - axisVal) : Math.abs(px - axisVal)
           if (perp > perpTol + 1e-9) continue
           const kk = snap.kinds[i]
+          if (endpointOnly && kk !== K_END) continue
           // 축 위의 포인트: 중간점·끝점·중심 모두
-          consider(axis === 'h' ? px : axisVal, axis === 'h' ? axisVal : py, kindOf(kk), kk === K_END ? 1 : kk === K_MID ? 2 : 3)
+          consider(axis === 'h' ? px : axisVal, axis === 'h' ? axisVal : py, kindOf(kk), kk === K_END ? 1 : kk === K_MID ? 2 : 3, snap.layerIds[i])
         }
       }
     }
   }
   // (2) 축과 선분의 교차 좌표 (⊗)
   const sg = snap.segGrid
-  if (sg.cols > 0 && snap.segLayer.length > 0) {
+  if (!endpointOnly && sg.cols > 0 && snap.segLayer.length > 0) {
     const cx0 = cellOf(box[0], sg.minX, sg.cell, sg.cols)
     const cx1 = cellOf(box[2], sg.minX, sg.cell, sg.cols)
     const cy0 = cellOf(box[1], sg.minY, sg.cell, sg.rows)
@@ -703,6 +754,7 @@ export function findAxisSnap(
         for (let k = sg.offsets[cell]; k < sg.offsets[cell + 1]; k++) {
           const i = sg.items[k]
           if (layerExcluded(snap, snap.segLayer[i], hidden)) continue
+          if (layerFilter !== null && snap.segLayer[i] !== layerFilter) continue
           const x1 = snap.segX1[i]
           const y1 = snap.segY1[i]
           const x2 = snap.segX2[i]
@@ -714,7 +766,7 @@ export function findAxisSnap(
             if (f1 * f2 > 0) continue
             const t = f1 / (f1 - f2)
             if (t < -1e-9 || t > 1 + 1e-9) continue
-            consider(x1 + t * (x2 - x1), axisVal, 'intersection', 0)
+            consider(x1 + t * (x2 - x1), axisVal, 'intersection', 0, snap.segLayer[i])
           } else {
             const f1 = x1 - axisVal
             const f2 = x2 - axisVal
@@ -722,40 +774,43 @@ export function findAxisSnap(
             if (f1 * f2 > 0) continue
             const t = f1 / (f1 - f2)
             if (t < -1e-9 || t > 1 + 1e-9) continue
-            consider(axisVal, y1 + t * (y2 - y1), 'intersection', 0)
+            consider(axisVal, y1 + t * (y2 - y1), 'intersection', 0, snap.segLayer[i])
           }
         }
       }
     }
   }
-  for (let k = 0; k < snap.segBig.length; k++) {
-    const i = snap.segBig[k]
-    if (layerExcluded(snap, snap.segLayer[i], hidden)) continue
-    const x1 = snap.segX1[i]
-    const y1 = snap.segY1[i]
-    const x2 = snap.segX2[i]
-    const y2 = snap.segY2[i]
-    if (axis === 'h') {
-      const f1 = y1 - axisVal
-      const f2 = y2 - axisVal
-      if (f1 === 0 && f2 === 0) continue
-      if (f1 * f2 > 0) continue
-      const t = f1 / (f1 - f2)
-      if (t < -1e-9 || t > 1 + 1e-9) continue
-      consider(x1 + t * (x2 - x1), axisVal, 'intersection', 0)
-    } else {
-      const f1 = x1 - axisVal
-      const f2 = x2 - axisVal
-      if (f1 === 0 && f2 === 0) continue
-      if (f1 * f2 > 0) continue
-      const t = f1 / (f1 - f2)
-      if (t < -1e-9 || t > 1 + 1e-9) continue
-      consider(axisVal, y1 + t * (y2 - y1), 'intersection', 0)
+  if (!endpointOnly) {
+    for (let k = 0; k < snap.segBig.length; k++) {
+      const i = snap.segBig[k]
+      if (layerExcluded(snap, snap.segLayer[i], hidden)) continue
+      if (layerFilter !== null && snap.segLayer[i] !== layerFilter) continue
+      const x1 = snap.segX1[i]
+      const y1 = snap.segY1[i]
+      const x2 = snap.segX2[i]
+      const y2 = snap.segY2[i]
+      if (axis === 'h') {
+        const f1 = y1 - axisVal
+        const f2 = y2 - axisVal
+        if (f1 === 0 && f2 === 0) continue
+        if (f1 * f2 > 0) continue
+        const t = f1 / (f1 - f2)
+        if (t < -1e-9 || t > 1 + 1e-9) continue
+        consider(x1 + t * (x2 - x1), axisVal, 'intersection', 0, snap.segLayer[i])
+      } else {
+        const f1 = x1 - axisVal
+        const f2 = x2 - axisVal
+        if (f1 === 0 && f2 === 0) continue
+        if (f1 * f2 > 0) continue
+        const t = f1 / (f1 - f2)
+        if (t < -1e-9 || t > 1 + 1e-9) continue
+        consider(axisVal, y1 + t * (y2 - y1), 'intersection', 0, snap.segLayer[i])
+      }
     }
   }
   // (3) 축과 원/호의 교차 좌표 (⊗)
   const ag = snap.arcGrid
-  if (ag.cols > 0 && snap.arcLayer.length > 0) {
+  if (!endpointOnly && ag.cols > 0 && snap.arcLayer.length > 0) {
     const cx0 = cellOf(box[0], ag.minX, ag.cell, ag.cols)
     const cx1 = cellOf(box[2], ag.minX, ag.cell, ag.cols)
     const cy0 = cellOf(box[1], ag.minY, ag.cell, ag.rows)
@@ -766,15 +821,19 @@ export function findAxisSnap(
         for (let k = ag.offsets[cell]; k < ag.offsets[cell + 1]; k++) {
           const i = ag.items[k]
           if (layerExcluded(snap, snap.arcLayer[i], hidden)) continue
+          if (layerFilter !== null && snap.arcLayer[i] !== layerFilter) continue
           checkAxisArc(snap, i, axis, axisVal, consider)
         }
       }
     }
   }
-  for (let k = 0; k < snap.arcBig.length; k++) {
-    const i = snap.arcBig[k]
-    if (layerExcluded(snap, snap.arcLayer[i], hidden)) continue
-    checkAxisArc(snap, i, axis, axisVal, consider)
+  if (!endpointOnly) {
+    for (let k = 0; k < snap.arcBig.length; k++) {
+      const i = snap.arcBig[k]
+      if (layerExcluded(snap, snap.arcLayer[i], hidden)) continue
+      if (layerFilter !== null && snap.arcLayer[i] !== layerFilter) continue
+      checkAxisArc(snap, i, axis, axisVal, consider)
+    }
   }
   return best
 }
@@ -784,18 +843,19 @@ function checkAxisArc(
   i: number,
   axis: 'h' | 'v',
   axisVal: number,
-  consider: (x: number, y: number, kind: SnapHitKind, rank: number) => void
+  consider: (x: number, y: number, kind: SnapHitKind, rank: number, layerId?: number) => void
 ): void {
   const cx = snap.arcCx[i]
   const cy = snap.arcCy[i]
   const r = snap.arcR[i]
+  const layerId = snap.arcLayer[i]
   if (axis === 'h') {
     const dy = axisVal - cy
     const h2 = r * r - dy * dy
     if (h2 < 0) return
     const s = Math.sqrt(h2)
     for (const x of s === 0 ? [cx] : [cx - s, cx + s]) {
-      if (angleOnArc(Math.atan2(axisVal - cy, x - cx), snap.arcA0[i], snap.arcA1[i])) consider(x, axisVal, 'intersection', 0)
+      if (angleOnArc(Math.atan2(axisVal - cy, x - cx), snap.arcA0[i], snap.arcA1[i])) consider(x, axisVal, 'intersection', 0, layerId)
     }
   } else {
     const dx = axisVal - cx
@@ -803,7 +863,7 @@ function checkAxisArc(
     if (h2 < 0) return
     const s = Math.sqrt(h2)
     for (const y of s === 0 ? [cy] : [cy - s, cy + s]) {
-      if (angleOnArc(Math.atan2(y - cy, axisVal - cx), snap.arcA0[i], snap.arcA1[i])) consider(axisVal, y, 'intersection', 0)
+      if (angleOnArc(Math.atan2(y - cy, axisVal - cx), snap.arcA0[i], snap.arcA1[i])) consider(axisVal, y, 'intersection', 0, layerId)
     }
   }
 }
@@ -821,15 +881,21 @@ export function resolveMeasurePoint(
   y: number,
   tol: number,
   orthoOn: boolean,
-  radiusPx: number = SNAP_RADIUS_PX
+  radiusPx: number = SNAP_RADIUS_PX,
+  opts?: MeasureSnapOptions
 ): OrthoSnapResult {
-  const hit = snap ? findNearestSnap(snap, hidden, x, y, tol) : null
+  const endpointOnly = !!opts?.endpointOnly
+  const layerFilter = opts?.sameLayerId ?? null
+  const hit = snap ? findNearestSnap(snap, hidden, x, y, tol, { endpointOnly, layerFilter }) : null
   // v2.8: 끝점/교차점/중점/중심이 없으면 수직발(PERP) → 최근접점(NEAR) 보조 스냅
   // v2.12: 보조 스냅(PERP/NEAR)은 주 스냅보다 좁은 반경(tol * 0.6) — 빈 공간 근처 선에 억지로 끌리지 않고
   //        주 스냅 반경 밖(16px+ 허공 등)은 자연스럽게 자유점(free)으로 찍힌다
-  const aux = !hit && snap ? findAuxSnap(snap, hidden, x, y, tol * AUX_SNAP_RADIUS_SCALE, p1) : null
+  // v1.0.2: 끝점만 모드에서는 보조 스냅(수직·최근접) 제외 · 같은 레이어 필터는 보조 스냅에도 적용
+  const aux = !hit && !endpointOnly && snap ? findAuxSnap(snap, hidden, x, y, tol * AUX_SNAP_RADIUS_SCALE, p1, { layerFilter }) : null
   const eff = hit ?? aux
-  const base: OrthoSnapResult = eff ? { x: eff.x, y: eff.y, kind: eff.kind, orthoLocked: false, axis: null } : { x, y, kind: 'free', orthoLocked: false, axis: null }
+  const base: OrthoSnapResult = eff
+    ? { x: eff.x, y: eff.y, kind: eff.kind, orthoLocked: false, axis: null, layerId: eff.layerId ?? null }
+    : { x, y, kind: 'free', orthoLocked: false, axis: null, layerId: null }
   if (!p1 || !orthoOn) return base
   const dx = x - p1.x
   const dy = y - p1.y
@@ -849,9 +915,9 @@ export function resolveMeasurePoint(
   if (bestDiff > ORTHO_TOLERANCE_DEG + 1e-9) return base
   const projX = bestAxis === 'h' ? x : p1.x
   const projY = bestAxis === 'h' ? p1.y : y
-  const axisHit = snap ? findAxisSnap(snap, hidden, p1, bestAxis, projX, projY, tol, radiusPx) : null
-  if (axisHit) return { x: axisHit.x, y: axisHit.y, kind: axisHit.kind, orthoLocked: true, axis: bestAxis }
-  return { x: projX, y: projY, kind: 'free', orthoLocked: true, axis: bestAxis }
+  const axisHit = snap ? findAxisSnap(snap, hidden, p1, bestAxis, projX, projY, tol, radiusPx, { endpointOnly, layerFilter }) : null
+  if (axisHit) return { x: axisHit.x, y: axisHit.y, kind: axisHit.kind, orthoLocked: true, axis: bestAxis, layerId: axisHit.layerId ?? null }
+  return { x: projX, y: projY, kind: 'free', orthoLocked: true, axis: bestAxis, layerId: null }
 }
 
 // ---------------------------------------------------------------------------
@@ -879,4 +945,249 @@ export function measureMetrics(a: Point2, b: Point2): MeasureMetrics {
 
 export function formatAngle(deg: number): string {
   return `${deg.toFixed(1)}°`
+}
+
+// ---------------------------------------------------------------------------
+// v1.0.2 원터치 측정 — 탭한 단일 선분·호·원 선택
+// ---------------------------------------------------------------------------
+
+export type PickKind = 'segment' | 'arc' | 'circle'
+
+/** 원터치로 탭한 단일 엔티티의 기하·측정값 (도면 단위) */
+export interface EntityPick {
+  kind: PickKind
+  layerId: number
+  layerName: string
+  /** 탭 지점에서 엔티티까지의 최단 거리(도면 단위) */
+  dist: number
+  /** 실제 길이 — 선분 길이 · 호 길이 · 원 둘레 */
+  length: number
+  /** 0~360° (선분·호 현 방향) */
+  angle: number
+  dx: number
+  dy: number
+  /** 대표 두 점 — 선분: 양 끝점(진행 방향 정규화), 호: 시작·끝점, 원: 중심과 +X 반지름 끝점 */
+  p1: Point2
+  p2: Point2
+  /** 호/원 전용 */
+  cx?: number
+  cy?: number
+  radius?: number
+  /** 호 시작·끝 각도(rad, CCW, a1 = a0 + span) */
+  a0?: number
+  a1?: number
+  /** 호 중심각(도) — 원은 360 */
+  sweepDeg?: number
+}
+
+function normDeg(deg: number): number {
+  let a = deg % 360
+  if (a < 0) a += 360
+  if (a >= 360) a -= 360
+  return a
+}
+
+/** 점 → 선분 최소 거리 제곱 */
+function pointSegDist2(px: number, py: number, x1: number, y1: number, x2: number, y2: number): number {
+  const vx = x2 - x1
+  const vy = y2 - y1
+  const L2 = vx * vx + vy * vy
+  let t = L2 > 1e-18 ? ((px - x1) * vx + (py - y1) * vy) / L2 : 0
+  if (t < 0) t = 0
+  else if (t > 1) t = 1
+  const dx = x1 + t * vx - px
+  const dy = y1 + t * vy - py
+  return dx * dx + dy * dy
+}
+
+/** 점 → 호/원 최단 거리 제곱 */
+function pointArcDist2(px: number, py: number, cx: number, cy: number, r: number, a0: number, a1: number): number {
+  const dx = px - cx
+  const dy = py - cy
+  const ang = Math.atan2(dy, dx)
+  if (angleOnArc(ang, a0, a1)) {
+    const d = Math.abs(Math.hypot(dx, dy) - r)
+    return d * d
+  }
+  const d0x = px - (cx + r * Math.cos(a0))
+  const d0y = py - (cy + r * Math.sin(a0))
+  const d1x = px - (cx + r * Math.cos(a1))
+  const d1y = py - (cy + r * Math.sin(a1))
+  return Math.min(d0x * d0x + d0y * d0y, d1x * d1x + d1y * d1y)
+}
+
+/**
+ * v1.0.2 원터치 측정 — 탭 지점(x, y)에서 tol 반경 안의 가장 가까운 단일 선분·호·원을 고른다.
+ * - 폴리라인은 "탭한 그 선분 하나"만 고른다 (전체 폴리라인 합산 안 함)
+ * - 숨김 레이어(hiddenLayers)와 DXF OFF/동결 레이어는 제외
+ * - 선분은 진행 방향을 +X(수직이면 +Y) 쪽으로 정규화해 도면마다 같은 값이 나온다
+ * - 호/원: 호 길이(원은 둘레) · 반지름 · 중심각을 계산한다
+ * - tol 안에 아무것도 없으면 null
+ */
+export function findNearestSegment(
+  snap: SnapIndex | null,
+  hiddenLayers: Set<string>,
+  x: number,
+  y: number,
+  tol: number
+): EntityPick | null {
+  if (!snap || tol <= 0) return null
+  if (snap.segLayer.length === 0 && snap.arcLayer.length === 0) return null
+  const gathered = gatherNear(snap, hiddenLayers, x, y, tol)
+  const S = snap
+  const maxD2 = tol * tol
+  let bestD2 = maxD2 + 1e-12
+  let bestKind: 'seg' | 'arc' = 'seg'
+  let bestIdx = -1
+  let bestLen = Infinity
+
+  for (let k = 0; k < gathered.segs.length; k++) {
+    const i = gathered.segs[k]
+    const x1 = S.segX1[i]
+    const y1 = S.segY1[i]
+    const x2 = S.segX2[i]
+    const y2 = S.segY2[i]
+    const d2 = pointSegDist2(x, y, x1, y1, x2, y2)
+    if (d2 > maxD2 + 1e-12) continue
+    const len = Math.hypot(x2 - x1, y2 - y1)
+    if (d2 < bestD2 - 1e-12 || (Math.abs(d2 - bestD2) <= 1e-12 && len < bestLen - 1e-12)) {
+      bestD2 = d2
+      bestKind = 'seg'
+      bestIdx = i
+      bestLen = len
+    }
+  }
+  for (let k = 0; k < gathered.arcs.length; k++) {
+    const i = gathered.arcs[k]
+    const cx = S.arcCx[i]
+    const cy = S.arcCy[i]
+    const r = S.arcR[i]
+    const a0 = S.arcA0[i]
+    const a1 = S.arcA1[i]
+    const d2 = pointArcDist2(x, y, cx, cy, r, a0, a1)
+    if (d2 > maxD2 + 1e-12) continue
+    let span = a1 - a0
+    if (span <= 0) span += TWO_PI
+    if (span > TWO_PI) span = TWO_PI
+    const len = r * span
+    if (d2 < bestD2 - 1e-12 || (Math.abs(d2 - bestD2) <= 1e-12 && len < bestLen - 1e-12)) {
+      bestD2 = d2
+      bestKind = 'arc'
+      bestIdx = i
+      bestLen = len
+    }
+  }
+  if (bestIdx < 0) return null
+  const dist = Math.sqrt(Math.max(0, bestD2))
+
+  if (bestKind === 'seg') {
+    let x1 = S.segX1[bestIdx]
+    let y1 = S.segY1[bestIdx]
+    let x2 = S.segX2[bestIdx]
+    let y2 = S.segY2[bestIdx]
+    // 진행 방향 정규화: +X 쪽(수직이면 +Y 쪽)이 두 번째 끝점
+    if (x2 < x1 || (x2 === x1 && y2 < y1)) {
+      const tx = x1
+      const ty = y1
+      x1 = x2
+      y1 = y2
+      x2 = tx
+      y2 = ty
+    }
+    const dx = x2 - x1
+    const dy = y2 - y1
+    const layerId = S.segLayer[bestIdx]
+    return {
+      kind: 'segment',
+      layerId,
+      layerName: S.layerNames[layerId] ?? '',
+      dist,
+      length: Math.hypot(dx, dy),
+      angle: normDeg((Math.atan2(dy, dx) * 180) / Math.PI),
+      dx,
+      dy,
+      p1: { x: x1, y: y1 },
+      p2: { x: x2, y: y2 },
+    }
+  }
+
+  const cx = S.arcCx[bestIdx]
+  const cy = S.arcCy[bestIdx]
+  const r = S.arcR[bestIdx]
+  const a0 = S.arcA0[bestIdx]
+  let span = S.arcA1[bestIdx] - a0
+  if (span <= 0) span += TWO_PI
+  if (span > TWO_PI) span = TWO_PI
+  const layerId = S.arcLayer[bestIdx]
+  const isCircle = span >= TWO_PI - 1e-6
+  if (isCircle) {
+    return {
+      kind: 'circle',
+      layerId,
+      layerName: S.layerNames[layerId] ?? '',
+      dist,
+      length: TWO_PI * r,
+      angle: 0,
+      dx: 0,
+      dy: 0,
+      p1: { x: cx, y: cy },
+      p2: { x: cx + r, y: cy },
+      cx,
+      cy,
+      radius: r,
+      a0,
+      a1: a0 + TWO_PI,
+      sweepDeg: 360,
+    }
+  }
+  const sx = cx + r * Math.cos(a0)
+  const sy = cy + r * Math.sin(a0)
+  const a1 = a0 + span
+  const ex = cx + r * Math.cos(a1)
+  const ey = cy + r * Math.sin(a1)
+  const dx = ex - sx
+  const dy = ey - sy
+  return {
+    kind: 'arc',
+    layerId,
+    layerName: S.layerNames[layerId] ?? '',
+    dist,
+    length: r * span,
+    angle: normDeg((Math.atan2(dy, dx) * 180) / Math.PI),
+    dx,
+    dy,
+    p1: { x: sx, y: sy },
+    p2: { x: ex, y: ey },
+    cx,
+    cy,
+    radius: r,
+    a0,
+    a1,
+    sweepDeg: (span * 180) / Math.PI,
+  }
+}
+
+/** 원터치 선택 결과를 기존 Measurement 기록 형식으로 바꾼다 (MeasurePanel·ViewerStage 호환) */
+export function entityPickToMeasurement(pick: EntityPick): Measurement {
+  const endSnap = pick.kind === 'segment' || pick.kind === 'arc' ? 'end' : 'center'
+  const a: MeasurePoint = { x: pick.p1.x, y: pick.p1.y, snap: endSnap }
+  const b: MeasurePoint = { x: pick.p2.x, y: pick.p2.y, snap: endSnap }
+  return {
+    a,
+    b,
+    pick: {
+      kind: pick.kind,
+      length: pick.length,
+      angle: pick.angle,
+      dx: pick.dx,
+      dy: pick.dy,
+      radius: pick.radius,
+      diameter: pick.radius !== undefined ? pick.radius * 2 : undefined,
+      sweepDeg: pick.sweepDeg,
+      cx: pick.cx,
+      cy: pick.cy,
+      a0: pick.a0,
+      a1: pick.a1,
+    },
+  }
 }
