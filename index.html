@@ -1,26 +1,419 @@
 <!doctype html>
-<html lang="ko" data-theme="dark">
+<html lang="ko">
   <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>딱도면 — 광고 없는 오프라인 DWG/DXF 뷰어</title>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>딱도면 — CAD · DWG · DXF 뷰어 (Android)</title>
     <meta
       name="description"
-      content="딱도면 — DWG·DXF 도면을 앱 설치·로그인 없이 폰에서 바로 여는 무료 오프라인 웹 뷰어. 도면은 기기 밖으로 나가지 않습니다. 광고 없음."
+      content="딱도면 — 광고·가입 없이 오프라인으로 도면을 열고 원터치 측정으로 길이를 바로 재는 Android 도면 뷰어. Google Play 출시 준비 중."
     />
-    <meta name="theme-color" content="#0a0e14" />
-    <meta name="mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="apple-mobile-web-app-title" content="딱도면" />
-    <link rel="manifest" href="./manifest.webmanifest" />
+    <meta name="theme-color" content="#070b11" />
+    <meta name="color-scheme" content="dark" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="딱도면 — CAD · DWG · DXF 뷰어" />
+    <meta
+      property="og:description"
+      content="광고·가입 없이 오프라인으로 도면을 열고 원터치 측정으로 길이를 바로 재는 Android 도면 뷰어"
+    />
+    <meta property="og:url" content="https://ttakdev.github.io/ttakdomyeon/" />
+    <meta property="og:image" content="https://ttakdev.github.io/ttakdomyeon/icons/icon-512.png" />
     <link rel="icon" type="image/png" href="./icons/icon-192.png" />
     <link rel="apple-touch-icon" href="./icons/icon-192.png" />
-    <script type="module" crossorigin src="./assets/index-V5c_rh2_.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-KIFhV81r.css">
+    <style>
+      :root {
+        --bg: #070b11;
+        --panel: #0e1621;
+        --panel-2: #131d2b;
+        --line: #1e2c3e;
+        --text: #e8eef6;
+        --muted: #93a4b8;
+        --accent: #7dc4f5;
+        --accent-soft: rgba(125, 196, 245, 0.12);
+        --amber: #f5b93b;
+        --radius: 16px;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html {
+        -webkit-text-size-adjust: 100%;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        min-height: 100dvh;
+        background-color: var(--bg);
+        background-image:
+          linear-gradient(rgba(125, 196, 245, 0.045) 1px, transparent 1px),
+          linear-gradient(90deg, rgba(125, 196, 245, 0.045) 1px, transparent 1px),
+          radial-gradient(120% 60% at 50% 0%, rgba(125, 196, 245, 0.1), transparent 60%);
+        background-size:
+          28px 28px,
+          28px 28px,
+          100% 100%;
+        color: var(--text);
+        font-family:
+          "Pretendard", "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", "Segoe UI",
+          Roboto, "Helvetica Neue", Arial, sans-serif;
+        line-height: 1.55;
+        letter-spacing: -0.01em;
+        display: flex;
+        justify-content: center;
+        padding: calc(28px + env(safe-area-inset-top)) 16px
+          calc(24px + env(safe-area-inset-bottom));
+      }
+      main {
+        width: 100%;
+        max-width: 520px;
+        display: flex;
+        flex-direction: column;
+        gap: 20px;
+      }
+      .hero {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        text-align: center;
+        gap: 10px;
+        padding-top: 8px;
+      }
+      .app-icon {
+        width: 92px;
+        height: 92px;
+        border-radius: 24px;
+        display: block;
+        box-shadow:
+          0 0 0 1px rgba(125, 196, 245, 0.22),
+          0 14px 34px rgba(0, 0, 0, 0.55);
+      }
+      h1 {
+        margin: 4px 0 0;
+        font-size: 30px;
+        line-height: 1.2;
+        font-weight: 800;
+        letter-spacing: -0.02em;
+      }
+      .tagline {
+        margin: 0;
+        font-size: 13px;
+        font-weight: 600;
+        letter-spacing: 0.08em;
+        color: var(--accent);
+      }
+      .lead {
+        margin: 0;
+        text-align: center;
+        font-size: 16px;
+        line-height: 1.6;
+        color: #c9d5e3;
+        word-break: keep-all;
+      }
+      .lead strong {
+        color: var(--text);
+        font-weight: 700;
+      }
+      .status {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        padding: 16px;
+        border-radius: var(--radius);
+        background: linear-gradient(180deg, var(--panel-2), var(--panel));
+        border: 1px solid var(--line);
+      }
+      .play-mark {
+        flex: none;
+        width: 44px;
+        height: 44px;
+        border-radius: 12px;
+        background: rgba(125, 196, 245, 0.1);
+        border: 1px solid rgba(125, 196, 245, 0.25);
+        display: grid;
+        place-items: center;
+      }
+      .play-mark svg {
+        width: 22px;
+        height: 22px;
+        fill: var(--accent);
+      }
+      .status-text {
+        min-width: 0;
+      }
+      .status-title {
+        margin: 0;
+        font-size: 15px;
+        font-weight: 700;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px 8px;
+      }
+      .badge {
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.02em;
+        color: var(--amber);
+        background: rgba(245, 185, 59, 0.12);
+        border: 1px solid rgba(245, 185, 59, 0.32);
+        border-radius: 999px;
+        padding: 2px 8px;
+        line-height: 1.5;
+      }
+      .status-sub {
+        margin: 3px 0 0;
+        font-size: 13px;
+        color: var(--muted);
+      }
+      .features {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .features li {
+        display: flex;
+        gap: 14px;
+        align-items: flex-start;
+        padding: 15px 16px;
+        border-radius: var(--radius);
+        background: var(--panel);
+        border: 1px solid var(--line);
+      }
+      .feature-icon {
+        flex: none;
+        width: 36px;
+        height: 36px;
+        border-radius: 10px;
+        background: var(--accent-soft);
+        display: grid;
+        place-items: center;
+      }
+      .feature-icon svg {
+        width: 20px;
+        height: 20px;
+        stroke: var(--accent);
+        fill: none;
+        stroke-width: 1.8;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      .feature-body {
+        min-width: 0;
+      }
+      .feature-body h2 {
+        margin: 0;
+        font-size: 15px;
+        line-height: 1.4;
+        font-weight: 700;
+      }
+      .feature-body p {
+        margin: 4px 0 0;
+        font-size: 13.5px;
+        line-height: 1.55;
+        color: var(--muted);
+        word-break: keep-all;
+      }
+      .snap-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 5px;
+      }
+      .snap-row .ver {
+        margin-left: 2px;
+      }
+      .chip {
+        font-size: 11.5px;
+        font-weight: 600;
+        color: var(--text);
+        background: rgba(255, 255, 255, 0.06);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        border-radius: 999px;
+        padding: 1px 8px;
+        line-height: 1.6;
+        white-space: nowrap;
+      }
+      .ver {
+        font-size: 11.5px;
+        font-weight: 600;
+        color: var(--accent);
+        white-space: nowrap;
+      }
+      footer {
+        margin-top: 4px;
+        padding-top: 16px;
+        border-top: 1px solid var(--line);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 8px;
+        text-align: center;
+      }
+      .links {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        align-items: center;
+        gap: 4px 10px;
+        font-size: 13.5px;
+      }
+      .links a {
+        color: #b9cde0;
+        text-decoration: none;
+        padding: 6px 4px;
+        border-radius: 6px;
+      }
+      .links a:hover,
+      .links a:focus-visible {
+        color: var(--accent);
+        text-decoration: underline;
+        outline: none;
+      }
+      .dot {
+        color: #3d4f63;
+      }
+      .note {
+        margin: 0;
+        font-size: 12px;
+        color: #6f8196;
+        word-break: keep-all;
+      }
+      @media (min-width: 600px) {
+        body {
+          padding-top: 48px;
+        }
+        h1 {
+          font-size: 34px;
+        }
+      }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
-    <noscript>딱도면은 도면을 브라우저 안에서 그리는 뷰어라 JavaScript가 필요합니다.</noscript>
+    <main>
+      <header class="hero">
+        <img
+          class="app-icon"
+          src="./icons/icon-192.png"
+          srcset="./icons/icon-192.png 1x, ./icons/icon-512.png 2x"
+          width="92"
+          height="92"
+          alt="딱도면 앱 아이콘"
+        />
+        <h1>딱도면</h1>
+        <p class="tagline">CAD · DWG · DXF 뷰어</p>
+      </header>
+
+      <p class="lead">
+        광고·가입 없이 <strong>오프라인</strong>으로 도면을 열고,
+        <strong>원터치 측정</strong>으로 길이를 바로 재는 Android 도면 뷰어
+      </p>
+
+      <section class="status" aria-label="출시 상태">
+        <span class="play-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24">
+            <path d="M4.2 2.6 15.3 12 4.2 21.4c-.5-.2-.9-.7-.9-1.4V4c0-.7.4-1.2.9-1.4Zm12.6 8.1 2.9 2.6c.6.5.6 1.4 0 1.9l-2.9 2.6-2.6-3.5 2.6-3.6Zm-.9-.8L13.8 12l2.1 2.1 2.5-2.2-2.5-2Zm-13 11.6L14.1 13l2.2 2.9-11.6 5.9c-.7.3-1.3-.3-1.8-1.2Z" />
+          </svg>
+        </span>
+        <div class="status-text">
+          <p class="status-title">
+            Google Play 출시 준비 중
+            <span class="badge">Android · v1.0.2</span>
+          </p>
+          <p class="status-sub">비공개 테스트 진행 중 · 정식 출시 예정</p>
+        </div>
+      </section>
+
+      <section aria-label="핵심 기능">
+        <ul class="features">
+          <li>
+            <span class="feature-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24">
+                <path d="M12 3 4.5 6v5.4c0 4.4 3.1 8.4 7.5 9.6 4.4-1.2 7.5-5.2 7.5-9.6V6L12 3Z" />
+                <path d="m8.8 12.2 2.2 2.2 4.2-4.4" />
+              </svg>
+            </span>
+            <div class="feature-body">
+              <h2>오프라인 · 무광고 · 무가입</h2>
+              <p>도면이 기기 밖으로 나가지 않습니다. 회원가입 없이, 인터넷 없이 열립니다.</p>
+            </div>
+          </li>
+          <li>
+            <span class="feature-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24">
+                <rect x="3.2" y="4" width="7.6" height="16" rx="1.4" />
+                <rect x="13.2" y="4" width="7.6" height="16" rx="1.4" />
+                <path d="M5.6 8.2h2.8M5.6 11.4h2.8M15.6 8.2h2.8M15.6 11.4h2.8" />
+              </svg>
+            </span>
+            <div class="feature-body">
+              <h2>DWG / DXF 열기 · 2분할 비교 · 문자 검색</h2>
+              <p>도면 두 개를 나란히 놓고 비교하고, 문자를 검색해 해당 위치로 바로 이동합니다.</p>
+            </div>
+          </li>
+          <li>
+            <span class="feature-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24">
+                <path d="M3.5 16.5 16.5 3.5l4 4L7.5 20.5l-4-4Z" />
+                <path d="m7.2 12.8 1.6 1.6M10.2 9.8l1.6 1.6M13.2 6.8l1.6 1.6" />
+                <path d="M15.5 20.5h5" />
+              </svg>
+            </span>
+            <div class="feature-body">
+              <h2>원터치 측정 · 스냅 필터</h2>
+              <p>선을 한 번 탭하면 그 선분의 길이·각도를 바로 기록합니다.</p>
+              <p class="snap-row">
+                <span class="chip">끝점만</span>
+                <span class="chip">같은 레이어</span>
+                <span>스냅 필터 <span class="ver">v1.0.2</span></span>
+              </p>
+            </div>
+          </li>
+        </ul>
+      </section>
+
+      <footer>
+        <nav class="links" aria-label="안내 링크">
+          <a href="https://ttakdev.github.io/ttakdomyeon-privacy/" rel="noopener">개인정보처리방침</a>
+          <span class="dot" aria-hidden="true">·</span>
+          <a href="https://github.com/ttakdev/ttakdomyeon" rel="noopener">소스 코드 (GPL-3.0)</a>
+        </nav>
+        <p class="note">웹 뷰어는 운영을 마쳤습니다. Android 앱으로 찾아올 예정입니다.</p>
+      </footer>
+    </main>
+
+    <script>
+      // 이전 웹 뷰어 시절의 서비스워커와 캐시 정리 (딱도면 캐시만)
+      (function () {
+        try {
+          if ('serviceWorker' in navigator) {
+            navigator.serviceWorker
+              .getRegistrations()
+              .then(function (regs) {
+                regs.forEach(function (r) {
+                  r.unregister().catch(function () {});
+                });
+              })
+              .catch(function () {});
+          }
+          if ('caches' in window) {
+            caches
+              .keys()
+              .then(function (keys) {
+                keys
+                  .filter(function (k) {
+                    return k.indexOf('ttakdomyeon') === 0;
+                  })
+                  .forEach(function (k) {
+                    caches.delete(k).catch(function () {});
+                  });
+              })
+              .catch(function () {});
+          }
+        } catch (e) {}
+      })();
+    </script>
   </body>
 </html>
