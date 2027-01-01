@@ -955,7 +955,14 @@ DxfParser.prototype._parse = function(dxfString) {
         if (!forBlock) {
             curr = scanner.next()
         }
+        /* v1.0.3: entity parsing is the long stretch of a large DXF; report the scanner position
+         * now and then so the viewer can show a percentage instead of a frozen spinner.
+         */
+        var progressTick = 0
         while (true) {
+            if (self.progressCbk && (progressTick++ & 255) === 0) {
+                self.progressCbk(scanner._pointer, scanner._data.length)
+            }
 
             if (curr.code === 0) {
                 if (curr.value === endingOnValue) {

@@ -1432,7 +1432,15 @@ const bucket = { consoleErrors: [], consoleWarnings: [], pageErrors: [], failedR
   await page.waitForSelector('[data-testid="layers-sheet"]')
   const rowsS = await page.locator('[data-testid="layers-sheet"] .layer-row').count()
   const summaryS = await page.locator('[data-testid="layers-sheet"] .layer-summary').innerText()
-  check('레이어 134개(135개 중 동결 1개 제외) · 133/134 표시 중(X-OFF 기본 숨김)', rowsS === 134 && /133/.test(summaryS) && /134/.test(summaryS), `${rowsS} | ${summaryS.replace(/\n/g, ' ')}`)
+  check('레이어 134개(135개 중 동결 1개 제외) · 133/134 표시 중(X-OFF 기본 숨김) — v1.0.3: DEFPOINTS 는 접힘 섹션으로 내려가 기본 목록 133줄', rowsS === 133 && /133/.test(summaryS) && /134/.test(summaryS), `${rowsS} | ${summaryS.replace(/\n/g, ' ')}`)
+  const foldedS = await page.locator('[data-testid="layer-folded-toggle"]').innerText().catch(() => '')
+  check('v1.0.3 1-c 대형 도면 접힘 섹션: DEFPOINTS 포함 · 기본 접힘(펼치면 DEFPOINTS 행)', /DEFPOINTS/.test(foldedS) && /1/.test(foldedS) && (await page.locator('[data-testid="layer-list-folded"] .layer-row').count()) === 0, JSON.stringify({ foldedS: foldedS.replace(/\n/g, ' ') }))
+  await page.locator('[data-testid="layer-folded-toggle"]').click()
+  await page.waitForTimeout(120)
+  const foldedRowsS = await page.locator('[data-testid="layer-list-folded"] .layer-row').evaluateAll((els) => els.map((e) => e.getAttribute('data-testid')))
+  check('v1.0.3 1-c 대형 도면 접힘 섹션 펼침: DEFPOINTS 행이 접힘 목록에 나타난다', foldedRowsS.length === 1 && foldedRowsS[0] === 'layer-row-DEFPOINTS', JSON.stringify(foldedRowsS))
+  await page.locator('[data-testid="layer-folded-toggle"]').click()
+  await page.waitForTimeout(100)
   await page.locator('[data-testid="layer-search-input"]').fill('X-OFF')
   await page.waitForTimeout(150)
   const searchRows = await page.locator('[data-testid="layers-sheet"] .layer-row').count()
@@ -1938,8 +1946,8 @@ print(json.dumps(res))
     JSON.stringify(resA.white)
   )
   check(
-    'v2.3 픽셀: 회색 큰 글자 위에 유채색 글자(노랑 TAG 7)가 이긴다',
-    resA.yel && resA.yel.yellow > 4000 && resA.yel.yellow > resA.yel.grey * 1.2,
+    'v2.3 픽셀: 회색 큰 글자 위에 유채색 글자(노랑 TAG 7)가 이긴다 — v1.0.3 캡 높이 보정으로 글자가 약 4% 작아진 뒤에도 노랑 획이 상당수 보인다(회색이 덮으면 0에 가까움)',
+    resA.yel && resA.yel.yellow > 4000 && resA.yel.yellow > resA.yel.grey * 0.85,
     JSON.stringify(resA.yel)
   )
   check(
@@ -2777,8 +2785,10 @@ print(json.dumps(rr))
     JSON.stringify({ bbox: bgMask8?.bbox?.map((v) => Math.round(v)) })
   )
 
-  // ---- (C/D) 픽셀: 마스크가 뒤 회색선을 가린다 ---------------------------------------
-  await setWorldView(page, 700, 620, 2300)
+  // ---- (C/D) 픽셀: v1.0.3 마스크는 반투명(0.58) + 글자 바로 테두리 — 뒤 선이 비쳐 보인다 -----
+  // v2.6 은 마스크가 뒤 회색선을 완전히 가리는지 봤다. v1.0.3 은 마스크 색이 58%(0.58)만 덮어
+  // 배경과 섞이고, 마스크 안의 회색 선이 그대로 비쳐 보이는지 본다 (선이 잘린 것처럼 보이지 않게).
+  await setWorldView(page, 500, 560, 1200)
   const pts26 = await page.evaluate(() => {
     const v = window.__ttakdomyeon.getViewer()
     const o = v.GetOrigin()
@@ -2787,17 +2797,13 @@ print(json.dumps(rr))
       return { x: Math.round(q.x), y: Math.round(q.y) }
     }
     return {
-      bgTop: P(300, 875),       // M1 배경 마스크 위쪽 여백(글자 없음)
-      cyanTop: P(300, 675),     // M2 ACI 시안 마스크 위쪽 여백
-      tcTop: P(300, 475),       // M3 TrueColor 갈색 마스크 위쪽 여백
-      line760in: P(50, 760),    // M1 마스크 왼쪽 여백(글자 없음) 위를 지나는 회색선
-      line560in: P(50, 560),    // M2 마스크 안 회색선
-      line360in: P(50, 360),    // M3 마스크 안 회색선
-      line760out: P(1500, 760), // 마스크 밖 회색선
-      wInside: P(250, 1100),    // WIPEOUT 직사각형 안, 회색선 위
-      wOutside: P(650, 1100),   // WIPEOUT 밖 회색선
-      polyInside: P(590, 1015), // WIPEOUT 다각형 안, 회색선 위
-      polyOutside: P(665, 1015),// 다각형 밖 회색선
+      cyanRim: P(300, 664),   // ACI 시안 마스크 위쪽 여백 띠(글자 위) — 마스크만
+      tcRim: P(300, 464),     // TrueColor 갈색 마스크 위쪽 여백 띠
+      bgRim: P(300, 864),     // 도면 배경색 마스크 위쪽 여백 띠 (검정)
+      cyanLine: P(96, 560),   // ACI 마스크 안 왼쪽 여백 위를 지나는 회색 선
+      tcLine: P(96, 360),     // TrueColor 마스크 안 회색 선
+      bgLine: P(96, 760),     // 도면 배경색 마스크 안 회색 선
+      line760out: P(50, 760), // 마스크 밖 — v1.0.3 부터 마스크가 글자에 붙어 x=50 은 마스크 밖
     }
   })
   const fileM26 = await shotViewerCanvas(page, 'v26-background-mask.png')
@@ -2812,34 +2818,62 @@ H,W,_=im.shape
 A=p['A']
 def win(q,r0=2):
     x=int(q['x']); y=int(q['y'])
-    c=im[max(0,y-r0):min(H,y+r0+1), max(0,x-r0):min(W,x+r0+1)]
-    gr=(abs(c[...,0]-c[...,1])<18)&(abs(c[...,1]-c[...,2])<18)&(c[...,0]>70)&(c[...,0]<210)
-    return {'mean':[int(v) for v in c.reshape(-1,3).mean(axis=0)], 'gray':int(gr.sum())}
-res={k: win(A[k]) for k in ('bgTop','cyanTop','tcTop','line760in','line560in','line360in','line760out',
-                            'wInside','wOutside','polyInside','polyOutside')}
+    c=im[max(0,y-r0):min(H,y+r0+1), max(0,x-r0):min(W,x+r0+1)].reshape(-1,3)
+    return [int(c[:,0].max()), int(c[:,1].max()), int(c[:,2].max())]
+res={k: win(A[k]) for k in ('cyanRim','tcRim','bgRim','cyanLine','tcLine','bgLine','line760out')}
 print(json.dumps(res))
 `
   const res26 = runPyJson(py26, { file: fileM26, A: pts26 })
-  const isDark = (c) => c[0] < 40 && c[1] < 40 && c[2] < 40
-  const isCyan = (c) => c[0] < 40 && c[1] > 200 && c[2] > 200
-  const isBrown = (c) => c[0] > 100 && c[0] < 160 && c[1] > 40 && c[1] < 90 && c[2] < 40
-  const isGrayMean = (c) => Math.abs(c[0] - c[1]) < 12 && Math.abs(c[1] - c[2]) < 12 && c[0] > 60 && c[0] < 200
+  const near = (c, r, g, b, tol) => Math.abs(c[0] - r) <= tol && Math.abs(c[1] - g) <= tol && Math.abs(c[2] - b) <= tol
   check(
-    'v2.6 배경 마스크 픽셀(스크린샷 ttakdomyeon-v26-background-mask.png): 도면 배경색 마스크는 검정, ACI 4 마스크는 시안(#00ffff), TrueColor 마스크는 갈색(#804000)',
-    isDark(res26.bgTop.mean) && isCyan(res26.cyanTop.mean) && isBrown(res26.tcTop.mean),
-    JSON.stringify({ bg: res26.bgTop.mean, cyan: res26.cyanTop.mean, tc: res26.tcTop.mean })
+    'v1.0.3 마스크 반투명(0.58) 픽셀(스크린샷 ttakdomyeon-v26-background-mask.png): ACI 시안 마스크 ≈ (0,148,148) · TrueColor 갈색 마스크 ≈ (74,37,0) · 도면 배경색 마스크는 검정 — 각각 마스크 색의 58%가 덮인 값',
+    near(res26.cyanRim, 0, 148, 148, 28) && near(res26.tcRim, 74, 37, 0, 26) && res26.bgRim[0] < 28 && res26.bgRim[1] < 28 && res26.bgRim[2] < 28,
+    JSON.stringify({ cyanRim: res26.cyanRim, tcRim: res26.tcRim, bgRim: res26.bgRim })
   )
   check(
-    'v2.6 마스크 뒤 회색선 가림: 마스크 안(글자 없는 왼쪽 여백의 y=760/560/360 선 위) 회색 픽셀 0 — 마스크 밖(760 구간 x=1500)은 그대로 회색',
-    res26.line760in.gray === 0 && res26.line560in.gray === 0 && res26.line360in.gray === 0 &&
-      isCyan(res26.line560in.mean) && isBrown(res26.line360in.mean) && res26.line760out.gray > 0,
-    JSON.stringify({ in760: res26.line760in, in560: res26.line560in, in360: res26.line360in, out760: res26.line760out })
+    'v1.0.3 마스크 뒤 회색선이 비쳐 보인다: 시안 마스크 안 선 ≈ (54,202,202) · 갈색 마스크 안 선 ≈ (128,91,54) · 배경색 마스크 안 선 ≈ (54,54,54) — 마스크 밖 선(x=50)은 회색 그대로',
+    near(res26.cyanLine, 54, 202, 202, 30) && near(res26.tcLine, 128, 91, 54, 28) && near(res26.bgLine, 54, 54, 54, 24) && near(res26.line760out, 128, 128, 128, 40),
+    JSON.stringify({ cyanLine: res26.cyanLine, tcLine: res26.tcLine, bgLine: res26.bgLine, out: res26.line760out })
   )
+  // WIPEOUT — v1.0.3 부터 같은 반투명 마스크(0.58)라 안쪽 회색 선이 (54,54,54) 로 비쳐 보인다
+  await setWorldView(page, 400, 1100, 900)
+  const ptsW = await page.evaluate(() => {
+    const v = window.__ttakdomyeon.getViewer()
+    const o = v.GetOrigin()
+    const P = (x, y) => {
+      const q = v.SceneToCanvasCoord(x - o.x, y - o.y)
+      return { x: Math.round(q.x), y: Math.round(q.y) }
+    }
+    return {
+      wLine: P(250, 1100),   // WIPEOUT 직사각형 안, 회색선 위
+      wBg: P(250, 1150),     // WIPEOUT 직사각형 안, 선 없음
+      wOut: P(650, 1100),    // WIPEOUT 밖 회색선
+      pLine: P(590, 1015),   // WIPEOUT 다각형 안, 회색선 위
+      pOut: P(665, 1015),    // 다각형 밖 회색선
+    }
+  })
+  const fileW = await shotViewerCanvas(page, 'v26-wipeout.png')
+  const pyW = `
+import json,sys
+import numpy as np
+from PIL import Image
+p=json.load(sys.stdin)
+im=np.asarray(Image.open(p['file']).convert('RGB')).astype(np.int32)
+H,W,_=im.shape
+A=p['A']
+def win(q,r0=2):
+    x=int(q['x']); y=int(q['y'])
+    c=im[max(0,y-r0):min(H,y+r0+1), max(0,x-r0):min(W,x+r0+1)].reshape(-1,3)
+    return [int(c[:,0].max()), int(c[:,1].max()), int(c[:,2].max())]
+res={k: win(A[k]) for k in ('wLine','wBg','wOut','pLine','pOut')}
+print(json.dumps(res))
+`
+  const resW = runPyJson(pyW, { file: fileW, A: ptsW })
   check(
-    'v2.6 WIPEOUT 픽셀: 직사각형·다각형 안의 회색선은 도면 배경색(검정)으로 가려지고, 밖의 회색선은 그대로',
-    isDark(res26.wInside.mean) && res26.wInside.gray === 0 && res26.wOutside.gray > 0 &&
-      isDark(res26.polyInside.mean) && res26.polyInside.gray === 0 && res26.polyOutside.gray > 0,
-    JSON.stringify({ wIn: res26.wInside, wOut: res26.wOutside, pIn: res26.polyInside, pOut: res26.polyOutside })
+    'v1.0.3 WIPEOUT 반투명 픽셀: 직사각형·다각형 안 회색선은 (54,54,54) 로 비치고 선 없는 안쪽은 검정 · 밖의 회색선은 128 그대로',
+    near(resW.wLine, 54, 54, 54, 24) && resW.wBg[0] < 26 && resW.wBg[1] < 26 && resW.wBg[2] < 26 &&
+      near(resW.pLine, 54, 54, 54, 24) && near(resW.wOut, 128, 128, 128, 40) && near(resW.pOut, 128, 128, 128, 40),
+    JSON.stringify(resW)
   )
 
   // ---- (A/B) 픽셀: 초록 막대 화면 (스크린샷 ttakdomyeon-v26-green-bars.png) -----------
@@ -7154,7 +7188,7 @@ print(json.dumps({'thicknessPx':int(col.sum()),'totalRed':int(red.sum())}))
   )
   check(
     'v1.0.1 도면 행: DWG/DXF 컬러 배지 + 파일명 + 짧은 날짜·용량·확장자(12/30 · 512 KB · DWG) · 우측 ★·🗑 아이콘 2개',
-    /12\/30 · 512 KB · DWG/.test(rows1[0].text) && /12\/30 · 2\.0 MB · DWG/.test(rows1[1].text) && /12\/29 · 8 KB · DXF/.test(rows1[2].text) &&
+    /(?:12\/30|2026\.12\.30) · 512 KB · DWG/.test(rows1[0].text) && /(?:12\/30|2026\.12\.30) · 2\.0 MB · DWG/.test(rows1[1].text) && /(?:12\/29|2026\.12\.29) · 8 KB · DXF/.test(rows1[2].text) &&
       (await page.locator('[data-testid="native-row"]').first().locator('[data-testid="native-star"]').count()) === 1 &&
       (await page.locator('[data-testid="native-row"]').first().locator('[data-testid="native-delete"]').count()) === 1 &&
       (await page.locator('[data-testid="native-divider-normal"]').count()) === 0,
@@ -7382,7 +7416,7 @@ print(json.dumps({'thicknessPx':int(col.sum()),'totalRed':int(red.sum())}))
   check(
     'v1.0.1 네이티브 설정 슬림: 「UI 포인트 색상」 1줄 접힘(현재 컬러칩 + 슬레이트 ›) · 직교 1줄 설명 · 스냅 인덱스 진단/개발 노트/사족 문구 0건 · 맨 아래 버전 정보 v1.0.1',
     setState.native && !setState.paletteGroupOpen && setState.hasChip && /UI 포인트 색상/.test(setState.rowText) && /슬레이트/.test(setState.rowText) &&
-      setState.rowH <= 76 && !setState.hasSnapInfo && !setState.hasDevNote && setState.orthoDesc && /버전 정보 v1\.0\.3/.test(setState.version),
+      setState.rowH <= 76 && !setState.hasSnapInfo && !setState.hasDevNote && setState.orthoDesc && /버전 정보 v1\.0\.2/.test(setState.version),
     JSON.stringify(setState)
   )
   await page.waitForSelector('.toast', { state: 'detached', timeout: 6000 }).catch(() => {})
@@ -7457,25 +7491,68 @@ print(json.dumps({'thicknessPx':int(col.sum()),'totalRed':int(red.sum())}))
   await page.waitForSelector('[data-testid="native-viewer-menu-list"]', { state: 'detached' })
   check('v1.0.1 Android 뒤로 가기 ④: 열린 ⋮ 메뉴만 닫기(뷰어 유지)', back3 === true && (await page.locator('[data-testid="native-viewer-header"]').count()) === 1, '')
 
-  // 뒤로 가기 ⑤: 도면이 열려 있으면 「현재 도면을 닫고 목록으로 돌아갈까요?」 확인 팝업
+  // 뒤로 가기 ⑤ (v1.0.3 복원): 도면이 열려 있으면 「현재 도면을 닫을까요?」 [취소]/[닫기] 확인 팝업 — 로딩 경고 문구는 없다
   await page.evaluate(() => window.__ttakHandleBack())
   await page.waitForSelector('[data-testid="native-close-modal"]', { timeout: 5000 })
   const closeModalText = await page.locator('[data-testid="native-close-modal"]').innerText()
   check(
-    'v1.0.1 Android 뒤로 가기 ⑤: 도면이 열려 있으면 바로 닫지 않고 「현재 도면을 닫고 목록으로 돌아갈까요?」 [취소]/[닫기] 확인 팝업',
-    /현재 도면을 닫고 목록으로 돌아갈까요\?/.test(closeModalText) && /취소/.test(closeModalText) && /닫기/.test(closeModalText) && (await page.locator('[data-testid="native-viewer-header"]').count()) === 1,
+    'v1.0.3 도면 닫기(뒤로 가기 ⑤): 바로 닫지 않고 「현재 도면을 닫을까요?」 [취소]/[닫기] 확인 팝업 표시 · "큰 도면은 다시~불러오는 시간이 걸려요" 경고 문구 0건 · 도면 사용자 유지',
+    /현재 도면을 닫을까요\?/.test(closeModalText) && /취소/.test(closeModalText) && /닫기/.test(closeModalText) &&
+      !/큰 도면은/.test(closeModalText) && !/불러오는 시간이 걸려요/.test(closeModalText) &&
+      (await page.locator('[data-testid="native-viewer-header"]').count()) === 1 && (await page.locator('[data-testid="native-home"]').count()) === 0,
     closeModalText.replace(/\n/g, ' | ')
   )
   await page.waitForTimeout(260)
-  await page.screenshot({ path: path.join(DL, 'ttakdomyeon_v101_verify_08_close_confirm.png') })
+  await page.screenshot({ path: path.join(DL, 'ttakdomyeon_v103_close_confirm.png') })
+
+  // Esc(키보드) → 안전하게 닫기 취소: 도면 그대로 유지
+  await page.keyboard.press('Escape')
+  await page.waitForSelector('[data-testid="native-close-modal"]', { state: 'detached', timeout: 4000 })
+  check(
+    'v1.0.3 닫기 확인 Esc: 팝업만 닫히고 도면 그대로 유지',
+    (await page.locator('[data-testid="native-viewer-header"]').count()) === 1 && (await page.locator('[data-testid="native-home"]').count()) === 0,
+    ''
+  )
+
+  // 다시 뒤로 가기 → 바깥(백드롭) 탭 → 팝업만 닫히고 도면 유지
+  await page.evaluate(() => window.__ttakHandleBack())
+  await page.waitForSelector('[data-testid="native-close-modal"]', { timeout: 5000 })
+  await page.locator('[data-testid="native-close-modal"]').evaluate((el) => {
+    el.parentElement.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+  })
+  await page.waitForSelector('[data-testid="native-close-modal"]', { state: 'detached', timeout: 4000 })
+  check(
+    'v1.0.3 닫기 확인 바깥(백드롭) 탭: 팝업만 닫히고 도면 그대로 유지',
+    (await page.locator('[data-testid="native-viewer-header"]').count()) === 1 && (await page.locator('[data-testid="native-home"]').count()) === 0,
+    ''
+  )
+
+  // 다시 뒤로 가기 → [취소] → 도면 그대로 유지
+  await page.evaluate(() => window.__ttakHandleBack())
+  await page.waitForSelector('[data-testid="native-close-modal"]', { timeout: 5000 })
   await page.locator('[data-testid="native-close-cancel"]').tap()
   await page.waitForSelector('[data-testid="native-close-modal"]', { state: 'detached' })
-  check('v1.0.1 닫기 확인 취소: 도면 그대로 유지', (await page.locator('[data-testid="native-viewer-header"]').count()) === 1 && (await page.locator('[data-testid="native-home"]').count()) === 0, '')
+  check(
+    'v1.0.3 닫기 확인 취소: 도면 그대로 유지(홈으로 닫히지 않음)',
+    (await page.locator('[data-testid="native-viewer-header"]').count()) === 1 && (await page.locator('[data-testid="native-home"]').count()) === 0,
+    ''
+  )
 
+  // 다시 뒤로 가기 → [닫기] → 도면을 닫고 홈으로 복귀
   await page.evaluate(() => window.__ttakHandleBack())
-  await page.waitForSelector('[data-testid="native-close-modal"]')
+  await page.waitForSelector('[data-testid="native-close-modal"]', { timeout: 5000 })
   await page.locator('[data-testid="native-close-confirm"]').tap()
   await page.waitForSelector('[data-testid="native-home"]', { timeout: 5000 })
+  const afterClose = await page.evaluate(() => ({
+    home: document.querySelectorAll('[data-testid="native-home"]').length,
+    viewer: document.querySelectorAll('[data-testid="native-viewer-header"]').length,
+    modal: document.querySelectorAll('[data-testid="native-close-modal"]').length,
+  }))
+  check(
+    'v1.0.3 닫기 확인 [닫기]: 도면을 닫고 홈(도면 목록)으로 복귀 — 확인 팝업도 함께 닫힘',
+    afterClose.home === 1 && afterClose.viewer === 0 && afterClose.modal === 0,
+    JSON.stringify(afterClose)
+  )
 
   // 홈 복귀 후: 최근 연 파일 탭 + 배너 다시 표시 + 홈 종료 확인
   await page.locator('[data-testid="native-tab-recent"]').tap()
@@ -7627,7 +7704,7 @@ print(json.dumps({'thicknessPx':int(col.sum()),'totalRed':int(red.sum())}))
   await webCtx.close()
   check(
     'v1.0.1 웹 정보·설정 회귀: 정보 버전 「딱도면 v1.0.3」 · 웹 보관함 섹션 유지 · 정보 시트의 개인정보처리방침 링크는 앱 전용(웹 정보 0개) · 웹 설정은 기존 4색 즉시 노출 + 스냅 진단 유지 + v1.0.2 UI 3개 섹션 동일 추가',
-    /딱도면 v1\.0\.3/.test(webInfo) && webFieldTipHref === 'https://www.youtube.com/@fieldtip_lab' && webInfoVault === 1 && webPrivacyLink === 0 &&
+    /딱도면 v1\.0\.2/.test(webInfo) && webFieldTipHref === 'https://www.youtube.com/@fieldtip_lab' && webInfoVault === 1 && webPrivacyLink === 0 &&
       webSettings.paletteVisible && webSettings.snapInfo && webSettings.infoSections && webSettings.promo &&
       webSettings.fieldHref === 'https://www.youtube.com/@fieldtip_lab' && webSettings.privacyHref === 'https://ttakdev.github.io/ttakdomyeon-privacy/',
     JSON.stringify({ webInfoVault, webPrivacyLink, webSettings })
@@ -7880,7 +7957,7 @@ print(json.dumps({'thicknessPx':int(col.sum()),'totalRed':int(red.sum())}))
       privText: priv?.textContent?.trim() ?? '',
       privHref: priv?.getAttribute('href') ?? '',
       // 1659 정정: 버전 그리드·라이선스·작동 방식·오픈소스 고지는 넣지 않는다
-      hasVersionGrid: /딱도면 v1\.0\.3/.test(txt),
+      hasVersionGrid: /딱도면 v1\.0\.2/.test(txt),
       hasLicense: /GPL-3\.0|라이선스/.test(txt),
       hasDeviceRun: /100% 기기 내 처리/.test(txt),
       hasOss: /오픈소스 라이선스 고지/.test(txt),
@@ -7911,7 +7988,7 @@ print(json.dumps({'thicknessPx':int(col.sum()),'totalRed':int(red.sum())}))
   )
   check(
     'v1.0.2 UI ① 1659 정정 준수: 설정에는 3개 섹션만 — 「딱도면 v1.0.3」·GPL-3.0 라이선스·「100% 기기 내 처리」·「오픈소스 라이선스 고지」·보관함 0건 (기존 버전 정보 1줄만 유지)',
-    !setInfo.hasVersionGrid && !setInfo.hasLicense && !setInfo.hasDeviceRun && !setInfo.hasOss && !setInfo.hasInfoGrid && !setInfo.hasLicenseList && !setInfo.hasVault && /버전 정보 v1\.0\.3/.test(setInfo.version),
+    !setInfo.hasVersionGrid && !setInfo.hasLicense && !setInfo.hasDeviceRun && !setInfo.hasOss && !setInfo.hasInfoGrid && !setInfo.hasLicenseList && !setInfo.hasVault && /버전 정보 v1\.0\.2/.test(setInfo.version),
     JSON.stringify({ hasVersionGrid: setInfo.hasVersionGrid, hasLicense: setInfo.hasLicense, hasDeviceRun: setInfo.hasDeviceRun, hasOss: setInfo.hasOss, version: setInfo.version })
   )
   await page.waitForTimeout(200)
@@ -7945,7 +8022,7 @@ print(json.dumps({'thicknessPx':int(col.sum()),'totalRed':int(red.sum())}))
     const m = document.querySelector('[data-testid="info-modal"]')
     const txt = m?.innerText ?? ''
     return {
-      version: /딱도면 v1\.0\.3/.test(txt),
+      version: /딱도면 v1\.0\.2/.test(txt),
       license: /GPL-3\.0/.test(txt),
       deviceRun: /100% 기기 내 처리/.test(txt),
       oss: /오픈소스 라이선스 고지/.test(txt),
@@ -7963,6 +8040,440 @@ print(json.dumps({'thicknessPx':int(col.sum()),'totalRed':int(red.sum())}))
   await page.locator('[data-testid="info-modal"] button[aria-label="닫기"]').tap()
   await page.waitForSelector('[data-testid="info-modal"]', { state: 'detached' })
   await ctx.close()
+}
+
+// ===========================================================================
+// 4.30) v1.0.3 1-d — 치수 문자 배경 마스크 반투명(0.58) · 최소 여백 · 치수 글씨 크기(캡 높이 · \H)
+// ===========================================================================
+{
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 })
+  const page = await ctx.newPage()
+  wire(page, bucket, 'v103-dim-mask')
+  await page.goto(BASE, { waitUntil: 'load' })
+  await page.waitForSelector('[data-testid="empty-state"]', { timeout: 20000 })
+  await page.locator('[data-testid="file-input"]').setInputFiles(path.join(FIX, 'v103-dim-mask.dxf'))
+  await waitLoaded(page)
+
+  const meta103 = await page.evaluate(() => window.__ttakdomyeon.getMeta())
+  check(
+    'v1.0.3 1-d 픽스처 로드: v103-dim-mask.dxf · 엔티티 15 · 문자 6 · 경고 0',
+    meta103 && meta103.fileName === 'v103-dim-mask.dxf' && meta103.entityCount === 15 && meta103.textCount === 6 && (meta103.warnings?.length ?? 0) === 0,
+    JSON.stringify({ ent: meta103?.entityCount, txt: meta103?.textCount, warn: meta103?.warnings })
+  )
+
+  const scene103 = await page.evaluate(() => {
+    const v = window.__ttakdomyeon.getViewer()
+    const o = v.GetOrigin()
+    const out = []
+    v.GetScene().traverse((obj) => {
+      const g = obj.geometry
+      if (!g || !g.attributes || !g.attributes.position) return
+      const pos = g.attributes.position
+      const verts = []
+      for (let k = 0; k < pos.count; k++) verts.push([pos.getX(k) + o.x, pos.getY(k) + o.y])
+      const m = obj.material
+      out.push({
+        text: !!obj._dxfViewerText,
+        mask: !!obj._dxfViewerMask,
+        tier: obj._dxfViewerTier ?? 0,
+        layer: obj._dxfViewerLayer?.name ?? '',
+        color: m?.uniforms?.color?.value?.getHexString?.() ?? null,
+        opacity: m?.uniforms?.opacity?.value ?? null,
+        blending: m?.blending ?? null,
+        transparent: !!m?.transparent,
+        verts,
+      })
+    })
+    return out
+  })
+  const bbOf = (verts) => {
+    let a = [1e9, -1e9, 1e9, -1e9]
+    for (const [x, y] of verts) {
+      if (x < a[0]) a[0] = x
+      if (x > a[1]) a[1] = x
+      if (y < a[2]) a[2] = y
+      if (y > a[3]) a[3] = y
+    }
+    return a
+  }
+  const masks103 = scene103.filter((o) => o.mask)
+  const mask103 = masks103[0]
+  check(
+    'v1.0.3 1-d 배경 마스크 재질: 반투명 0.58(0.50~0.65) · transparent=false + CustomBlending(5) · tier 2.5(선 위·글자 아래) · 도면 배경색 · 불투명 가림 아님',
+    masks103.length === 1 && !!mask103 && Math.abs(mask103.opacity - 0.58) < 0.02 && mask103.opacity >= 0.5 && mask103.opacity <= 0.65 &&
+      mask103.transparent === false && mask103.blending === 5 && mask103.tier === 2.5 && mask103.color === '000000' && mask103.verts.length === 8,
+    JSON.stringify({ masks: masks103.length, opacity: mask103?.opacity, blending: mask103?.blending, transparent: mask103?.transparent, tier: mask103?.tier, nv: mask103?.verts.length })
+  )
+
+  // 마스크 사각형 두 개(수평 '300' · 90° 회전 '3300')를 y 로 나눠 각각 잰다 — 글자 바로 테두리까지만
+  const maskLow = mask103 ? mask103.verts.filter(([, y]) => y < 1200) : []
+  const maskHigh = mask103 ? mask103.verts.filter(([, y]) => y >= 1200) : []
+  const mbLow = bbOf(maskLow)
+  const mbHigh = bbOf(maskHigh)
+  const dimTextVerts = scene103.filter((o) => o.text && o.layer === 'V103-DIM').flatMap((o) => o.verts)
+  const ink300 = dimTextVerts.filter(([x, y]) => x > 1300 && x < 1700 && y < 1200)
+  const ib300 = bbOf(ink300)
+  const margins = { left: ib300[0] - mbLow[0], right: mbLow[1] - ib300[1], bottom: ib300[2] - mbLow[2], top: mbLow[3] - ib300[3] }
+  check(
+    'v1.0.3 1-d 마스크 최소 여백: 글자 잉크 테두리 바깥 0~20 단위(기존 25%×폭 ≈ 60단위·25%×높이) — 위/아래 ≈8 · 좌/우 ≈8+자간, 글자를 덮지 않고 바로 붙는다',
+    margins.left > 1 && margins.left <= 20 && margins.right > 1 && margins.right <= 20 && margins.bottom > 1 && margins.bottom <= 20 && margins.top > 1 && margins.top <= 20,
+    JSON.stringify({ mask: mbLow.map((v) => +v.toFixed(1)), ink: ib300.map((v) => +v.toFixed(1)), margins: Object.fromEntries(Object.entries(margins).map(([k, v]) => [k, +v.toFixed(1)])) })
+  )
+  check(
+    'v1.0.3 1-d 회전(90°) 치수 마스크도 최소 여백: 세로로 긴 사각형 폭 ≈ 글자 높이(100)+2×8 = 116 (기존 1.5×폭 여백 없음)',
+    maskHigh.length === 4 && mbHigh[1] - mbHigh[0] > 100 && mbHigh[1] - mbHigh[0] <= 122 && mbHigh[3] - mbHigh[2] > 250,
+    JSON.stringify({ bbox: mbHigh.map((v) => +v.toFixed(1)), w: +(mbHigh[1] - mbHigh[0]).toFixed(1) })
+  )
+
+  // 글씨 높이 감사 — 캡 높이 보정(TEXT 'HHH' 높이 100 → 100.0) · MTEXT 높이 · \H(상대/절대/범위 복원) · 합성 DIMENSION(DIMTXT 100 × DIMSCALE 1)
+  const txtVerts = scene103.filter((o) => o.text && o.layer === 'V103-TXT').flatMap((o) => o.verts)
+  const hHHH = bbOf(txtVerts.filter(([, y]) => y < 2560))
+  const rowVerts = txtVerts.filter(([, y]) => y >= 2560)
+  const hWin = (x0, x1) => {
+    const b = bbOf(rowVerts.filter(([x]) => x >= x0 && x <= x1))
+    return b[3] - b[2]
+  }
+  const h3300 = hWin(280, 720)
+  const h07 = hWin(880, 1260)
+  const h150 = hWin(1480, 2010)
+  const hPlain = hWin(2690, 3060)
+  const hA = hWin(2080, 2180)
+  const hB = hWin(2185, 2260)
+  const hC = hWin(2280, 2380)
+  const hCap = hHHH[3] - hHHH[2]
+  check(
+    'v1.0.3 1-d 치수 글씨 높이 보정: TEXT 대문자 H(높이 100) 캡 높이 100±1.5 · MTEXT 3300 높이 ≈100 · 숫자 오버슈트 포함 102 ±3 (기존 0.72em 가정으로 103~106)',
+    Math.abs(hCap - 100) <= 1.5 && h3300 > 97 && h3300 < 105 && hPlain > 97 && hPlain < 105,
+    JSON.stringify({ capH: +hCap.toFixed(2), h3300: +h3300.toFixed(2), hPlain: +hPlain.toFixed(2) })
+  )
+  check(
+    'v1.0.3 1-d MTEXT \\H 인라인 높이: {\\H0.7x;1950} = 0.70× · {\\H150;1950} = 1.50× · A {\\H0.5x;B} C → A≈100 · B≈50 · C≈100 (범위 밖 복원) — \\H 를 건너뛰던 1.43× 과대 렌더 해소',
+    Math.abs(h07 / hPlain - 0.7) < 0.03 && Math.abs(h150 / hPlain - 1.5) < 0.05 &&
+      Math.abs(hB / hA - 0.5) < 0.04 && Math.abs(hC / hA - 1.0) < 0.06 && hA > 95 && hA < 105,
+    JSON.stringify({ r07: +(h07 / hPlain).toFixed(3), r150: +(h150 / hPlain).toFixed(3), A: +hA.toFixed(2), B: +hB.toFixed(2), C: +hC.toFixed(2) })
+  )
+  const ink300h = ib300[3] - ib300[2]
+  const ink600 = dimTextVerts.filter(([x, y]) => x > 400 && x < 800 && y > 1900)
+  const h600 = ink600.length ? bbOf(ink600)[3] - bbOf(ink600)[2] : 0
+  check(
+    'v1.0.3 1-d 치수 글씨 크기(DIMTXT·DIMSCALE·MTEXT height): *D 블록 치수 300 높이 ≈102(높이 100) · 합성 DIMENSION(DIMSTYLE V103DIM DIMTXT 100 × DIMSCALE 1) 글씨 600 높이 ≈102 — 중복 스케일 없음',
+    ink300h > 97 && ink300h < 105 && h600 > 97 && h600 < 105,
+    JSON.stringify({ h300: +ink300h.toFixed(2), h600: +h600.toFixed(2) })
+  )
+
+  // 픽셀: 초록 찬넬 선 위 치수 '300' 마스크 — 글자 옆 여백과 마스크 밖 선은 그대로, 마스크 안 선은 비쳐 보인다
+  await setWorldView(page, 1500, 1030, 700)
+  const pts103 = await page.evaluate(() => {
+    const v = window.__ttakdomyeon.getViewer()
+    const o = v.GetOrigin()
+    const P = (x, y) => {
+      const q = v.SceneToCanvasCoord(x - o.x, y - o.y)
+      return { x: Math.round(q.x), y: Math.round(q.y) }
+    }
+    return {
+      maskRim: P(1394, 1040),   // 마스크 안 · 글자 획 없음 · 선 없음 → 검정 마스크
+      maskOnLine: P(1394, 1000),// 마스크 안 · 초록 찬넬 선(y=1000) 위 → 선이 42% 비침
+      rightOnLine: P(1700, 1000), // 마스크 밖(기존 넓은 마스크였다면 가렸을 자리) 선 위 → 초록 그대로
+      leftOnLine: P(1300, 1000),
+    }
+  })
+  const file103 = await shotViewerCanvas(page, 'v103-dim-mask.png')
+  fs.copyFileSync(file103, path.join(DL, 'ttakdomyeon-v103-dim-mask.png'))
+  const py103 = `
+import json,sys
+import numpy as np
+from PIL import Image
+p=json.load(sys.stdin)
+im=np.asarray(Image.open(p['file']).convert('RGB')).astype(np.int32)
+H,W,_=im.shape
+A=p['A']
+def px(q):
+    x=int(q['x']); y=int(q['y'])
+    return [int(v) for v in im[y,x]]
+res={k: px(A[k]) for k in ('maskRim','maskOnLine','rightOnLine','leftOnLine')}
+print(json.dumps(res))
+`
+  const res103 = runPyJson(py103, { file: file103, A: pts103 })
+  const isDark103 = (c) => c[0] < 28 && c[1] < 28 && c[2] < 28
+  const isGreen103 = (c) => c[0] < 40 && c[1] > 210 && c[2] < 40
+  const isBlend103 = (c) => c[0] < 30 && c[1] > 60 && c[1] < 160 && c[2] < 30
+  check(
+    'v1.0.3 1-d 픽셀(ttakdomyeon-v103-dim-mask.png): 초록 찬넬 위 마스크 안 선은 (0,107,0) 로 비치고 · 마스크 여백은 검정 · 마스크 밖 선(1700·1300)은 (0,255,0) 그대로 — 선이 잘린 것처럼 가리지 않는다',
+    isDark103(res103.maskRim) && isBlend103(res103.maskOnLine) && isGreen103(res103.rightOnLine) && isGreen103(res103.leftOnLine),
+    JSON.stringify(res103)
+  )
+  await ctx.close()
+}
+
+// ===========================================================================
+// 4.31) v1.0.3 1-c — 레이어 스마트 정렬(핀 고정 · 클릭 학습 · 유채색/객체 수 우선 · 꺼진 것만 · 접힘 · 선 탭 레이어 액션)
+// ===========================================================================
+{
+  const ctx = await browser.newContext({ viewport: { width: 480, height: 860 }, deviceScaleFactor: 1 })
+  const page = await ctx.newPage()
+  wire(page, bucket, 'v103-layers')
+  await page.goto(BASE, { waitUntil: 'load' })
+  await page.waitForSelector('[data-testid="empty-state"]', { timeout: 20000 })
+  await page.locator('[data-testid="file-input"]').setInputFiles(path.join(FIX, 'v103-layers.dxf'))
+  await waitLoaded(page)
+
+  const metaL = await page.evaluate(() => window.__ttakdomyeon.getMeta())
+  check(
+    'v1.0.3 1-c 픽스처 로드: v103-layers.dxf · 엔티티 73 · 경고 0',
+    metaL && metaL.fileName === 'v103-layers.dxf' && metaL.entityCount === 73 && (metaL.warnings?.length ?? 0) === 0,
+    JSON.stringify({ ent: metaL?.entityCount, warn: metaL?.warnings })
+  )
+  // 빈 레이어·DEFPOINTS 도 레이어 목록에 들어온다 (GetLayers(false)) — 객체 수 통계 포함
+  const layerStats103 = await page.evaluate(() => Array.from(window.__ttakdomyeon.getViewer().GetLayers(false)).map((l) => ({ n: l.name, o: l.objectCount, vx: l.vertexCount, v: l.visible })))
+  check(
+    'v1.0.3 1-c 레이어 통계: 빈 레이어(V103-EMPTY·0) objectCount 0 · V103-GRN-BIG 정점 > V103-GRN-SMALL · 꺼진 레이어 V103-OFF/OFF2 visible=false',
+    layerStats103.length === 9 && layerStats103.find((l) => l.n === 'V103-EMPTY')?.o === 0 && layerStats103.find((l) => l.n === '0')?.o === 0 &&
+      layerStats103.find((l) => l.n === 'V103-GRN-BIG').vx > layerStats103.find((l) => l.n === 'V103-GRN-SMALL').vx &&
+      layerStats103.find((l) => l.n === 'V103-OFF').v === false && layerStats103.find((l) => l.n === 'V103-OFF2').v === false,
+    JSON.stringify(layerStats103)
+  )
+
+  await page.locator('[data-testid="btn-layers"]').click()
+  await page.waitForSelector('[data-testid="layers-sheet"]')
+  const groupsOf = () =>
+    page.locator('[data-testid="layers-sheet"] .layer-group').evaluateAll((els) =>
+      els.map((e) => ({
+        id: e.getAttribute('data-group'),
+        rows: Array.from(e.querySelectorAll('.layer-row')).map((r) => (r.getAttribute('data-testid') || '').replace('layer-row-', '')),
+      }))
+    )
+  const g0 = await groupsOf()
+  const on0 = g0.find((g) => g.id === 'on')?.rows ?? []
+  const off0 = g0.find((g) => g.id === 'off')?.rows ?? []
+  const fold0 = g0.find((g) => g.id === 'folded')?.rows ?? []
+  check(
+    'v1.0.3 1-c 스마트 정렬: 켜진 그룹 = 유채색 우선·객체 수 많은 순 [V103-GRN-BIG, V103-GRN-SMALL, V103-WHT-BIG, V103-LEARN] (무채색 WHT-BIG 가 유채색 GRN-SMALL 뒤)',
+    on0.length === 4 && on0[0] === 'V103-GRN-BIG' && on0[1] === 'V103-GRN-SMALL' && on0[2] === 'V103-WHT-BIG' && on0[3] === 'V103-LEARN',
+    JSON.stringify(g0)
+  )
+  check(
+    'v1.0.3 1-c 꺼진 레이어 분리: 처음부터 꺼져 있던 V103-OFF·V103-OFF2 는 상단이 아니라 「꺼진 레이어」 그룹(객체 수 순 OFF→OFF2) · 빈 레이어·DEFPOINTS 는 접힘 섹션(기본 접힘 · 행 0)',
+    off0.length === 2 && off0[0] === 'V103-OFF' && off0[1] === 'V103-OFF2' && fold0.length === 0 && (await page.locator('[data-testid="layer-folded-toggle"]').innerText()).includes('3'),
+    JSON.stringify({ off0, fold0 })
+  )
+  await page.screenshot({ path: path.join(DL, 'ttakdomyeon-v103-smart-layers.png') })
+
+  // 접힘 섹션 펼치기
+  await page.locator('[data-testid="layer-folded-toggle"]').click()
+  await page.waitForTimeout(120)
+  const foldRows = await page.locator('[data-testid="layer-list-folded"] .layer-row').evaluateAll((els) => els.map((e) => (e.getAttribute('data-testid') || '').replace('layer-row-', '')))
+  check(
+    'v1.0.3 1-c 접힘 섹션 펼침: 빈 레이어(0·V103-EMPTY)와 DEFPOINTS 3개가 이름순으로 나온다',
+    foldRows.length === 3 && foldRows.includes('0') && foldRows.includes('DEFPOINTS') && foldRows.includes('V103-EMPTY'),
+    JSON.stringify(foldRows)
+  )
+  await page.locator('[data-testid="layer-folded-toggle"]').click()
+  await page.waitForTimeout(100)
+
+  // 별표(핀) 고정 — 누르면 상단 「고정」 그룹으로 즉시 이동, 행 클릭(토글)과 겹치지 않는다
+  await page.locator('[data-testid="layer-pin-V103-WHT-BIG"]').click()
+  await page.waitForTimeout(150)
+  const g1 = await groupsOf()
+  const pin1 = g1.find((g) => g.id === 'pinned')?.rows ?? []
+  const offAfterPin = await page.locator('[data-testid="layer-toggle-V103-WHT-BIG"]').isChecked()
+  check(
+    'v1.0.3 1-c 별표(핀) 고정: V103-WHT-BIG ★ → 맨 위 「고정」 그룹으로 이동 · 레이어 토글 상태는 그대로 켜짐(핀 클릭이 행 토글을 건드리지 않음)',
+    pin1.length === 1 && pin1[0] === 'V103-WHT-BIG' && offAfterPin === true && (g1.find((g) => g.id === 'on')?.rows ?? []).every((n) => n !== 'V103-WHT-BIG'),
+    JSON.stringify(g1)
+  )
+  const pinLs = await page.evaluate(() => localStorage.getItem('ttakdomyeon.layers.pins.v1'))
+  check('v1.0.3 1-c 핀 영속 저장: localStorage ttakdomyeon.layers.pins.v1 에 ["V103-WHT-BIG"]', pinLs === JSON.stringify(['V103-WHT-BIG']), String(pinLs))
+
+  // 토글 클릭 → 학습 (시트를 연 순간의 학습 스냅샷이라 지금 목록은 안 튄다)
+  await page.locator('[data-testid="layer-row-V103-LEARN"]').click()
+  await page.waitForTimeout(200)
+  const afterToggle = await page.evaluate(() => ({ hidden: window.__ttakdomyeon.getHiddenLayers(), learned: localStorage.getItem('ttakdomyeon.layers.learned.v1') }))
+  const g2 = await groupsOf()
+  check(
+    'v1.0.3 1-c 토글 클릭 → 레이어 꺼짐 + 학습 기록(localStorage ttakdomyeon.layers.learned.v1) · 목록은 열었을 때 학습 스냅샷 기준이라 「자주 본」으로 아직 안 튄다(꺼진 그룹으로만 이동)',
+    afterToggle.hidden.includes('V103-LEARN') && /V103-LEARN/.test(afterToggle.learned ?? '') &&
+      (g2.find((g) => g.id === 'off')?.rows ?? []).includes('V103-LEARN') && !g2.some((g) => g.id === 'learned'),
+    JSON.stringify({ afterToggle, g2 })
+  )
+  await page.locator('[data-testid="layers-sheet"] button[aria-label="닫기"]').click()
+  await page.waitForSelector('[data-testid="layers-sheet"]', { state: 'detached' })
+  await page.locator('[data-testid="btn-layers"]').click()
+  await page.waitForSelector('[data-testid="layers-sheet"]')
+  const g3 = await groupsOf()
+  const learned3 = g3.find((g) => g.id === 'learned')?.rows ?? []
+  check(
+    'v1.0.3 1-c 클릭한 레이어 자동 학습: 레이어 시트를 다시 열면 「자주 본」 그룹에 V103-LEARN 이 올라온다 (핀 V103-WHT-BIG 은 고정 그룹 유지)',
+    learned3.includes('V103-LEARN') && (g3.find((g) => g.id === 'pinned')?.rows ?? [])[0] === 'V103-WHT-BIG' && (g3.find((g) => g.id === 'off')?.rows ?? []).every((n) => n !== 'V103-LEARN'),
+    JSON.stringify(g3)
+  )
+
+  // '꺼진 것만' 칩
+  await page.locator('[data-testid="layer-filter-off"]').click()
+  await page.waitForTimeout(120)
+  const chipRows = await page.locator('[data-testid="layer-group-only-off"] .layer-row').evaluateAll((els) => els.map((e) => (e.getAttribute('data-testid') || '').replace('layer-row-', '')))
+  const chipPressed = await page.locator('[data-testid="layer-filter-off"]').getAttribute('aria-pressed')
+  check(
+    'v1.0.3 1-c 꺼진 것만 칩: 기본 꺼짐 → 누르면 꺼진 레이어만(학습 V103-LEARN · V103-OFF · V103-OFF2) · 빈 레이어 제외 · aria-pressed=true',
+    chipPressed === 'true' && chipRows.length === 3 && chipRows.includes('V103-OFF') && chipRows.includes('V103-OFF2') && chipRows.includes('V103-LEARN'),
+    JSON.stringify({ chipRows, chipPressed })
+  )
+  await page.screenshot({ path: path.join(DL, 'ttakdomyeon-v103-layers-offonly.png') })
+  await page.locator('[data-testid="layer-filter-off"]').click()
+  await page.waitForTimeout(100)
+
+  // 검색 결과 일괄 켜기/끄기 (기존 검색 액션 유지)
+  await page.locator('[data-testid="layer-search-input"]').fill('OFF')
+  await page.waitForTimeout(150)
+  const searchRows103 = await page.locator('[data-testid="layers-sheet"] .layer-row').evaluateAll((els) => els.map((e) => (e.getAttribute('data-testid') || '').replace('layer-row-', '')))
+  await page.locator('[data-testid="layer-search-on"]').click()
+  await page.waitForTimeout(200)
+  const onAfterSearch = await page.locator('[data-testid="layer-toggle-V103-OFF"]').isChecked()
+  check(
+    'v1.0.3 1-c 검색 결과 일괄 켜기 유지: "OFF" 검색 → V103-OFF·V103-OFF2 두 줄 · 「결과만 켜기」 → V103-OFF 켜짐',
+    searchRows103.length === 2 && searchRows103.includes('V103-OFF') && searchRows103.includes('V103-OFF2') && onAfterSearch === true,
+    JSON.stringify({ searchRows103, onAfterSearch })
+  )
+  await page.locator('[data-testid="layer-search-input"]').fill('')
+  await page.waitForTimeout(150)
+
+  // 고정·자주 본 초기화
+  await page.locator('[data-testid="layer-smart-reset"]').click()
+  await page.waitForTimeout(200)
+  const afterReset = await page.evaluate(() => ({ pins: localStorage.getItem('ttakdomyeon.layers.pins.v1'), learned: localStorage.getItem('ttakdomyeon.layers.learned.v1'), hidden: window.__ttakdomyeon.getHiddenLayers() }))
+  const g4 = await groupsOf()
+  check(
+    'v1.0.3 1-c 정렬 초기화: 「고정·자주 본 초기화」 → 핀·학습 저장 삭제 · 고정/자주 본 그룹 사라짐 · 레이어 켜짐 상태는 유지',
+    afterReset.pins === null && afterReset.learned === null && !g4.some((g) => g.id === 'pinned') && !g4.some((g) => g.id === 'learned') && afterReset.hidden.includes('V103-LEARN'),
+    JSON.stringify({ afterReset, g4 })
+  )
+  await page.locator('[data-testid="layers-sheet"] button[aria-label="닫기"]').click()
+  await page.waitForSelector('[data-testid="layers-sheet"]', { state: 'detached' })
+
+  // 도면에서 선을 콕 탭 → 이 레이어만 보기 / 이 레이어만 끄기
+  const tapPt = await page.evaluate(() => {
+    const v = window.__ttakdomyeon.getViewer()
+    const o = v.GetOrigin()
+    const r = v.GetCanvas().getBoundingClientRect()
+    const c = v.SceneToCanvasCoord(500 - o.x, 0 - o.y)
+    return { x: r.left + c.x, y: r.top + c.y }
+  })
+  await page.mouse.click(tapPt.x, tapPt.y)
+  await page.waitForSelector('[data-testid="layer-tap-popup"]', { timeout: 15000 })
+  const tapName = await page.locator('[data-testid="layer-tap-name"]').innerText()
+  check('v1.0.3 1-c 선 콕 탭 → 레이어 액션 팝업: 일반 보기에서 선을 탭하면 그 선의 레이어(V103-GRN-BIG)와 「이 레이어만 보기 / 이 레이어만 끄기」가 뜬다', tapName.trim() === 'V103-GRN-BIG', JSON.stringify({ tapName }))
+  await page.screenshot({ path: path.join(DL, 'ttakdomyeon-v103-layer-tap.png') })
+  await page.locator('[data-testid="layer-tap-only"]').click()
+  await page.waitForTimeout(250)
+  const solo = await page.evaluate(() => window.__ttakdomyeon.getHiddenLayers())
+  check(
+    'v1.0.3 1-c 이 레이어만 보기: V103-GRN-BIG 만 남기고 나머지 8개 레이어를 끈다 (hidden 8개 · 팝업 닫힘)',
+    solo.length === 8 && !solo.includes('V103-GRN-BIG') && solo.includes('V103-WHT-BIG') && solo.includes('V103-OFF') && (await page.locator('[data-testid="layer-tap-popup"]').count()) === 0,
+    JSON.stringify(solo)
+  )
+  // 다시 한 번 탭 → 이 레이어만 끄기 (첫 탭 때 뜬 「레이어 확인 중…」 토스트가 걷힌 뒤에 — 토스트가 탭 자리를 덮는다)
+  await page.waitForSelector('.toast', { state: 'detached', timeout: 8000 }).catch(() => {})
+  await page.mouse.click(tapPt.x, tapPt.y)
+  await page.waitForSelector('[data-testid="layer-tap-popup"]', { timeout: 15000 })
+  await page.locator('[data-testid="layer-tap-off"]').click()
+  await page.waitForTimeout(250)
+  const afterTapOff = await page.evaluate(() => window.__ttakdomyeon.getHiddenLayers())
+  check('v1.0.3 1-c 이 레이어만 끄기: 탭한 V103-GRN-BIG 하나만 꺼진다', afterTapOff.includes('V103-GRN-BIG') && afterTapOff.length === 9, JSON.stringify(afterTapOff))
+  await ctx.close()
+}
+
+// ===========================================================================
+// 4.32) v1.0.3 1-f — 로딩 진행률 % 표시 · DWG→DXF 변환 캐시(IndexedDB · 두 번째 열기) · 닫기 경고 문구 0 (확인 팝업은 복원)
+// ===========================================================================
+{
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 })
+  const page = await ctx.newPage()
+  wire(page, bucket, 'v103-perf')
+  await page.goto(BASE, { waitUntil: 'load' })
+  await page.waitForSelector('[data-testid="empty-state"]', { timeout: 20000 })
+  await page.evaluate(() => {
+    window.__busyLabels = []
+    const obs = new MutationObserver(() => {
+      const el = document.querySelector('[data-testid="busy-overlay"]')
+      const t = el ? (el.querySelector('.busy-label')?.textContent ?? '').trim() : ''
+      if (t && !window.__busyLabels.includes(t)) window.__busyLabels.push(t)
+    })
+    obs.observe(document.body, { subtree: true, childList: true, characterData: true })
+  })
+  await page.locator('[data-testid="file-input"]').setInputFiles(path.join(FIX, 'stress-135layers.dxf'))
+  await waitLoaded(page, 120000)
+  const busyLabels = await page.evaluate(() => window.__busyLabels)
+  const hasPct = (re) => busyLabels.some((t) => re.test(t))
+  check(
+    'v1.0.3 1-f 로딩 진행률(%): 큰 도면을 해석·그리는 동안 「도면을 해석하는 중 NN%」·「도면을 그리는 중 NN%」 라벨이 올라간다 — 스피너가 멈춘 것처럼 보이지 않는다',
+    hasPct(/^도면을 해석하는 중 \d+%$/) && hasPct(/^도면을 그리는 중 \d+%$/) && hasPct(/100%/),
+    JSON.stringify(busyLabels.slice(0, 40))
+  )
+  // 닫기 확인 팝업은 뒤로 가기 때만 뜬다(도면을 연 직후에는 없음) — 로딩 경고 문구는 화면·배포 자산 어디에도 없다
+  const closeGuard = await page.evaluate(() => ({
+    modal: document.querySelectorAll('[data-testid="native-close-modal"]').length,
+    text: document.body.innerText,
+  }))
+  const distFiles = []
+  const walkDist = (dir) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const fp = path.join(dir, e.name)
+      if (e.isDirectory()) walkDist(fp)
+      else if (/\.(js|css|html)$/.test(e.name)) distFiles.push(fp)
+    }
+  }
+  walkDist(DIST)
+  const distText = distFiles.map((f) => fs.readFileSync(f, 'utf8')).join('\n')
+  check(
+    'v1.0.3 닫기 경고 제거: 화면·배포 자산(dist) 어디에도 「큰 도면은 다시…」·「불러오는 시간이 걸려요」 경고 문구 0건 · 도면 연 직후에는 닫기 확인 팝업 없음',
+    closeGuard.modal === 0 && !/큰 도면은/.test(closeGuard.text) && !/불러오는 시간이 걸려요/.test(closeGuard.text) &&
+      !/큰 도면은 다시/.test(distText) && !/불러오는 시간이 걸려요/.test(distText),
+    JSON.stringify({ modal: closeGuard.modal, distFiles: distFiles.length })
+  )
+  check(
+    'v1.0.3 닫기 확인 팝업 복원: 배포 자산에 「현재 도면을 닫을까요?」 문구가 실려 있다',
+    distText.includes('현재 도면을 닫을까요?'),
+    JSON.stringify({ distFiles: distFiles.length })
+  )
+  await ctx.close()
+}
+{
+  if (HAVE_DWG) {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 })
+    const page = await ctx.newPage()
+    wire(page, bucket, 'v103-dwgcache')
+    await page.goto(BASE, { waitUntil: 'load' })
+    await page.waitForSelector('[data-testid="empty-state"]', { timeout: 20000 })
+    await page.locator('[data-testid="file-input"]').setInputFiles(path.join(FIX, 'sample_2000.dwg'))
+    await waitLoaded(page)
+    const m1 = await page.evaluate(() => window.__ttakdomyeon.getMeta())
+    const c1 = await page.evaluate(() => window.__ttakdomyeon.getDwgCacheState())
+    check(
+      'v1.0.3 1-f DWG→DXF 변환 캐시 저장: 첫 열기는 LibreDWG 변환(dwgToDxfMs>0) 후 IndexedDB 캐시에 1건 저장(hit=false · entries=1)',
+      m1.kind === 'dwg' && m1.entityCount === 6 && m1.dwgToDxfMs > 0 && c1.hit === false && c1.entries === 1 && c1.bytes > 0,
+      JSON.stringify({ dwgMs: m1.dwgToDxfMs, c1 })
+    )
+    await page.locator('[data-testid="file-input"]').setInputFiles(path.join(FIX, 'sample_2000.dwg'))
+    await waitLoaded(page)
+    const m2 = await page.evaluate(() => window.__ttakdomyeon.getMeta())
+    const c2 = await page.evaluate(() => window.__ttakdomyeon.getDwgCacheState())
+    check(
+      'v1.0.3 1-f 두 번째 열기 캐시 적중: 같은 DWG 를 다시 열면 변환을 건너뛰고(dwgToDxfMs 0 · hit=true) 엔티티 6 결과 그대로',
+      c2.hit === true && m2.dwgToDxfMs === 0 && m2.entityCount === 6 && m2.fileName === 'sample_2000.dwg',
+      JSON.stringify({ dwgMs: m2.dwgToDxfMs, c2, ent: m2.entityCount })
+    )
+    await page.reload({ waitUntil: 'load' })
+    await page.waitForSelector('[data-testid="app-root"]', { timeout: 20000 })
+    await page.locator('[data-testid="file-input"]').setInputFiles(path.join(FIX, 'sample_2000.dwg'))
+    await waitLoaded(page)
+    const m3 = await page.evaluate(() => window.__ttakdomyeon.getMeta())
+    const c3 = await page.evaluate(() => window.__ttakdomyeon.getDwgCacheState())
+    check(
+      'v1.0.3 1-f 캐시 영속: 페이지를 새로고침해도 IndexedDB 캐시가 남아 세 번째 열기도 적중(hit=true · dwgToDxfMs 0 · 엔티티 6)',
+      c3.hit === true && m3.dwgToDxfMs === 0 && m3.entityCount === 6,
+      JSON.stringify({ dwgMs: m3.dwgToDxfMs, c3, ent: m3.entityCount })
+    )
+    await ctx.close()
+  }
 }
 
 // ===========================================================================

@@ -1,6 +1,6 @@
 diff -ruN a/src/BatchingKey.js b/src/BatchingKey.js
---- a/src/BatchingKey.js	2026-12-30 13:47:18.301762082 +0900
-+++ b/src/BatchingKey.js	2026-12-30 13:47:18.313762083 +0900
+--- a/src/BatchingKey.js	1985-10-26 17:15:00.000000000 +0900
++++ b/src/BatchingKey.js	2027-01-01 12:06:30.857379193 +0900
 @@ -10,13 +10,27 @@
       * @param {number} color Color ARGB value.
       * @param {?number} lineType Line type ID, null for non-lines. Zero is default type (solid
@@ -54,10 +54,36 @@ diff -ruN a/src/BatchingKey.js b/src/BatchingKey.js
      }
  
      IsIndexed() {
+diff -ruN a/src/DxfFetcher.js b/src/DxfFetcher.js
+--- a/src/DxfFetcher.js	1985-10-26 17:15:00.000000000 +0900
++++ b/src/DxfFetcher.js	2027-01-01 12:06:30.861379193 +0900
+@@ -51,6 +51,10 @@
+             progressCbk("parse", 0, null)
+         }
+         const parser = new DxfParser()
++        if (progressCbk !== null) {
++            /* v1.0.3: report the parse position (lines read of all lines) as the "parse" phase. */
++            parser.progressCbk = (done, total) => progressCbk("parse", done, total)
++        }
+         return parser.parseSync(buffer)
+     }
+ }
 diff -ruN a/src/DxfScene.js b/src/DxfScene.js
---- a/src/DxfScene.js	2026-12-30 13:47:18.301762082 +0900
-+++ b/src/DxfScene.js	2026-12-30 13:47:18.313762083 +0900
-@@ -88,6 +88,236 @@
+--- a/src/DxfScene.js	1985-10-26 17:15:00.000000000 +0900
++++ b/src/DxfScene.js	2027-01-01 12:06:30.857379193 +0900
+@@ -33,6 +33,11 @@
+  * out-of-memory issues on bad files.
+  */
+ const MAX_HATCH_SEGMENTS = 20000
++/** Widest rim (as a share of one line's text height) of the MTEXT background mask around the
++ * laid-out text box (v1.0.3). The DXF box scale (group 45) still tightens it; this caps it so a
++ * mask hugs the letters instead of hiding the line work around the label.
++ */
++const MTEXT_MASK_PAD_RATIO = 0.08
+ 
+ 
+ /** Default values for system variables. Entry may be either value or function to call for obtaining
+@@ -88,6 +93,268 @@
      return vertices.map(v => new Vector2(v.x, v.y).applyMatrix3(transform))
  }
  
@@ -264,6 +290,38 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
 +}
 +
 +/** Convex pieces a clip polygon is made of: itself when convex, earcut triangles otherwise. */
++/** v1.0.3: block-space bounding box of a block batch's vertices, cached on the batch (a block
++ * is measured once however many times its clipped instances are processed). Null for a batch
++ * without vertices.
++ * @param {object} batch Block batch (vertices and/or indexed chunks).
++ * @returns {?{minX: number, maxX: number, minY: number, maxY: number}}
++ */
++function BatchBounds(batch) {
++    if (batch._bounds !== undefined) {
++        return batch._bounds
++    }
++    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity
++    const scan = (buf) => {
++        for (let i = 0; i + 1 < buf.size; i += 2) {
++            const x = buf.Get(i), y = buf.Get(i + 1)
++            if (x < minX) minX = x
++            if (x > maxX) maxX = x
++            if (y < minY) minY = y
++            if (y > maxY) maxY = y
++        }
++    }
++    if (batch.vertices) {
++        scan(batch.vertices)
++    }
++    if (batch.chunks) {
++        for (const chunk of batch.chunks) {
++            scan(chunk.vertices)
++        }
++    }
++    batch._bounds = Number.isFinite(minX) ? {minX, maxX, minY, maxY} : null
++    return batch._bounds
++}
++
 +function ClipPolygonPieces(poly) {
 +    if (IsConvexPolygon(poly)) {
 +        return [poly]
@@ -294,7 +352,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
  /** @param {{x: number, y: number}} a
   * @param {{x: number, y: number}} b
   * @param {{x: number, y: number}} c
-@@ -100,6 +330,16 @@
+@@ -100,6 +367,16 @@
  const QUAD_SPLIT_02 = Object.freeze([[0, 1, 2], [0, 2, 3]])
  const QUAD_SPLIT_13 = Object.freeze([[0, 1, 3], [1, 2, 3]])
  
@@ -311,7 +369,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
  /** Split a quad into two triangles along whichever diagonal lies inside it.
   *
   * Either diagonal does for a convex quad. A concave one has a single inner diagonal, the one from
-@@ -142,14 +382,83 @@
+@@ -142,14 +419,83 @@
          /** Indexed by variable name (without leading '$'). */
          this.vars = new Map()
          this.fontStyles = new Map()
@@ -395,7 +453,39 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
      }
  
      /** Build the scene from the provided parsed DXF.
-@@ -194,11 +503,42 @@
+@@ -158,8 +504,30 @@
+      *  loaded font object (opentype.js). They are invoked only when necessary. Each glyph is being
+      *  searched sequentially in each provided font.
+      */
+-    async Build(dxf, fontFetchers) {
++    async Build(dxf, fontFetchers, progressCbk = null) {
+         const header = dxf.header || {}
++        /* v1.0.3: "prepare" progress — entities laid out so far out of all entities of the top
++         * level and the block definitions. Reported now and then to DxfWorker (progress phase
++         * "prepare"), so the loading screen can show a percentage while geometry is generated.
++         */
++        let progressTotal = Array.isArray(dxf.entities) ? dxf.entities.length : 0
++        if (dxf.blocks) {
++            for (const [, block] of Object.entries(dxf.blocks)) {
++                if (block && Array.isArray(block.entities)) {
++                    progressTotal += block.entities.length
++                }
++            }
++        }
++        let progressDone = 0
++        let progressTick = 0
++        const ReportProgress = (force = false) => {
++            if (!progressCbk) {
++                return
++            }
++            if (force || (progressTick++ & 255) === 0) {
++                progressCbk(progressDone, progressTotal)
++            }
++        }
+ 
+         for (const [name, value] of Object.entries(header)) {
+             if (name.startsWith("$")) {
+@@ -194,11 +562,42 @@
              }
          }
  
@@ -438,7 +528,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
  
          this.textRenderer = new TextRenderer(fontFetchers, this.options.textOptions)
          this.hasMissingChars = false
-@@ -210,10 +550,26 @@
+@@ -210,10 +609,26 @@
                  continue
              }
              if (entity.type === "INSERT") {
@@ -467,7 +557,22 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
              } else if (entity.type == "DIMENSION") {
                  if ((entity.block ?? null) !== null) {
                      const block = this.blocks.get(entity.block)
-@@ -243,6 +599,13 @@
+@@ -226,6 +641,8 @@
+             if (block.data.hasOwnProperty("entities")) {
+                 const blockCtx = block.DefinitionContext()
+                 for (const entity of block.data.entities) {
++                    progressDone++
++                    ReportProgress()
+                     if (!this._FilterEntity(entity)) {
+                         continue
+                     }
+@@ -239,10 +656,19 @@
+         console.log(`${this.numBlocksFlattened} blocks flattened`)
+ 
+         for (const entity of dxf.entities) {
++            progressDone++
++            ReportProgress()
+             if (!this._FilterEntity(entity)) {
                  this.numEntitiesFiltered++
                  continue
              }
@@ -481,10 +586,11 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
              this._ProcessDxfEntity(entity)
          }
          console.log(`${this.numEntitiesFiltered} entities filtered`)
-@@ -250,12 +613,47 @@
+@@ -250,12 +676,48 @@
              console.warn(`${this.numEntitiesSkipped} malformed entities skipped`)
          }
  
++        ReportProgress(true)
 +        this._PruneUnusedBlockBatches()
          this.scene = this._BuildScene()
  
@@ -529,7 +635,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
      }
  
      /** @returns {boolean} False to suppress the specified entity, true to permit rendering. */
-@@ -263,9 +661,20 @@
+@@ -263,9 +725,20 @@
          if (entity.hidden) {
              return false
          }
@@ -551,7 +657,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
              if (layer?.frozen) {
                  return false
              }
-@@ -278,11 +687,17 @@
+@@ -278,11 +751,17 @@
          function IsTextEntity(entity) {
              return entity.type === "TEXT" || entity.type === "MTEXT" ||
                     entity.type === "DIMENSION" || entity.type === "ATTDEF" ||
@@ -570,7 +676,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
              if (entity.type === "TEXT" || entity.type === "ATTRIB" || entity.type === "ATTDEF") {
                  return [ParseSpecialChars(entity.text)]
              }
-@@ -415,6 +830,9 @@
+@@ -415,6 +894,9 @@
          case "MTEXT":
              renderEntities = this._DecomposeMText(entity, blockCtx)
              break
@@ -580,7 +686,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
          case "3DFACE":
              renderEntities = this._Decompose3DFace(entity, blockCtx)
              break
-@@ -427,9 +845,15 @@
+@@ -427,9 +909,15 @@
          case "ATTRIB":
              renderEntities = this._DecomposeAttribute(entity, blockCtx)
              break
@@ -596,7 +702,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
          default:
              console.log("Unhandled entity type: " + entity.type)
              return []
-@@ -480,15 +904,127 @@
+@@ -480,15 +968,127 @@
       * @returns {number}
       */
      _GetLineType(entity, vertex = null, blockCtx = null) {
@@ -727,7 +833,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
      }
  
      *_DecomposeLine(entity, blockCtx) {
-@@ -498,6 +1034,26 @@
+@@ -498,6 +1098,26 @@
          }
          const layer = this._GetEntityLayer(entity, blockCtx)
          const color = this._GetEntityColor(entity, blockCtx)
@@ -754,7 +860,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
          yield new Entity({
              type: Entity.Type.LINE_SEGMENTS,
              vertices: entity.vertices,
-@@ -665,10 +1221,21 @@
+@@ -665,10 +1285,21 @@
          const vertices = []
          this._GenerateArcVertices({vertices, center: entity.center, radius: entity.radius,
                                     startAngle: entity.startAngle, endAngle: entity.endAngle})
@@ -777,7 +883,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
          })
      }
  
-@@ -678,6 +1245,16 @@
+@@ -678,6 +1309,16 @@
          const lineType = this._GetLineType(entity, null, blockCtx)
          const vertices = []
          this._GenerateArcVertices({vertices, center: entity.center, radius: entity.radius})
@@ -794,7 +900,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
          yield new Entity({
              type: Entity.Type.POLYLINE,
              vertices, layer, color, lineType,
-@@ -723,6 +1300,16 @@
+@@ -723,6 +1364,16 @@
                                     yRadius: yR,
                                     transform})
  
@@ -811,7 +917,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
          yield new Entity({
              type: Entity.Type.POLYLINE,
              vertices, layer, color, lineType,
-@@ -791,20 +1378,78 @@
+@@ -791,20 +1442,78 @@
              return
          }
  
@@ -894,7 +1000,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
              color,
              layer
          })
-@@ -857,6 +1502,10 @@
+@@ -857,6 +1566,10 @@
              name: POINT_SHAPE_BLOCK_NAME,
              position: {x: 0, y: 0}
          })
@@ -905,7 +1011,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
          /* Fix block origin at zero. */
          this.pointShapeBlock.offset = new Vector2(0, 0)
          const blockCtx = this.pointShapeBlock.DefinitionContext()
-@@ -995,15 +1644,25 @@
+@@ -995,15 +1708,25 @@
          const color = this._GetEntityColor(entity, blockCtx)
          const style = this._GetEntityTextStyle(entity)
          const fixedHeight = style?.fixedTextHeight === 0 ? null : style?.fixedTextHeight
@@ -933,7 +1039,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
              color, layer
          })
      }
-@@ -1024,7 +1683,18 @@
+@@ -1024,7 +1747,18 @@
          let direction = entity.direction
          let transform = null
          const basis = OcsBasis(entity.extrusionDirection)
@@ -953,7 +1059,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
              /* The text plane is tilted. The insertion point and direction are in WCS, while a
               * rotation angle is measured from the OCS X axis. The text is laid out unrotated at
               * zero, and that layout frame is projected onto WCS XY.
-@@ -1048,7 +1718,31 @@
+@@ -1048,7 +1782,31 @@
              direction = null
          }
  
@@ -986,7 +1092,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
              formattedText: parser.GetContent(),
              // May still be overwritten by inline formatting codes
              fontSize: entity.height ?? fixedHeight,
-@@ -1056,18 +1750,95 @@
+@@ -1056,18 +1814,101 @@
              attachment: entity.attachmentPoint,
              lineSpacing: entity.lineSpacing,
              width: entity.width,
@@ -998,11 +1104,17 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
 +            renderEntities.push(renderEntity)
 +        }
 +
++        /* v1.0.3: the old mask grew by (boxScale-1)/2 of the box width on each side (0.25 x width
++         * for the default 1.5) which made a wide black slab cutting the pipes and dimension lines
++         * around a label. The mask now keeps a thin rim of at most MTEXT_MASK_PAD_RATIO of the
++         * text height on every side (the DXF box scale can only make it tighter).
++         */
 +        let mask = null
 +        if (maskColor !== null && layout !== null && layout.width > 0 && layout.height > 0) {
-+            const grow = (boxScale - 1) / 2
-+            const x0 = -layout.width * grow, x1 = layout.width * (1 + grow)
-+            const y0 = -layout.height * (1 + grow), y1 = layout.height * grow
++            const lineHeight = layout.fontSize ?? layout.height
++            const pad = Math.max(0, Math.min((boxScale - 1) / 2, MTEXT_MASK_PAD_RATIO)) * lineHeight
++            const x0 = -pad, x1 = layout.width + pad
++            const y0 = -layout.height - pad, y1 = pad
 +            const corner = (x, y) => new Vector2(x, y).applyMatrix3(layout.transform)
 +            mask = new Entity({
 +                type: Entity.Type.TRIANGLES,
@@ -1084,7 +1196,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
      /**
       * @param {object} entity Raw DXF DIMENSION entity.
       * @param {?BlockContext} blockCtx
-@@ -1152,7 +1923,7 @@
+@@ -1152,7 +1993,7 @@
          }
          if (value === 256) {
              const layerName = this._GetEntityLayer(entity, blockCtx)
@@ -1093,7 +1205,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
              if (layer) {
                  return layer.color
              }
-@@ -1241,6 +2012,162 @@
+@@ -1241,6 +2082,162 @@
      }
  
  
@@ -1256,7 +1368,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
      /**
       * @param {Vector2[]} loop Loop vertices.
       * @param {number[] | null} result Resulting coordinates appended to this array.
-@@ -1797,9 +2724,19 @@
+@@ -1797,9 +2794,19 @@
                  return
              }
              const nestedCtx = blockCtx.NestedBlockContext(block, entity)
@@ -1278,7 +1390,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
                  }
              }
              return
-@@ -1814,53 +2751,475 @@
+@@ -1814,53 +2821,493 @@
              return
          }
  
@@ -1680,7 +1792,25 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
 +            this._UpdateBounds(v)
 +            return v
 +        }
++        /* v1.0.3: nothing of a batch whose block-space bounds lie wholly outside the clip polygon
++         * can survive the clip, so skip clipping its vertices one by one (a huge block clipped to
++         * a small window used to pay the per-segment clip cost for the whole block).
++         */
++        let clipMinX = Infinity, clipMaxX = -Infinity, clipMinY = Infinity, clipMaxY = -Infinity
++        for (const p of storedPolygon) {
++            if (p.x < clipMinX) clipMinX = p.x
++            if (p.x > clipMaxX) clipMaxX = p.x
++            if (p.y < clipMinY) clipMinY = p.y
++            if (p.y > clipMaxY) clipMaxY = p.y
++        }
++        let clippedBatchesSkipped = 0
 +        for (const blockBatch of block.batches) {
++            const bb = BatchBounds(blockBatch)
++            if (bb === null || bb.maxX < clipMinX || bb.minX > clipMaxX ||
++                bb.maxY < clipMinY || bb.minY > clipMaxY) {
++                clippedBatchesSkipped++
++                continue
++            }
 +            const targetLayerName = blockBatch.key.layerName ?? insertLayer
 +            const layer = targetLayerName ? this._GetLayer(targetLayerName) : null
 +            const layerName = layer ? layer.name : targetLayerName
@@ -1776,7 +1906,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
      /**
       * Generate entities for shaped polyline (e.g. line resulting in mesh). All segments are shaped
       * (have start/end width). Segments may be bulge.
-@@ -1883,6 +3242,203 @@
+@@ -1883,6 +3330,203 @@
          })
      }
  
@@ -1980,7 +2110,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
      *_DecomposePolyline(entity, blockCtx = null) {
  
          if (entity.isPolyfaceMesh) {
-@@ -1915,102 +3471,120 @@
+@@ -1915,102 +3559,120 @@
          }
          const color = this._GetEntityColor(entity, blockCtx)
          const layer = this._GetEntityLayer(entity, blockCtx)
@@ -2048,13 +2178,13 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
 -                })
 -            } else {
 -                yield* _this._GenerateShapedPolyline(vertices, layer, color, curLineType, isClosed)
--            }
+             }
 -
 -            startIdx = endIdx
 -            if (endIdx !== verticesCount) {
 -                curPlainLine = _this._IsPlainLine(entityVertices[endIdx])
 -                curLineType = _this._GetLineType(entity, entityVertices[endIdx], blockCtx)
-             }
+-            }
 -            curVertices = null
 +            yield new Entity({
 +                type: Entity.Type.POLYLINE,
@@ -2162,11 +2292,11 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
 +        if (!(Math.abs(Math.abs(b0) - 1) < 1e-6 && Math.abs(Math.abs(b1) - 1) < 1e-6) ||
 +            Math.sign(b0) !== Math.sign(b1)) {
 +            return null
-+        }
+         }
 +        const w0 = path.wS[0], w1 = path.wE[0]
 +        if (!(w0 > 0) || Math.abs(w0 - w1) > 1e-6) {
 +            return null
-         }
++        }
 +        const a = vertices[0], b = vertices[1]
 +        const dx = b.x - a.x, dy = b.y - a.y
 +        const chord = Math.hypot(dx, dy)
@@ -2186,7 +2316,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
      }
  
      *_DecomposePolyfaceMesh(entity, blockCtx = null) {
-@@ -2324,7 +3898,8 @@
+@@ -2324,7 +3986,8 @@
              throw Error("Even number of vertices expected")
          }
          const key = new BatchingKey(entity.layer, blockCtx?.name,
@@ -2196,7 +2326,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
          const batch = this._GetBatch(key)
          for (const v of entity.vertices) {
              batch.PushVertex(this._TransformVertex(v, blockCtx))
-@@ -2346,7 +3921,7 @@
+@@ -2346,7 +4009,7 @@
          if (verticesCount <= 3) {
              const key = new BatchingKey(entity.layer, blockCtx?.name,
                                          BatchingKey.GeometryType.LINES, entity.color,
@@ -2205,7 +2335,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
              const batch = this._GetBatch(key)
              let prev = null
              for (const v of entity.vertices) {
-@@ -2366,7 +3941,8 @@
+@@ -2366,7 +4029,8 @@
  
          const key = new BatchingKey(entity.layer, blockCtx?.name,
                                      BatchingKey.GeometryType.INDEXED_LINES,
@@ -2215,7 +2345,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
          const batch = this._GetBatch(key)
          /* Line may be split if exceeds chunk limit. */
          for (const lineChunk of entity._IterateLineChunks()) {
-@@ -2395,7 +3971,7 @@
+@@ -2395,7 +4059,7 @@
          }
          const key = new BatchingKey(entity.layer, blockCtx?.name,
                                      BatchingKey.GeometryType.INDEXED_TRIANGLES,
@@ -2224,7 +2354,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
          const batch = this._GetBatch(key)
          /* A large solid hatch may exceed the chunk limit. */
          for (const triChunk of entity._IterateTriangleChunks()) {
-@@ -2418,18 +3994,28 @@
+@@ -2418,18 +4082,28 @@
       *  which are resolved on block instantiation.
       */
      _GetEntityColor(entity, blockCtx = null) {
@@ -2259,7 +2389,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
              }
              color = ColorCode.BY_LAYER
          } else if (entity.hasOwnProperty("color") && entity.color != null) {
-@@ -2438,6 +4024,14 @@
+@@ -2438,6 +4112,14 @@
          }
  
          if (blockCtx) {
@@ -2274,7 +2404,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
              return color
          }
          if (color === ColorCode.BY_BLOCK) {
-@@ -2448,7 +4042,7 @@
+@@ -2448,7 +4130,7 @@
          }
          if (color === ColorCode.BY_LAYER) {
              if (entity.hasOwnProperty("layer")) {
@@ -2283,7 +2413,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
                  if (layer && layer.color != null) {
                      return layer.color
                  }
-@@ -2463,7 +4057,14 @@
+@@ -2463,7 +4145,14 @@
      /** @returns {?string} Layer name, null for block entity. */
      _GetEntityLayer(entity, blockCtx = null) {
          if (entity.hasOwnProperty("layer") && entity.layer != null) {
@@ -2299,7 +2429,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
          }
          /* For block definition missing layer means taking layer from corresponding `INSERT` entity,
           * for instant entities use layer "0" as fallback to match reference software behavior.
-@@ -2620,7 +4221,9 @@
+@@ -2620,7 +4309,9 @@
              origin: this.origin,
              bounds: this.bounds,
              hasMissingChars: this.hasMissingChars,
@@ -2310,7 +2440,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
          }
  
          const buffers = {
-@@ -2933,6 +4536,12 @@
+@@ -2933,6 +4624,12 @@
           * outermost block.
           */
          this.blockPath = [this.name]
@@ -2323,7 +2453,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
      }
  
      /** @returns {string} Block name */
-@@ -3120,9 +4729,13 @@
+@@ -3120,9 +4817,13 @@
       * @param {number} params.color
       * @param {?number} params.lineType
       * @param {Boolean} params.shape true if closed shape.
@@ -2338,7 +2468,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
          this.type = type
          this.vertices = vertices
          this.indices = indices
-@@ -3130,6 +4743,12 @@
+@@ -3130,6 +4831,12 @@
          this.color = color
          this.lineType = lineType
          this.shape = shape
@@ -2351,7 +2481,7 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
      }
  
      /** Check the entity can be written to a batch. A non-finite vertex would otherwise poison the
-@@ -3351,7 +4970,12 @@
+@@ -3351,7 +5058,12 @@
  /** Special color values, used for block entities. Regular entity color is resolved instantly. */
  export const ColorCode = Object.freeze({
      BY_LAYER: -1,
@@ -2366,8 +2496,8 @@ diff -ruN a/src/DxfScene.js b/src/DxfScene.js
  
  /** Default values for `sceneOptions`, the scene generation options a viewer is constructed
 diff -ruN a/src/DxfViewer.js b/src/DxfViewer.js
---- a/src/DxfViewer.js	2026-12-30 13:47:18.301762082 +0900
-+++ b/src/DxfViewer.js	2026-12-30 13:47:18.313762083 +0900
+--- a/src/DxfViewer.js	1985-10-26 17:15:00.000000000 +0900
++++ b/src/DxfViewer.js	2027-01-01 12:06:30.857379193 +0900
 @@ -56,6 +56,10 @@
          options = this.options
  
@@ -2401,16 +2531,48 @@ diff -ruN a/src/DxfViewer.js b/src/DxfViewer.js
  
          for (const layer of scene.layers) {
              this.layers.set(layer.name,
-@@ -289,6 +301,8 @@
-             this._LoadBatch(scene, batch)
-         }
+@@ -284,10 +296,22 @@
+                      indices ${scene.indices.byteLength} B
+                      transforms ${scene.transforms.byteLength} B`)
  
-+        this._ApplyDrawOrder()
+-        /* Instantiate all entities. */
+-        for (const batch of scene.batches) {
+-            this._LoadBatch(scene, batch)
++        /* Instantiate all entities. v1.0.3: in slices with a yield to the event loop so the loading
++         * screen can repaint its percentage on a large drawing instead of freezing until the end.
++         */
++        const totalBatches = scene.batches.length
++        for (let batchIdx = 0; batchIdx < totalBatches; batchIdx++) {
++            this._LoadBatch(scene, scene.batches[batchIdx])
++            if (progressCbk && (batchIdx & 63) === 63 && batchIdx + 1 < totalBatches) {
++                progressCbk("instantiate", batchIdx + 1, totalBatches)
++                await new Promise(resolve => setTimeout(resolve, 0))
++            }
+         }
++        if (progressCbk && totalBatches > 0) {
++            progressCbk("instantiate", totalBatches, totalBatches)
++        }
 +
++        this._ApplyDrawOrder()
+ 
          this._Emit("loaded")
  
-         if (scene.bounds) {
-@@ -352,11 +366,50 @@
+@@ -334,7 +358,13 @@
+                 name: lyr.name,
+                 displayName: lyr.displayName,
+                 color: this._TransformColor(lyr.color),
+-                visible: lyr.visible
++                visible: lyr.visible,
++                /* v1.0.3: 레이어 스마트 정렬(빈 레이어 접기 · 유채색/객체 수 우선)용 통계.
++                 * objectCount = 씬 객체(배치 묶음) 수, vertexCount = 그 객체들의 정점 수 합.
++                 */
++                objectCount: lyr.objects.length,
++                vertexCount: lyr.objects.reduce(
++                    (n, obj) => n + (obj.geometry?.attributes?.position?.count || 0), 0)
+             })
+         }
+         return result
+@@ -352,11 +382,50 @@
          }
          layer.visible = show
          for (const obj of layer.objects) {
@@ -2462,7 +2624,7 @@ diff -ruN a/src/DxfViewer.js b/src/DxfViewer.js
      /** Change the frame buffer clear color. Unlike the `clearColor` option of the same name, this
       *  takes effect immediately: the already loaded scene is re-rendered with the new background
       *  and the entity colors are corrected against it again. Safe to call before anything is
-@@ -381,7 +434,9 @@
+@@ -381,7 +450,9 @@
           * recompiled and no object is rebuilt.
           */
          this.materials.each(entry =>
@@ -2473,7 +2635,7 @@ diff -ruN a/src/DxfViewer.js b/src/DxfViewer.js
  
          this.Render()
      }
-@@ -502,6 +557,13 @@
+@@ -502,6 +573,13 @@
          return this.bounds
      }
  
@@ -2487,7 +2649,7 @@ diff -ruN a/src/DxfViewer.js b/src/DxfViewer.js
      /** Subscribe to the specified event. The following events are defined:
       *  * "loaded" - new scene loaded.
       *  * "cleared" - current scene cleared.
-@@ -617,6 +679,24 @@
+@@ -617,6 +695,24 @@
          this.SetSize(Math.floor(entry.contentRect.width), Math.floor(entry.contentRect.height))
      }
  
@@ -2512,7 +2674,7 @@ diff -ruN a/src/DxfViewer.js b/src/DxfViewer.js
      _LoadBatch(scene, batch) {
          if (batch.key.blockName !== null &&
              batch.key.geometryType !== BatchingKey.GeometryType.BLOCK_INSTANCE &&
-@@ -630,9 +710,7 @@
+@@ -630,9 +726,7 @@
              this.scene.add(obj)
              const layer = obj._dxfViewerLayer ?? this.defaultLayer
              layer.PushObject(obj)
@@ -2523,7 +2685,7 @@ diff -ruN a/src/DxfViewer.js b/src/DxfViewer.js
          }
      }
  
-@@ -640,22 +718,36 @@
+@@ -640,28 +734,64 @@
       *      contrast correction. The material cache is keyed by this color so that the correction
       *      can be re-applied to the existing materials when the background changes.
       * @param {number} instanceType
@@ -2545,6 +2707,9 @@ diff -ruN a/src/DxfViewer.js b/src/DxfViewer.js
 +            material: this._CreateSimpleColorMaterialInstance(
 +                isMask ? this._ResolveMaskColor(color) : this._TransformColor(color),
 +                instanceType)
++        }
++        if (isMask) {
++            this._MakeMaskMaterialTransparent(entry.material)
          }
          this.materials.insert(entry)
          return entry.material
@@ -2561,10 +2726,35 @@ diff -ruN a/src/DxfViewer.js b/src/DxfViewer.js
 +        return color === ColorCode.BACKGROUND ? this.clearColor : (color & 0xffffff)
 +    }
 +
++    /** v1.0.3: make a background mask material semi-transparent (MASK_OPACITY).
++     *
++     * three.js renders every material with `transparent: true` after all opaque ones whatever its
++     * renderOrder, which would paint the mask over the text it sits under. So the material stays
++     * in the opaque list (the DrawTier order - line work < mask < text - holds) and turns on
++     * blending itself: a blending mode other than NormalBlending makes WebGLRenderer enable
++     * GL_BLEND with the material's blend factors, and the fragment shader writes MASK_OPACITY
++     * into the alpha channel.
++     * @param {three.RawShaderMaterial} material A simple color material created for a mask.
++     */
++    _MakeMaskMaterialTransparent(material) {
++        material.uniforms.opacity = {value: MASK_OPACITY}
++        /* CustomBlending keeps three's default factors: src alpha, one minus src alpha. */
++        material.blending = three.CustomBlending
++    }
++
      _CreateSimpleColorMaterial(instanceType = InstanceType.NONE) {
          const shaders = this._GenerateShaders(instanceType, false)
          return new three.RawShaderMaterial({
-@@ -681,9 +773,27 @@
+             uniforms: {
+                 color: {
+                     value: new three.Color(0xff00ff)
++                },
++                opacity: {
++                    value: 1.0
+                 }
+             },
+             vertexShader: shaders.vertex,
+@@ -681,9 +811,27 @@
          /* Should reuse compiled shaders. */
          const m = src.clone()
          m.uniforms.color = {value: new three.Color(color)}
@@ -2592,7 +2782,31 @@ diff -ruN a/src/DxfViewer.js b/src/DxfViewer.js
      /** @param {number} color Color RGB numeric value, as the drawing specifies it - before the
       *      contrast correction. The material cache is keyed by this color so that the correction
       *      can be re-applied to the existing materials when the background changes.
-@@ -902,6 +1012,11 @@
+@@ -711,6 +859,9 @@
+                 color: {
+                     value: new three.Color(0xff00ff)
+                 },
++                opacity: {
++                    value: 1.0
++                },
+                 pointSize: {
+                     value: 2
+                 }
+@@ -799,11 +950,12 @@
+             precision highp float;
+             precision highp int;
+             uniform vec3 color;
++            uniform float opacity;
+             ${srgbConversion}
+             out vec4 fragColor;
+ 
+             void main() {
+-                fragColor = vec4(${fragmentColor}, 1.0);
++                fragColor = vec4(${fragmentColor}, opacity);
+             }
+             `
+         }
+@@ -902,6 +1054,11 @@
       * @default
       */
      pointerMoveEvent: false,
@@ -2604,10 +2818,16 @@ diff -ruN a/src/DxfViewer.js b/src/DxfViewer.js
      /**
       * @type {three.WebGLRenderer | undefined | null}
       * The Webgl renderer to use. If not specified, a new renderer will be created.
-@@ -928,6 +1043,66 @@
+@@ -928,6 +1085,72 @@
      MAX: 3
  })
  
++/** Opacity of a background mask fill (MTEXT background fill, WIPEOUT) - v1.0.3. Kept inside the
++ * 0.50~0.65 range: the line work behind a label shows through enough that a channel line cut
++ * under a dimension text is not read as a broken run, while the glyphs stay legible on the mask.
++ */
++const MASK_OPACITY = 0.58
++
 +/** Paint order of the scene objects. The renderer draws in `scene.children` order (sortObjects is
 + * off), so _ApplyDrawOrder() sorts the children by these tiers after loading.
 + */
@@ -2671,7 +2891,7 @@ diff -ruN a/src/DxfViewer.js b/src/DxfViewer.js
  class Batch {
      /**
       * @param {DxfViewer} viewer
-@@ -1018,8 +1193,13 @@
+@@ -1018,8 +1241,13 @@
          const color = instanceBatch ?
              instanceBatch._GetInstanceColor(this) : this.key.color
  
@@ -2687,7 +2907,7 @@ diff -ruN a/src/DxfViewer.js b/src/DxfViewer.js
  
          //XXX line type
          const materialFactory =
-@@ -1029,9 +1209,13 @@
+@@ -1029,9 +1257,13 @@
  
          /* The color is passed as the drawing specifies it; the contrast correction is applied by
           * the material factory and re-applied by SetClearColor() when the background changes.
@@ -2702,7 +2922,7 @@ diff -ruN a/src/DxfViewer.js b/src/DxfViewer.js
  
          let objConstructor
          switch (this.key.geometryType) {
-@@ -1052,6 +1236,22 @@
+@@ -1052,6 +1284,22 @@
              throw new Error("Unexpected geometry type:" + this.key.geometryType)
          }
  
@@ -2725,7 +2945,7 @@ diff -ruN a/src/DxfViewer.js b/src/DxfViewer.js
          function CreateObject(vertices, indices) {
              const geometry = instanceBatch ?
                  new three.InstancedBufferGeometry() : new three.BufferGeometry()
-@@ -1063,7 +1263,13 @@
+@@ -1063,7 +1311,13 @@
              const obj = new objConstructor(geometry, material)
              obj.frustumCulled = false
              obj.matrixAutoUpdate = false
@@ -2739,7 +2959,7 @@ diff -ruN a/src/DxfViewer.js b/src/DxfViewer.js
              return obj
          }
  
-@@ -1114,10 +1320,16 @@
+@@ -1114,10 +1368,16 @@
          if (defColor === ColorCode.BY_BLOCK) {
              return this.key.color
          } else if (defColor === ColorCode.BY_LAYER) {
@@ -2758,9 +2978,22 @@ diff -ruN a/src/DxfViewer.js b/src/DxfViewer.js
          }
          return defColor
      }
+diff -ruN a/src/DxfWorker.js b/src/DxfWorker.js
+--- a/src/DxfWorker.js	1985-10-26 17:15:00.000000000 +0900
++++ b/src/DxfWorker.js	2027-01-01 12:06:30.865379193 +0900
+@@ -158,7 +158,8 @@
+             progressCbk("prepare", 0, null)
+         }
+         const dxfScene = new DxfScene(options)
+-        await dxfScene.Build(dxf, fontFetchers)
++        await dxfScene.Build(dxf, fontFetchers,
++            progressCbk ? (done, total) => progressCbk("prepare", done, total) : null)
+         return {scene: dxfScene.scene, dxf: options.retainParsedDxf === true ? dxf : undefined}
+     }
+ 
 diff -ruN a/src/LinearDimension.js b/src/LinearDimension.js
---- a/src/LinearDimension.js	2026-12-30 13:47:18.301762082 +0900
-+++ b/src/LinearDimension.js	2026-12-30 13:47:18.333762084 +0900
+--- a/src/LinearDimension.js	1985-10-26 17:15:00.000000000 +0900
++++ b/src/LinearDimension.js	2027-01-01 12:06:30.857379193 +0900
 @@ -48,7 +48,26 @@
      /** A stroke across the dimension point. */
      TICK: 1,
@@ -2849,9 +3082,84 @@ diff -ruN a/src/LinearDimension.js b/src/LinearDimension.js
      _CreateTick(layout, transform, color) {
          layout.AddLine(new Vector2(0.5, 0.5).applyMatrix3(transform),
                         new Vector2(-0.5, -0.5).applyMatrix3(transform),
+diff -ruN a/src/MTextFormatParser.js b/src/MTextFormatParser.js
+--- a/src/MTextFormatParser.js	1985-10-26 17:15:00.000000000 +0900
++++ b/src/MTextFormatParser.js	2027-01-01 12:06:30.861379193 +0900
+@@ -20,7 +20,9 @@
+     /* Parsing \S stacking code user data. */
+     STACK: 6,
+     /* Parsing the character after "^" in a caret control code. */
+-    CARET: 7
++    CARET: 7,
++    /* Parsing \Hheight code (v1.0.3). */
++    HEIGHT: 8
+ })
+ 
+ const EntityType = Object.freeze({
+@@ -41,7 +43,11 @@
+      */
+     STACK: 6,
+     /** "^I" tabulator control code, or a literal tab character. Advances to the next tab stop. */
+-    TAB: 7
++    TAB: 7,
++    /** \Hheight code (v1.0.3). "height" is in drawing units when "relative" is false and a factor
++     * of the current text height when it is true (the "\H0.7x;" form).
++     */
++    HEIGHT: 8
+     /* Many others are not yet implemented. */
+ })
+ 
+@@ -106,6 +112,21 @@
+             curEntities.push({type: EntityType.COLOR, color: colorTable[colorIndex]})
+         }
+ 
++        /** Consume the argument of a \Hheight code (v1.0.3): a number of drawing units, or a
++         * factor of the current height when it carries a trailing "x" ("\H0.7x;"). A caption or
++         * dimension text written with such a code used to be drawn at the full entity height -
++         * 1.43x the size AutoCAD shows for the common \H0.7x; - because \H was skipped.
++         */
++        function EmitHeight() {
++            const s = text.slice(textStart, curPos).trim()
++            const relative = /[xX]$/.test(s)
++            const value = parseFloat(s)
++            if (!Number.isFinite(value) || value <= 0) {
++                return
++            }
++            curEntities.push({type: EntityType.HEIGHT, height: value, relative})
++        }
++
+         /** Consume a \S stacking code user data, which spans from the character after "S" to the
+          * terminating ";". Backslash escapes both the divider characters and the terminator, so
+          * the whole expression is scanned here rather than by the main state machine.
+@@ -238,6 +259,10 @@
+                         state = State.COLOR
+                         textStart = curPos + 1
+                         continue
++                    case "H":
++                        state = State.HEIGHT
++                        textStart = curPos + 1
++                        continue
+                     case "S":
+                         state = State.STACK
+                         continue
+@@ -344,6 +369,14 @@
+                     textStart = curPos + 1
+                     state = State.TEXT
+                 }
++                continue
++
++            case State.HEIGHT:
++                if (c === ";") {
++                    EmitHeight()
++                    textStart = curPos + 1
++                    state = State.TEXT
++                }
+                 continue
+ 
+             default:
 diff -ruN a/src/MaterialKey.js b/src/MaterialKey.js
---- a/src/MaterialKey.js	2026-12-30 13:47:18.301762082 +0900
-+++ b/src/MaterialKey.js	2026-12-30 13:47:18.337762084 +0900
+--- a/src/MaterialKey.js	1985-10-26 17:15:00.000000000 +0900
++++ b/src/MaterialKey.js	2027-01-01 12:06:30.857379193 +0900
 @@ -9,12 +9,16 @@
       *  correction against the background color is applied.
       * @param {?number} lineType Line type ID, null for non-lines. Zero is default type (solid
@@ -2883,8 +3191,8 @@ diff -ruN a/src/MaterialKey.js b/src/MaterialKey.js
      }
  }
 diff -ruN a/src/TextRenderer.js b/src/TextRenderer.js
---- a/src/TextRenderer.js	2026-12-30 13:47:18.305762082 +0900
-+++ b/src/TextRenderer.js	2026-12-30 13:47:18.313762083 +0900
+--- a/src/TextRenderer.js	1985-10-26 17:15:00.000000000 +0900
++++ b/src/TextRenderer.js	2027-01-01 12:06:30.857379193 +0900
 @@ -231,11 +231,16 @@
       * @param {number} params.color
       * @param {?string} params.layer
@@ -2932,8 +3240,186 @@ diff -ruN a/src/TextRenderer.js b/src/TextRenderer.js
      }
  
      /** @returns {CharShape} Shape for the specified character.
-@@ -686,7 +694,7 @@
+@@ -403,10 +411,19 @@
+                 this.charMap.set(String.fromCodePoint(unicode), glyph)
+             }
          }
+-        /* Scale to transform the paths to size 1. */
+-        //XXX not really clear what is the resulting unit, check, review and comment it later
+-        // (100px?)
+-        this.scale = 100 / ((this.data.unitsPerEm || 2048) * 72)
++        /* Scale to transform the glyph paths to size 1: a font size of 1 is one DXF text
++         * height, and a text height is the cap height (the height of an uppercase letter) of the
++         * font. The OS/2 sCapHeight entry gives it in font units. The former factor, 100/(72*em),
++         * assumed a cap height of exactly 0.72 em, which drew NanumGothic letters about 3-6% taller
++         * than the height the drawing asks for (v1.0.3). A font without sCapHeight keeps that
++         * 0.72 em estimate.
++         */
++        const unitsPerEm = this.data.unitsPerEm || 2048
++        const capHeight = Number(this.data.tables?.os2?.sCapHeight)
++        this.scale = Number.isFinite(capHeight) && capHeight > 0 ? 1 / capHeight
++                                                                  : 1 / (unitsPerEm * 0.72)
++        /* Cap height as a share of the em square, kept for diagnostics. */
++        this.capHeightRatio = this.scale * unitsPerEm
+     }
+ 
+     /**
+@@ -607,86 +624,102 @@
+      * @param {MTextFormatEntity[]} formattedText Parsed formatted text.
+      */
+     FeedText(formattedText) {
+-        /* For now advanced formatting is not implemented so scopes are just flattened. */
+-        function *FlattenItems(items) {
+-            for (const item of items) {
+-                if (item.type === MTextFormatParser.EntityType.SCOPE) {
+-                    yield *FlattenItems(item.content)
+-                } else {
+-                    yield item
+-                }
+-            }
+-        }
+-
+         /* Null is default alignment which depends on attachment point. */
+         let curAlignment = null
+         /* Null for default color which depends on entity color attributes. */
+         let curColor = null
++        /* v1.0.3: text height in effect. It starts at the entity height; a \Hheight code changes
++         * it for the text that follows until the end of its {...} scope (or the next \H).
++         */
++        let curFontSize = this.fontSize
++        const fontSizeScopes = []
+ 
+-        for (const item of FlattenItems(formattedText)) {
+-            switch (item.type) {
++        /* Scopes are walked recursively (instead of flattened) so the text height a \H code set
++         * inside {...} ends with the scope. Color and alignment keep their earlier flat scope
++         * behaviour (they still apply to the chunks that follow the scope).
++         */
++        const ProcessItems = (items) => {
++            for (const item of items) {
++                switch (item.type) {
+ 
+-            case MTextFormatParser.EntityType.TEXT:
+-                for (const c of item.content) {
+-                    if (c === " ") {
+-                        this.curParagraph.FeedSpace()
+-                    } else {
+-                        this.curParagraph.FeedChar(c)
+-                    }
+-                }
+-                break
++                case MTextFormatParser.EntityType.SCOPE:
++                    fontSizeScopes.push(curFontSize)
++                    ProcessItems(item.content)
++                    curFontSize = fontSizeScopes.pop()
++                    this.curParagraph.SetFontSize(curFontSize)
++                    break
+ 
+-            case MTextFormatParser.EntityType.PARAGRAPH:
+-                this.curParagraph = new TextBox.Paragraph(this)
+-                this.curParagraph.SetAlignment(curAlignment)
+-                this.curParagraph.SetColor(curColor)
+-                this.paragraphs.push(this.curParagraph)
+-                break
++                case MTextFormatParser.EntityType.TEXT:
++                    for (const c of item.content) {
++                        if (c === " ") {
++                            this.curParagraph.FeedSpace()
++                        } else {
++                            this.curParagraph.FeedChar(c)
++                        }
++                    }
++                    break
+ 
+-            case MTextFormatParser.EntityType.NON_BREAKING_SPACE:
+-                this.curParagraph.FeedChar(" ")
+-                break
++                case MTextFormatParser.EntityType.PARAGRAPH:
++                    this.curParagraph = new TextBox.Paragraph(this)
++                    this.curParagraph.SetAlignment(curAlignment)
++                    this.curParagraph.SetColor(curColor)
++                    this.curParagraph.SetFontSize(curFontSize)
++                    this.paragraphs.push(this.curParagraph)
++                    break
+ 
+-            case MTextFormatParser.EntityType.TAB:
+-                this.curParagraph.FeedTab()
+-                break
++                case MTextFormatParser.EntityType.NON_BREAKING_SPACE:
++                    this.curParagraph.FeedChar(" ")
++                    break
+ 
+-            case MTextFormatParser.EntityType.PARAGRAPH_ALIGNMENT:
+-                let a = null
+-                switch (item.alignment) {
+-                case "l":
+-                    a = TextBox.Paragraph.Alignment.LEFT
++                case MTextFormatParser.EntityType.TAB:
++                    this.curParagraph.FeedTab()
+                     break
+-                case "c":
+-                    a = TextBox.Paragraph.Alignment.CENTER
++
++                case MTextFormatParser.EntityType.PARAGRAPH_ALIGNMENT:
++                    let a = null
++                    switch (item.alignment) {
++                    case "l":
++                        a = TextBox.Paragraph.Alignment.LEFT
++                        break
++                    case "c":
++                        a = TextBox.Paragraph.Alignment.CENTER
++                        break
++                    case "r":
++                        a = TextBox.Paragraph.Alignment.RIGHT
++                        break
++                    case "d":
++                        a = TextBox.Paragraph.Alignment.JUSTIFY
++                        break
++                    case "j":
++                        a = null
++                        break
++                    }
++                    this.curParagraph.SetAlignment(a)
++                    curAlignment = a
+                     break
+-                case "r":
+-                    a = TextBox.Paragraph.Alignment.RIGHT
++
++                case MTextFormatParser.EntityType.COLOR:
++                    curColor = item.color
++                    this.curParagraph.SetColor(curColor)
+                     break
+-                case "d":
+-                    a = TextBox.Paragraph.Alignment.JUSTIFY
++
++                case MTextFormatParser.EntityType.HEIGHT:
++                    /* \H0.7x; = 0.7 of the current height · \H150; = 150 drawing units. */
++                    curFontSize = item.relative ? curFontSize * item.height : item.height
++                    this.curParagraph.SetFontSize(curFontSize)
+                     break
+-                case "j":
+-                    a = null
++
++                case MTextFormatParser.EntityType.STACK:
++                    this.curParagraph.FeedStack(item.numerator, item.denominator, item.divider)
+                     break
+                 }
+-                this.curParagraph.SetAlignment(a)
+-                curAlignment = a
+-                break
+-
+-            case MTextFormatParser.EntityType.COLOR:
+-                curColor = item.color
+-                this.curParagraph.SetColor(curColor)
+-                break
+-
+-            case MTextFormatParser.EntityType.STACK:
+-                this.curParagraph.FeedStack(item.numerator, item.denominator, item.divider)
+-                break
+             }
+         }
++
++        ProcessItems(formattedText)
      }
  
 -    *Render(position, width, rotation, direction, attachment, lineSpacing, color, layer) {
@@ -2941,7 +3427,7 @@ diff -ruN a/src/TextRenderer.js b/src/TextRenderer.js
          for (const p of this.paragraphs) {
              p.BuildLines(width)
          }
-@@ -731,16 +739,20 @@
+@@ -731,16 +764,20 @@
  
          const lineHeight = lineSpacing * 5 * this.fontSize / 3
  
@@ -2970,7 +3456,7 @@ diff -ruN a/src/TextRenderer.js b/src/TextRenderer.js
  
          /* TOP_LEFT is the box origin itself. It is also the default for group 71, so an attachment
           * point which is absent or out of range gets it, as it gets left alignment above. ezdxf
-@@ -783,6 +795,14 @@
+@@ -783,6 +820,14 @@
          MatrixRotateCW(transform, -rotation * Math.PI / 180)
          MatrixTranslate(transform, position.x, position.y)
  
@@ -2985,7 +3471,60 @@ diff -ruN a/src/TextRenderer.js b/src/TextRenderer.js
          let y = -this.fontSize
          for (const p of this.paragraphs) {
              if (p.lines === null) {
-@@ -1253,12 +1273,36 @@
+@@ -814,6 +859,8 @@
+         this.chunks = []
+         this.curChunk = null
+         this.alignment = null
++        /* v1.0.3: text height in effect for chunks fed next (null = the box's base height). */
++        this.fontSize = null
+         this.lines = null
+         //XXX for now applied to next chunks until advanced formatting implemented
+         this.color = null
+@@ -831,6 +878,7 @@
+          * characters has to start a new one. Scripts written without spaces have no other one.
+          */
+         if (this.curChunk === null || this.curChunk.stack !== null || this.curChunk.isTab ||
++            this.curChunk.fontSize !== this.GetFontSize() ||
+             (this.curChunk.lastChar !== null &&
+              IsBreakOpportunity(this.curChunk.lastChar, c))) {
+ 
+@@ -841,7 +889,8 @@
+ 
+     FeedSpace() {
+         if (this.curChunk === null || this.curChunk.lastChar !== null ||
+-            this.curChunk.stack !== null || this.curChunk.isTab) {
++            this.curChunk.stack !== null || this.curChunk.isTab ||
++            this.curChunk.fontSize !== this.GetFontSize()) {
+ 
+             this._AddChunk()
+         }
+@@ -875,6 +924,16 @@
+         this.alignment = alignment
+     }
+ 
++    /** v1.0.3: text height for the chunks fed from now on (null = the box's base height). */
++    SetFontSize(fontSize) {
++        this.fontSize = fontSize
++    }
++
++    /** Text height a chunk fed now takes. */
++    GetFontSize() {
++        return this.fontSize ?? this.textBox.fontSize
++    }
++
+     /** Sets color for next chunks. Actually should do this for spans, but not currently
+      * implemented.
+      */
+@@ -969,7 +1028,7 @@
+     }
+ 
+     _AddChunk() {
+-        this.curChunk = new TextBox.Paragraph.Chunk(this, this.textBox.fontSize, this.color,
++        this.curChunk = new TextBox.Paragraph.Chunk(this, this.GetFontSize(), this.color,
+                                                     this.curChunk)
+         this.chunks.push(this.curChunk)
+     }
+@@ -1253,12 +1312,36 @@
       * @returns {Generator<Entity>} Rendering entities. Currently just indexed triangles for each
       *  glyph.
       */
@@ -3023,7 +3562,7 @@ diff -ruN a/src/TextRenderer.js b/src/TextRenderer.js
          endPos = endPos ?? startPos
          if (rotation) {
              rotation *= -Math.PI / 180
-@@ -1277,7 +1321,11 @@
+@@ -1277,7 +1360,11 @@
              new Vector2(startPos.x, startPos.y) : new Vector2(endPos.x, endPos.y)
  
          const GetFitScale = () => {
@@ -3036,7 +3575,7 @@ diff -ruN a/src/TextRenderer.js b/src/TextRenderer.js
              if (width < Number.MIN_VALUE * 2) {
                  return widthFactor
              }
-@@ -1377,7 +1425,8 @@
+@@ -1377,7 +1464,8 @@
                     type: Entity.Type.TRIANGLES,
                     vertices: glyph.vertices,
                     indices: glyph.shape.indices,
@@ -3047,9 +3586,9 @@ diff -ruN a/src/TextRenderer.js b/src/TextRenderer.js
              }
          }
 diff -ruN a/src/index.d.ts b/src/index.d.ts
---- a/src/index.d.ts	2026-12-30 13:47:18.305762082 +0900
-+++ b/src/index.d.ts	2026-12-30 13:47:18.313762083 +0900
-@@ -42,6 +42,10 @@
+--- a/src/index.d.ts	1985-10-26 17:15:00.000000000 +0900
++++ b/src/index.d.ts	2027-01-01 12:06:30.857379193 +0900
+@@ -42,12 +42,16 @@
       *  one unprojects the cursor into scene coordinates.
       */
      pointerMoveEvent?: boolean,
@@ -3060,7 +3599,27 @@ diff -ruN a/src/index.d.ts b/src/index.d.ts
  }
  
  export type DxfViewerLoadParams = {
-@@ -91,9 +95,16 @@
+     url: string,
+     fonts?: string[] | null,
+-    progressCbk?: ((phase: "font" | "fetch" | "parse" | "prepare",
++    progressCbk?: ((phase: "font" | "fetch" | "parse" | "prepare" | "instantiate",
+                    processedSize: number, totalSize: number) => void) | null,
+     workerFactory?: (() => Worker) | null
+ }
+@@ -57,7 +61,11 @@
+     displayName: string,
+     color: number,
+     /** False for a layer the drawing has switched off. Follows ShowLayer() afterwards. */
+-    visible: boolean
++    visible: boolean,
++    /** v1.0.3: number of scene objects (batches) on the layer - 0 for an empty layer. */
++    objectCount: number,
++    /** v1.0.3: total vertex count of the layer's scene objects. */
++    vertexCount: number
+ }
+ 
+ export type EventName = "loaded" | "cleared" | "destroyed" | "resized" | "pointerdown" |
+@@ -91,9 +99,16 @@
      SetClearColor(color: THREE.Color | number | string): void
      SetSize(width: number, height: number): void
      SetView(center: THREE.Vector3, width: number): void
@@ -3078,8 +3637,8 @@ diff -ruN a/src/index.d.ts b/src/index.d.ts
      CanvasToSceneCoord(x: number, y: number): {x: number, y: number}
      /** Canvas coordinates of a point in the scene; may lie outside the canvas. */
 diff -ruN a/src/parser/DxfParser.js b/src/parser/DxfParser.js
---- a/src/parser/DxfParser.js	2026-12-30 13:47:18.297762082 +0900
-+++ b/src/parser/DxfParser.js	2026-12-30 13:47:18.317762083 +0900
+--- a/src/parser/DxfParser.js	1985-10-26 17:15:00.000000000 +0900
++++ b/src/parser/DxfParser.js	2027-01-01 12:06:30.857379193 +0900
 @@ -18,6 +18,8 @@
  import Spline from "./entities/spline.js"
  import Text from "./entities/text.js"
@@ -3227,9 +3786,24 @@ diff -ruN a/src/parser/DxfParser.js b/src/parser/DxfParser.js
       * parseTables
       * @returns {Object} Object representing tables
       */
+@@ -836,7 +955,14 @@
+         if (!forBlock) {
+             curr = scanner.next()
+         }
++        /* v1.0.3: entity parsing is the long stretch of a large DXF; report the scanner position
++         * now and then so the viewer can show a percentage instead of a frozen spinner.
++         */
++        var progressTick = 0
+         while (true) {
++            if (self.progressCbk && (progressTick++ & 255) === 0) {
++                self.progressCbk(scanner._pointer, scanner._data.length)
++            }
+ 
+             if (curr.code === 0) {
+                 if (curr.value === endingOnValue) {
 diff -ruN a/src/parser/ParseHelpers.js b/src/parser/ParseHelpers.js
---- a/src/parser/ParseHelpers.js	2026-12-30 13:47:18.297762082 +0900
-+++ b/src/parser/ParseHelpers.js	2026-12-30 13:47:18.317762083 +0900
+--- a/src/parser/ParseHelpers.js	1985-10-26 17:15:00.000000000 +0900
++++ b/src/parser/ParseHelpers.js	2027-01-01 12:06:30.857379193 +0900
 @@ -104,9 +104,30 @@
      case 48:
          entity.lineTypeScale = curr.value
@@ -3276,8 +3850,8 @@ diff -ruN a/src/parser/ParseHelpers.js b/src/parser/ParseHelpers.js
      default:
          return false
 diff -ruN a/src/parser/entities/attdef.js b/src/parser/entities/attdef.js
---- a/src/parser/entities/attdef.js	2026-12-30 13:47:18.297762082 +0900
-+++ b/src/parser/entities/attdef.js	2026-12-30 13:47:18.333762084 +0900
+--- a/src/parser/entities/attdef.js	1985-10-26 17:15:00.000000000 +0900
++++ b/src/parser/entities/attdef.js	2027-01-01 12:06:30.861379193 +0900
 @@ -7,7 +7,7 @@
  EntityParser.prototype.parseEntity = function(scanner, curr) {
      var entity = {
@@ -3319,8 +3893,8 @@ diff -ruN a/src/parser/entities/attdef.js b/src/parser/entities/attdef.js
              entity.mirrored = !!(curr.value & 0x04)
              break
 diff -ruN a/src/parser/entities/attribute.js b/src/parser/entities/attribute.js
---- a/src/parser/entities/attribute.js	2026-12-30 13:47:18.297762082 +0900
-+++ b/src/parser/entities/attribute.js	2026-12-30 13:47:18.321762083 +0900
+--- a/src/parser/entities/attribute.js	1985-10-26 17:15:00.000000000 +0900
++++ b/src/parser/entities/attribute.js	2027-01-01 12:06:30.861379193 +0900
 @@ -7,7 +7,7 @@
  EntityParser.prototype.parseEntity = function(scanner, curr) {
      var entity = {
@@ -3374,8 +3948,8 @@ diff -ruN a/src/parser/entities/attribute.js b/src/parser/entities/attribute.js
          case 74:
              entity.verticalJustification = curr.value
 diff -ruN a/src/parser/entities/mtext.js b/src/parser/entities/mtext.js
---- a/src/parser/entities/mtext.js	2026-12-30 13:47:18.297762082 +0900
-+++ b/src/parser/entities/mtext.js	2026-12-30 13:47:18.321762083 +0900
+--- a/src/parser/entities/mtext.js	1985-10-26 17:15:00.000000000 +0900
++++ b/src/parser/entities/mtext.js	2027-01-01 12:06:30.861379193 +0900
 @@ -34,6 +34,25 @@
          case 44:
              entity.lineSpacing = curr.value
@@ -3403,8 +3977,8 @@ diff -ruN a/src/parser/entities/mtext.js b/src/parser/entities/mtext.js
              entity.rotation = curr.value
              break
 diff -ruN a/src/parser/entities/polyline.js b/src/parser/entities/polyline.js
---- a/src/parser/entities/polyline.js	2026-12-30 13:47:18.297762082 +0900
-+++ b/src/parser/entities/polyline.js	2026-12-30 13:47:18.325762083 +0900
+--- a/src/parser/entities/polyline.js	1985-10-26 17:15:00.000000000 +0900
++++ b/src/parser/entities/polyline.js	2027-01-01 12:06:30.861379193 +0900
 @@ -25,9 +25,11 @@
          case 39: // thickness
              entity.thickness = curr.value
@@ -3421,7 +3995,7 @@ diff -ruN a/src/parser/entities/polyline.js b/src/parser/entities/polyline.js
              entity.shape = (curr.value & 1) !== 0
 diff -ruN a/src/parser/entities/table.js b/src/parser/entities/table.js
 --- a/src/parser/entities/table.js	1970-01-01 09:00:00.000000000 +0900
-+++ b/src/parser/entities/table.js	2026-12-30 13:47:18.325762083 +0900
++++ b/src/parser/entities/table.js	2027-01-01 12:06:30.861379193 +0900
 @@ -0,0 +1,140 @@
 +
 +import * as helpers from "../ParseHelpers.js"
@@ -3564,8 +4138,8 @@ diff -ruN a/src/parser/entities/table.js b/src/parser/entities/table.js
 +    return entity
 +}
 diff -ruN a/src/parser/entities/text.js b/src/parser/entities/text.js
---- a/src/parser/entities/text.js	2026-12-30 13:47:18.297762082 +0900
-+++ b/src/parser/entities/text.js	2026-12-30 13:47:18.329762083 +0900
+--- a/src/parser/entities/text.js	1985-10-26 17:15:00.000000000 +0900
++++ b/src/parser/entities/text.js	2027-01-01 12:06:30.861379193 +0900
 @@ -29,12 +29,18 @@
          case 50: // Rotation in degrees
              entity.rotation = curr.value
@@ -3586,8 +4160,8 @@ diff -ruN a/src/parser/entities/text.js b/src/parser/entities/text.js
          case 72: // Horizontal alignment
              entity.halign = curr.value
 diff -ruN a/src/parser/entities/vertex.js b/src/parser/entities/vertex.js
---- a/src/parser/entities/vertex.js	2026-12-30 13:47:18.297762082 +0900
-+++ b/src/parser/entities/vertex.js	2026-12-30 13:47:18.329762083 +0900
+--- a/src/parser/entities/vertex.js	1985-10-26 17:15:00.000000000 +0900
++++ b/src/parser/entities/vertex.js	2027-01-01 12:06:30.861379193 +0900
 @@ -24,8 +24,10 @@
              entity.z = curr.value
              break
@@ -3601,7 +4175,7 @@ diff -ruN a/src/parser/entities/vertex.js b/src/parser/entities/vertex.js
              if (curr.value != 0) {
 diff -ruN a/src/parser/entities/wipeout.js b/src/parser/entities/wipeout.js
 --- a/src/parser/entities/wipeout.js	1970-01-01 09:00:00.000000000 +0900
-+++ b/src/parser/entities/wipeout.js	2026-12-30 13:47:18.333762084 +0900
++++ b/src/parser/entities/wipeout.js	2027-01-01 12:06:30.861379193 +0900
 @@ -0,0 +1,62 @@
 +import * as helpers from "../ParseHelpers.js"
 +

@@ -411,10 +411,19 @@ class Font {
                 this.charMap.set(String.fromCodePoint(unicode), glyph)
             }
         }
-        /* Scale to transform the paths to size 1. */
-        //XXX not really clear what is the resulting unit, check, review and comment it later
-        // (100px?)
-        this.scale = 100 / ((this.data.unitsPerEm || 2048) * 72)
+        /* Scale to transform the glyph paths to size 1: a font size of 1 is one DXF text
+         * height, and a text height is the cap height (the height of an uppercase letter) of the
+         * font. The OS/2 sCapHeight entry gives it in font units. The former factor, 100/(72*em),
+         * assumed a cap height of exactly 0.72 em, which drew NanumGothic letters about 3-6% taller
+         * than the height the drawing asks for (v1.0.3). A font without sCapHeight keeps that
+         * 0.72 em estimate.
+         */
+        const unitsPerEm = this.data.unitsPerEm || 2048
+        const capHeight = Number(this.data.tables?.os2?.sCapHeight)
+        this.scale = Number.isFinite(capHeight) && capHeight > 0 ? 1 / capHeight
+                                                                  : 1 / (unitsPerEm * 0.72)
+        /* Cap height as a share of the em square, kept for diagnostics. */
+        this.capHeightRatio = this.scale * unitsPerEm
     }
 
     /**
@@ -615,83 +624,99 @@ class TextBox {
      * @param {MTextFormatEntity[]} formattedText Parsed formatted text.
      */
     FeedText(formattedText) {
-        /* For now advanced formatting is not implemented so scopes are just flattened. */
-        function *FlattenItems(items) {
-            for (const item of items) {
-                if (item.type === MTextFormatParser.EntityType.SCOPE) {
-                    yield *FlattenItems(item.content)
-                } else {
-                    yield item
-                }
-            }
-        }
-
         /* Null is default alignment which depends on attachment point. */
         let curAlignment = null
         /* Null for default color which depends on entity color attributes. */
         let curColor = null
+        /* v1.0.3: text height in effect. It starts at the entity height; a \Hheight code changes
+         * it for the text that follows until the end of its {...} scope (or the next \H).
+         */
+        let curFontSize = this.fontSize
+        const fontSizeScopes = []
 
-        for (const item of FlattenItems(formattedText)) {
-            switch (item.type) {
+        /* Scopes are walked recursively (instead of flattened) so the text height a \H code set
+         * inside {...} ends with the scope. Color and alignment keep their earlier flat scope
+         * behaviour (they still apply to the chunks that follow the scope).
+         */
+        const ProcessItems = (items) => {
+            for (const item of items) {
+                switch (item.type) {
 
-            case MTextFormatParser.EntityType.TEXT:
-                for (const c of item.content) {
-                    if (c === " ") {
-                        this.curParagraph.FeedSpace()
-                    } else {
-                        this.curParagraph.FeedChar(c)
+                case MTextFormatParser.EntityType.SCOPE:
+                    fontSizeScopes.push(curFontSize)
+                    ProcessItems(item.content)
+                    curFontSize = fontSizeScopes.pop()
+                    this.curParagraph.SetFontSize(curFontSize)
+                    break
+
+                case MTextFormatParser.EntityType.TEXT:
+                    for (const c of item.content) {
+                        if (c === " ") {
+                            this.curParagraph.FeedSpace()
+                        } else {
+                            this.curParagraph.FeedChar(c)
+                        }
                     }
+                    break
+
+                case MTextFormatParser.EntityType.PARAGRAPH:
+                    this.curParagraph = new TextBox.Paragraph(this)
+                    this.curParagraph.SetAlignment(curAlignment)
+                    this.curParagraph.SetColor(curColor)
+                    this.curParagraph.SetFontSize(curFontSize)
+                    this.paragraphs.push(this.curParagraph)
+                    break
+
+                case MTextFormatParser.EntityType.NON_BREAKING_SPACE:
+                    this.curParagraph.FeedChar(" ")
+                    break
+
+                case MTextFormatParser.EntityType.TAB:
+                    this.curParagraph.FeedTab()
+                    break
+
+                case MTextFormatParser.EntityType.PARAGRAPH_ALIGNMENT:
+                    let a = null
+                    switch (item.alignment) {
+                    case "l":
+                        a = TextBox.Paragraph.Alignment.LEFT
+                        break
+                    case "c":
+                        a = TextBox.Paragraph.Alignment.CENTER
+                        break
+                    case "r":
+                        a = TextBox.Paragraph.Alignment.RIGHT
+                        break
+                    case "d":
+                        a = TextBox.Paragraph.Alignment.JUSTIFY
+                        break
+                    case "j":
+                        a = null
+                        break
+                    }
+                    this.curParagraph.SetAlignment(a)
+                    curAlignment = a
+                    break
+
+                case MTextFormatParser.EntityType.COLOR:
+                    curColor = item.color
+                    this.curParagraph.SetColor(curColor)
+                    break
+
+                case MTextFormatParser.EntityType.HEIGHT:
+                    /* \H0.7x; = 0.7 of the current height · \H150; = 150 drawing units. */
+                    curFontSize = item.relative ? curFontSize * item.height : item.height
+                    this.curParagraph.SetFontSize(curFontSize)
+                    break
+
+                case MTextFormatParser.EntityType.STACK:
+                    this.curParagraph.FeedStack(item.numerator, item.denominator, item.divider)
+                    break
                 }
-                break
-
-            case MTextFormatParser.EntityType.PARAGRAPH:
-                this.curParagraph = new TextBox.Paragraph(this)
-                this.curParagraph.SetAlignment(curAlignment)
-                this.curParagraph.SetColor(curColor)
-                this.paragraphs.push(this.curParagraph)
-                break
-
-            case MTextFormatParser.EntityType.NON_BREAKING_SPACE:
-                this.curParagraph.FeedChar(" ")
-                break
-
-            case MTextFormatParser.EntityType.TAB:
-                this.curParagraph.FeedTab()
-                break
-
-            case MTextFormatParser.EntityType.PARAGRAPH_ALIGNMENT:
-                let a = null
-                switch (item.alignment) {
-                case "l":
-                    a = TextBox.Paragraph.Alignment.LEFT
-                    break
-                case "c":
-                    a = TextBox.Paragraph.Alignment.CENTER
-                    break
-                case "r":
-                    a = TextBox.Paragraph.Alignment.RIGHT
-                    break
-                case "d":
-                    a = TextBox.Paragraph.Alignment.JUSTIFY
-                    break
-                case "j":
-                    a = null
-                    break
-                }
-                this.curParagraph.SetAlignment(a)
-                curAlignment = a
-                break
-
-            case MTextFormatParser.EntityType.COLOR:
-                curColor = item.color
-                this.curParagraph.SetColor(curColor)
-                break
-
-            case MTextFormatParser.EntityType.STACK:
-                this.curParagraph.FeedStack(item.numerator, item.denominator, item.divider)
-                break
             }
         }
+
+        ProcessItems(formattedText)
     }
 
     *Render(position, width, rotation, direction, attachment, lineSpacing, color, layer, onLayout = null) {
@@ -834,6 +859,8 @@ TextBox.Paragraph = class {
         this.chunks = []
         this.curChunk = null
         this.alignment = null
+        /* v1.0.3: text height in effect for chunks fed next (null = the box's base height). */
+        this.fontSize = null
         this.lines = null
         //XXX for now applied to next chunks until advanced formatting implemented
         this.color = null
@@ -851,6 +878,7 @@ TextBox.Paragraph = class {
          * characters has to start a new one. Scripts written without spaces have no other one.
          */
         if (this.curChunk === null || this.curChunk.stack !== null || this.curChunk.isTab ||
+            this.curChunk.fontSize !== this.GetFontSize() ||
             (this.curChunk.lastChar !== null &&
              IsBreakOpportunity(this.curChunk.lastChar, c))) {
 
@@ -861,7 +889,8 @@ TextBox.Paragraph = class {
 
     FeedSpace() {
         if (this.curChunk === null || this.curChunk.lastChar !== null ||
-            this.curChunk.stack !== null || this.curChunk.isTab) {
+            this.curChunk.stack !== null || this.curChunk.isTab ||
+            this.curChunk.fontSize !== this.GetFontSize()) {
 
             this._AddChunk()
         }
@@ -893,6 +922,16 @@ TextBox.Paragraph = class {
 
     SetAlignment(alignment) {
         this.alignment = alignment
+    }
+
+    /** v1.0.3: text height for the chunks fed from now on (null = the box's base height). */
+    SetFontSize(fontSize) {
+        this.fontSize = fontSize
+    }
+
+    /** Text height a chunk fed now takes. */
+    GetFontSize() {
+        return this.fontSize ?? this.textBox.fontSize
     }
 
     /** Sets color for next chunks. Actually should do this for spans, but not currently
@@ -989,7 +1028,7 @@ TextBox.Paragraph = class {
     }
 
     _AddChunk() {
-        this.curChunk = new TextBox.Paragraph.Chunk(this, this.textBox.fontSize, this.color,
+        this.curChunk = new TextBox.Paragraph.Chunk(this, this.GetFontSize(), this.color,
                                                     this.curChunk)
         this.chunks.push(this.curChunk)
     }

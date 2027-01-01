@@ -296,9 +296,19 @@ export class DxfViewer {
                      indices ${scene.indices.byteLength} B
                      transforms ${scene.transforms.byteLength} B`)
 
-        /* Instantiate all entities. */
-        for (const batch of scene.batches) {
-            this._LoadBatch(scene, batch)
+        /* Instantiate all entities. v1.0.3: in slices with a yield to the event loop so the loading
+         * screen can repaint its percentage on a large drawing instead of freezing until the end.
+         */
+        const totalBatches = scene.batches.length
+        for (let batchIdx = 0; batchIdx < totalBatches; batchIdx++) {
+            this._LoadBatch(scene, scene.batches[batchIdx])
+            if (progressCbk && (batchIdx & 63) === 63 && batchIdx + 1 < totalBatches) {
+                progressCbk("instantiate", batchIdx + 1, totalBatches)
+                await new Promise(resolve => setTimeout(resolve, 0))
+            }
+        }
+        if (progressCbk && totalBatches > 0) {
+            progressCbk("instantiate", totalBatches, totalBatches)
         }
 
         this._ApplyDrawOrder()
@@ -348,7 +358,13 @@ export class DxfViewer {
                 name: lyr.name,
                 displayName: lyr.displayName,
                 color: this._TransformColor(lyr.color),
-                visible: lyr.visible
+                visible: lyr.visible,
+                /* v1.0.3: 레이어 스마트 정렬(빈 레이어 접기 · 유채색/객체 수 우선)용 통계.
+                 * objectCount = 씬 객체(배치 묶음) 수, vertexCount = 그 객체들의 정점 수 합.
+                 */
+                objectCount: lyr.objects.length,
+                vertexCount: lyr.objects.reduce(
+                    (n, obj) => n + (obj.geometry?.attributes?.position?.count || 0), 0)
             })
         }
         return result
@@ -733,6 +749,9 @@ export class DxfViewer {
                 isMask ? this._ResolveMaskColor(color) : this._TransformColor(color),
                 instanceType)
         }
+        if (isMask) {
+            this._MakeMaskMaterialTransparent(entry.material)
+        }
         this.materials.insert(entry)
         return entry.material
     }
@@ -748,12 +767,31 @@ export class DxfViewer {
         return color === ColorCode.BACKGROUND ? this.clearColor : (color & 0xffffff)
     }
 
+    /** v1.0.3: make a background mask material semi-transparent (MASK_OPACITY).
+     *
+     * three.js renders every material with `transparent: true` after all opaque ones whatever its
+     * renderOrder, which would paint the mask over the text it sits under. So the material stays
+     * in the opaque list (the DrawTier order - line work < mask < text - holds) and turns on
+     * blending itself: a blending mode other than NormalBlending makes WebGLRenderer enable
+     * GL_BLEND with the material's blend factors, and the fragment shader writes MASK_OPACITY
+     * into the alpha channel.
+     * @param {three.RawShaderMaterial} material A simple color material created for a mask.
+     */
+    _MakeMaskMaterialTransparent(material) {
+        material.uniforms.opacity = {value: MASK_OPACITY}
+        /* CustomBlending keeps three's default factors: src alpha, one minus src alpha. */
+        material.blending = three.CustomBlending
+    }
+
     _CreateSimpleColorMaterial(instanceType = InstanceType.NONE) {
         const shaders = this._GenerateShaders(instanceType, false)
         return new three.RawShaderMaterial({
             uniforms: {
                 color: {
                     value: new three.Color(0xff00ff)
+                },
+                opacity: {
+                    value: 1.0
                 }
             },
             vertexShader: shaders.vertex,
@@ -820,6 +858,9 @@ export class DxfViewer {
             uniforms: {
                 color: {
                     value: new three.Color(0xff00ff)
+                },
+                opacity: {
+                    value: 1.0
                 },
                 pointSize: {
                     value: 2
@@ -909,11 +950,12 @@ export class DxfViewer {
             precision highp float;
             precision highp int;
             uniform vec3 color;
+            uniform float opacity;
             ${srgbConversion}
             out vec4 fragColor;
 
             void main() {
-                fragColor = vec4(${fragmentColor}, 1.0);
+                fragColor = vec4(${fragmentColor}, opacity);
             }
             `
         }
@@ -1042,6 +1084,12 @@ const InstanceType = Object.freeze({
     /** Number of types. */
     MAX: 3
 })
+
+/** Opacity of a background mask fill (MTEXT background fill, WIPEOUT) - v1.0.3. Kept inside the
+ * 0.50~0.65 range: the line work behind a label shows through enough that a channel line cut
+ * under a dimension text is not read as a broken run, while the glyphs stay legible on the mask.
+ */
+const MASK_OPACITY = 0.58
 
 /** Paint order of the scene objects. The renderer draws in `scene.children` order (sortObjects is
  * off), so _ApplyDrawOrder() sorts the children by these tiers after loading.

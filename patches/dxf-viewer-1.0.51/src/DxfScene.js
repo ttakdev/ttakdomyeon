@@ -33,6 +33,11 @@ const MAX_HATCH_LINES = 20000
  * out-of-memory issues on bad files.
  */
 const MAX_HATCH_SEGMENTS = 20000
+/** Widest rim (as a share of one line's text height) of the MTEXT background mask around the
+ * laid-out text box (v1.0.3). The DXF box scale (group 45) still tightens it; this caps it so a
+ * mask hugs the letters instead of hiding the line work around the label.
+ */
+const MTEXT_MASK_PAD_RATIO = 0.08
 
 
 /** Default values for system variables. Entry may be either value or function to call for obtaining
@@ -291,6 +296,38 @@ function ClipConvexPolygon(subject, clip) {
 }
 
 /** Convex pieces a clip polygon is made of: itself when convex, earcut triangles otherwise. */
+/** v1.0.3: block-space bounding box of a block batch's vertices, cached on the batch (a block
+ * is measured once however many times its clipped instances are processed). Null for a batch
+ * without vertices.
+ * @param {object} batch Block batch (vertices and/or indexed chunks).
+ * @returns {?{minX: number, maxX: number, minY: number, maxY: number}}
+ */
+function BatchBounds(batch) {
+    if (batch._bounds !== undefined) {
+        return batch._bounds
+    }
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity
+    const scan = (buf) => {
+        for (let i = 0; i + 1 < buf.size; i += 2) {
+            const x = buf.Get(i), y = buf.Get(i + 1)
+            if (x < minX) minX = x
+            if (x > maxX) maxX = x
+            if (y < minY) minY = y
+            if (y > maxY) maxY = y
+        }
+    }
+    if (batch.vertices) {
+        scan(batch.vertices)
+    }
+    if (batch.chunks) {
+        for (const chunk of batch.chunks) {
+            scan(chunk.vertices)
+        }
+    }
+    batch._bounds = Number.isFinite(minX) ? {minX, maxX, minY, maxY} : null
+    return batch._bounds
+}
+
 function ClipPolygonPieces(poly) {
     if (IsConvexPolygon(poly)) {
         return [poly]
@@ -467,8 +504,30 @@ export class DxfScene {
      *  loaded font object (opentype.js). They are invoked only when necessary. Each glyph is being
      *  searched sequentially in each provided font.
      */
-    async Build(dxf, fontFetchers) {
+    async Build(dxf, fontFetchers, progressCbk = null) {
         const header = dxf.header || {}
+        /* v1.0.3: "prepare" progress — entities laid out so far out of all entities of the top
+         * level and the block definitions. Reported now and then to DxfWorker (progress phase
+         * "prepare"), so the loading screen can show a percentage while geometry is generated.
+         */
+        let progressTotal = Array.isArray(dxf.entities) ? dxf.entities.length : 0
+        if (dxf.blocks) {
+            for (const [, block] of Object.entries(dxf.blocks)) {
+                if (block && Array.isArray(block.entities)) {
+                    progressTotal += block.entities.length
+                }
+            }
+        }
+        let progressDone = 0
+        let progressTick = 0
+        const ReportProgress = (force = false) => {
+            if (!progressCbk) {
+                return
+            }
+            if (force || (progressTick++ & 255) === 0) {
+                progressCbk(progressDone, progressTotal)
+            }
+        }
 
         for (const [name, value] of Object.entries(header)) {
             if (name.startsWith("$")) {
@@ -582,6 +641,8 @@ export class DxfScene {
             if (block.data.hasOwnProperty("entities")) {
                 const blockCtx = block.DefinitionContext()
                 for (const entity of block.data.entities) {
+                    progressDone++
+                    ReportProgress()
                     if (!this._FilterEntity(entity)) {
                         continue
                     }
@@ -595,6 +656,8 @@ export class DxfScene {
         console.log(`${this.numBlocksFlattened} blocks flattened`)
 
         for (const entity of dxf.entities) {
+            progressDone++
+            ReportProgress()
             if (!this._FilterEntity(entity)) {
                 this.numEntitiesFiltered++
                 continue
@@ -613,6 +676,7 @@ export class DxfScene {
             console.warn(`${this.numEntitiesSkipped} malformed entities skipped`)
         }
 
+        ReportProgress(true)
         this._PruneUnusedBlockBatches()
         this.scene = this._BuildScene()
 
@@ -1756,11 +1820,17 @@ export class DxfScene {
             renderEntities.push(renderEntity)
         }
 
+        /* v1.0.3: the old mask grew by (boxScale-1)/2 of the box width on each side (0.25 x width
+         * for the default 1.5) which made a wide black slab cutting the pipes and dimension lines
+         * around a label. The mask now keeps a thin rim of at most MTEXT_MASK_PAD_RATIO of the
+         * text height on every side (the DXF box scale can only make it tighter).
+         */
         let mask = null
         if (maskColor !== null && layout !== null && layout.width > 0 && layout.height > 0) {
-            const grow = (boxScale - 1) / 2
-            const x0 = -layout.width * grow, x1 = layout.width * (1 + grow)
-            const y0 = -layout.height * (1 + grow), y1 = layout.height * grow
+            const lineHeight = layout.fontSize ?? layout.height
+            const pad = Math.max(0, Math.min((boxScale - 1) / 2, MTEXT_MASK_PAD_RATIO)) * lineHeight
+            const x0 = -pad, x1 = layout.width + pad
+            const y0 = -layout.height - pad, y1 = pad
             const corner = (x, y) => new Vector2(x, y).applyMatrix3(layout.transform)
             mask = new Entity({
                 type: Entity.Type.TRIANGLES,
@@ -3127,7 +3197,25 @@ export class DxfScene {
             this._UpdateBounds(v)
             return v
         }
+        /* v1.0.3: nothing of a batch whose block-space bounds lie wholly outside the clip polygon
+         * can survive the clip, so skip clipping its vertices one by one (a huge block clipped to
+         * a small window used to pay the per-segment clip cost for the whole block).
+         */
+        let clipMinX = Infinity, clipMaxX = -Infinity, clipMinY = Infinity, clipMaxY = -Infinity
+        for (const p of storedPolygon) {
+            if (p.x < clipMinX) clipMinX = p.x
+            if (p.x > clipMaxX) clipMaxX = p.x
+            if (p.y < clipMinY) clipMinY = p.y
+            if (p.y > clipMaxY) clipMaxY = p.y
+        }
+        let clippedBatchesSkipped = 0
         for (const blockBatch of block.batches) {
+            const bb = BatchBounds(blockBatch)
+            if (bb === null || bb.maxX < clipMinX || bb.minX > clipMaxX ||
+                bb.maxY < clipMinY || bb.minY > clipMaxY) {
+                clippedBatchesSkipped++
+                continue
+            }
             const targetLayerName = blockBatch.key.layerName ?? insertLayer
             const layer = targetLayerName ? this._GetLayer(targetLayerName) : null
             const layerName = layer ? layer.name : targetLayerName

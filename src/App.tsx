@@ -6,6 +6,7 @@ import type { DrawingMeta, LayerInfo, LiveState, Measurement, MeasurePoint, Meas
 import { setViewerPixelRatio, useDxfViewer } from './lib/useDxfViewer'
 import { PALETTE_STORAGE_KEY, parsePalette, UI_PALETTES, type UiPalette } from './lib/theme'
 import { convertDwgToDxf, createDxfWorker, drawingUnitToMm } from './lib/dwg'
+import { dwgCacheStats, getDwgCache, putDwgCache } from './lib/dwgCache'
 import {
   entityPickToMeasurement,
   findAuxSnap,
@@ -18,6 +19,15 @@ import {
 } from './lib/snap'
 import { buildSnapIndexFromDxf, buildTextIndexFromDxf, readDxfHeaderQuick, type SnapLimits, type SnapRegion } from './lib/dxfScan'
 import { formatSnapStatusLine, IDLE_SNAP_STATUS } from './lib/snapStatus'
+import {
+  clearLayerSmart,
+  learnLayerUse,
+  loadLayerLearned,
+  loadLayerPins,
+  saveLayerLearned,
+  saveLayerPins,
+  type LayerLearned,
+} from './lib/layerSmart'
 import { detectDxfEncoding, looksLikeAsciiDxf, looksLikeDwg } from './lib/encoding'
 import {
   VAULT_LIMITS,
@@ -137,6 +147,13 @@ export function App() {
   const [drawing, setDrawing] = useState<DrawingMeta | null>(null)
   const [layers, setLayers] = useState<LayerInfo[]>([])
   const [hiddenLayers, setHiddenLayers] = useState<Set<string>>(new Set())
+  /* v1.0.3: 레이어 스마트 정렬 — 별표(핀) 고정 · 클릭 학습 (localStorage 영속) */
+  const [layerPins, setLayerPins] = useState<string[]>(() => loadLayerPins())
+  const [layerLearned, setLayerLearned] = useState<LayerLearned>(() => loadLayerLearned())
+  const layerLearnedRef = useRef<LayerLearned>(layerLearned)
+  layerLearnedRef.current = layerLearned
+  /** v1.0.3: 도면의 선을 콕 탭했을 때 뜨는 '이 레이어만 끄기 / 보기' 팝업 */
+  const [layerTap, setLayerTap] = useState<{ pane: 'main' | 'sub'; name: string } | null>(null)
   const [textItems, setTextItems] = useState<TextHit[]>([])
   const [textIndexState, setTextIndexState] = useState<'idle' | 'loading' | 'ready'>('idle')
   const [textProgress, setTextProgress] = useState(0)
@@ -294,7 +311,7 @@ export function App() {
 
   const [showInfo, setShowInfo] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
-  /** v1.0.1: Android 뒤로 가기 — 도면 닫기 확인 팝업 */
+  /** v1.0.1: Android 뒤로 가기 — 도면 닫기 확인 팝업 (v1.0.3: 로딩 시간 경고 문구만 제거하고 복원) */
   const [confirmCloseDrawing, setConfirmCloseDrawing] = useState(false)
   /** v1.0.1: Android 뒤로 가기 — 홈에서 앱 종료 확인 팝업 */
   const [confirmExit, setConfirmExit] = useState(false)
@@ -342,6 +359,10 @@ export function App() {
   const fitLogRef = useRef<string[]>([])
   /** showToast 를 앞쪽 보조 창 로직에서도 쓰기 위한 참조 (선언 순서 회피) */
   const showToastRef = useRef<(msg: string) => void>(() => {})
+  /** v1.0.3(1-f): 마지막 DWG 열기가 변환 캐시를 맞혔는지 (진단·검증용) */
+  const dwgCacheHitRef = useRef(false)
+  /** v1.0.3(1-c): 레이어 스마트 정렬 초기화 횟수 — 레이어 시트가 '자주 본' 스냅샷을 비우게 */
+  const [layerSmartResetTick, setLayerSmartResetTick] = useState(0)
 
   // ---------------------------------------------------------------------------
   // 스냅·문자 인덱스 — 처음 필요할 때만 만든다 (열 때 수십만 엔티티를 훑지 않는다)
@@ -689,7 +710,7 @@ export function App() {
         } catch {
           /* 무시 */
         }
-        const layerList = Array.from(viewer.GetLayers(true)) as LayerInfo[]
+        const layerList = Array.from(viewer.GetLayers(false)) as LayerInfo[]
         const mapped: LayerInfo[] = layerList.map((l) => ({ ...l }))
         setSubLayers(mapped)
         const hidden = new Set(mapped.filter((l) => !l.visible).map((l) => l.name))
@@ -934,6 +955,8 @@ export function App() {
         }
       },
       getVaultId: () => currentVaultIdRef.current,
+      /* v1.0.3(1-f): DWG→DXF 변환 캐시 진단 */
+      getDwgCacheState: async () => ({ hit: dwgCacheHitRef.current, ...(await dwgCacheStats()) }),
       getFitLog: () => fitLogRef.current.slice(-30),
       /* v2.7 정밀 측정 검증용 핸들 — 모두 기기 안 계산 */
       getMeasureState: () => ({
@@ -1253,10 +1276,36 @@ export function App() {
           if (!buffer || !looksLikeDwg(buffer)) {
             throw new Error('DWG 파일 형식이 아니에요. 확장자만 .dwg인 다른 파일일 수 있어요.')
           }
-          const result = await convertDwgToDxf(buffer)
-          dxfBytes = result.dxf
-          dwgToDxfMs = result.convertMs
-          setBusy({ label: '도면을 그리는 중…', progress: null })
+          /* v1.0.3(1-f): 같은 내용(해시 같음)의 변환 결과(DXF)가 로컬 캐시에 있으면 LibreDWG
+           * 변환을 건너뛴다 — 두 번째 열기부터 빨라진다. 캐시를 못 쓰면 기존 변환 경로.
+           */
+          let hash: string | null = null
+          let cached: ArrayBuffer | null = null
+          try {
+            hash = await hashBuffer(buffer)
+            cached = await getDwgCache(hash)
+          } catch {
+            cached = null
+          }
+          if (cached && cached.byteLength > 0) {
+            dxfBytes = new Uint8Array(cached)
+            dwgToDxfMs = 0
+            dwgCacheHitRef.current = true
+            setBusy({ label: '도면을 그리는 중…', progress: null })
+          } else {
+            dwgCacheHitRef.current = false
+            const result = await convertDwgToDxf(buffer)
+            dxfBytes = result.dxf
+            dwgToDxfMs = result.convertMs
+            setBusy({ label: '도면을 그리는 중…', progress: null })
+            if (hash) {
+              try {
+                await putDwgCache(hash, dxfBytes.slice().buffer, name)
+              } catch {
+                /* 캐시 저장 실패 — 다음에도 그냥 변환한다 */
+              }
+            }
+          }
         } else {
           if (!buffer) throw new Error('파일을 읽지 못했어요.')
           dxfBytes = new Uint8Array(buffer)
@@ -1295,12 +1344,16 @@ export function App() {
           fonts: FONT_URLS,
           workerFactory: createDxfWorker,
           progressCbk: (phase, processed, total) => {
+            /* v1.0.3(1-f): 해석·그리기 단계도 진행률(%)을 보여 준다 — 큰 도면에서 스피너가 멈춘
+             * 것처럼 보이지 않게. total 이 없으면(단계 시작 신호) 퍼센트 없이 단계 이름만.
+             */
+            const pct = total > 0 ? Math.max(0, Math.min(100, Math.round((processed / total) * 100))) : null
+            const frac = pct === null ? null : pct / 100
             if (phase === 'font') setBusy({ label: '한글 글꼴을 불러오는 중…', progress: null })
-            else if (phase === 'parse') setBusy({ label: '도면을 해석하는 중…', progress: null })
-            else if (phase === 'prepare') setBusy({ label: '도면을 그리는 중…', progress: null })
-            else if (phase === 'fetch' && total > 0) {
-              setBusy({ label: '도면을 여는 중…', progress: Math.max(0, Math.min(1, processed / total)) })
-            }
+            else if (phase === 'parse') setBusy({ label: pct === null ? '도면을 해석하는 중…' : `도면을 해석하는 중 ${pct}%`, progress: frac })
+            else if (phase === 'prepare') setBusy({ label: pct === null ? '도면을 그리는 중…' : `도면을 그리는 중 ${pct}%`, progress: frac })
+            else if (phase === 'instantiate') setBusy({ label: pct === null ? '도면을 표시하는 중…' : `도면을 표시하는 중 ${pct}%`, progress: frac })
+            else if (phase === 'fetch') setBusy({ label: pct === null ? '도면을 여는 중…' : `도면을 여는 중 ${pct}%`, progress: frac })
           },
         })
       } finally {
@@ -1327,7 +1380,8 @@ export function App() {
       setViewerPixelRatio(viewer, stats.entityCount > 60000 ? 1.25 : 2)
 
       // 레이어 — 보관함에서 연 도면이면 저장된 숨김 레이어를 복원한다
-      const layerList = Array.from(viewer.GetLayers(true)) as LayerInfo[]
+      // v1.0.3: 빈 레이어(객체 0개)도 받아서 접힘 섹션에 넣는다 — GetLayers(false)
+      const layerList = Array.from(viewer.GetLayers(false)) as LayerInfo[]
       const savedVs = vaultMeta?.viewState ?? null
       const savedHidden = savedVs && Array.isArray(savedVs.hiddenLayers) ? savedVs.hiddenLayers : null
       const mappedLayers: LayerInfo[] = layerList.map((l) => {
@@ -1345,6 +1399,7 @@ export function App() {
       setLive(null)
       setReadoutClosed(false)
       setHighlight(null)
+      setLayerTap(null)
 
       const bounds = viewer.GetBounds()
       const insunits = quickHeader.insunits
@@ -1766,7 +1821,7 @@ export function App() {
     const v = viewerRef.current
     if (v && viewerReady && drawing) {
       try {
-        setLayers(Array.from(v.GetLayers(true)) as LayerInfo[])
+        setLayers(Array.from(v.GetLayers(false)) as LayerInfo[])
       } catch {
         /* 무시 */
       }
@@ -1905,7 +1960,36 @@ export function App() {
     }
   }
 
+  /** v1.0.3: 사용자가 실제로 누른 레이어(측정·선택·토글)를 학습해 '자주 본' 상단 배치에 쓴다. */
+  const noteLayerUse = useCallback((name: string | null | undefined) => {
+    const key = (name ?? '').trim()
+    if (!key) return
+    setLayerLearned((prev) => {
+      const next = learnLayerUse(prev, key)
+      saveLayerLearned(next)
+      return next
+    })
+  }, [])
+
+  /** v1.0.3: 별표(핀) 켜기/끄기 */
+  const handleToggleLayerPin = useCallback((name: string) => {
+    setLayerPins((prev) => {
+      const next = prev.includes(name) ? prev.filter((n) => n !== name) : [...prev, name]
+      saveLayerPins(next)
+      return next
+    })
+  }, [])
+
+  /** v1.0.3: 별표 고정·자주 본 학습 기록 초기화 */
+  const handleResetLayerSmart = useCallback(() => {
+    clearLayerSmart()
+    setLayerPins([])
+    setLayerLearned({})
+    setLayerSmartResetTick((n) => n + 1)
+  }, [])
+
   const handleToggleLayer = (name: string, show: boolean) => {
+    noteLayerUse(name)
     if (isSubPaneActive()) {
       const sv = subViewerRef.current
       if (!sv) return
@@ -1990,6 +2074,67 @@ export function App() {
     scheduleStateSave()
   }
 
+  /** v1.0.3: '이 레이어만 보기' — 그 레이어만 켜고 나머지는 끈다 (같은 창의 레이어 전부). */
+  const handleSoloLayer = (pane: 'main' | 'sub', name: string) => {
+    if (pane === 'sub') {
+      const sv = subViewerRef.current
+      if (!sv) return
+      for (const l of subLayers) {
+        const show = l.name === name
+        if (l.visible !== show) sv.ShowLayer(l.name, show)
+      }
+      setSubLayers((prev) => prev.map((l) => ({ ...l, visible: l.name === name })))
+      const next = new Set(subLayers.filter((l) => l.name !== name).map((l) => l.name))
+      subHiddenLayersRef.current = next
+      setSubHiddenLayers(next)
+      return
+    }
+    const v = viewerRef.current
+    if (!v) return
+    for (const l of layers) {
+      const show = l.name === name
+      if (l.visible !== show) v.ShowLayer(l.name, show)
+    }
+    setLayers((prev) => prev.map((l) => ({ ...l, visible: l.name === name })))
+    const next = new Set(layers.filter((l) => l.name !== name).map((l) => l.name))
+    hiddenLayersRef.current = next
+    setHiddenLayers(next)
+    scheduleStateSave()
+  }
+
+  /** v1.0.3: 도면의 선을 콕 탭(일반 보기 모드) → 가까운 선의 레이어를 찾아 액션 팝업을 띄운다. */
+  const handleLayerTapMain = useCallback(
+    async (wx: number, wy: number, tol: number) => {
+      if (!snapRef.current) showToastRef.current('레이어 확인 중…')
+      const snap = snapRef.current ?? (await ensureSnapIndex())
+      if (!snap) return
+      const pick = findNearestSegment(snap, hiddenLayersRef.current, wx, wy, tol)
+      if (!pick) {
+        setLayerTap(null)
+        return
+      }
+      setLayerTap({ pane: 'main', name: pick.layerName })
+      noteLayerUse(pick.layerName)
+    },
+    [ensureSnapIndex, noteLayerUse]
+  )
+
+  const handleLayerTapSub = useCallback(
+    async (wx: number, wy: number, tol: number) => {
+      if (!subSnapRef.current) showToastRef.current('레이어 확인 중…')
+      const snap = subSnapRef.current ?? (await ensureSubSnapIndex())
+      if (!snap) return
+      const pick = findNearestSegment(snap, subHiddenLayersRef.current, wx, wy, tol)
+      if (!pick) {
+        setLayerTap(null)
+        return
+      }
+      setLayerTap({ pane: 'sub', name: pick.layerName })
+      noteLayerUse(pick.layerName)
+    },
+    [ensureSubSnapIndex, noteLayerUse]
+  )
+
   const handleOpenSearch = () => {
     setDrawer('search')
     if (isSubPaneActive()) {
@@ -1998,6 +2143,8 @@ export function App() {
   }
 
   const handleTapPoint = (p: MeasurePoint) => {
+    /* v1.0.3: 측정으로 스냅된 레이어도 '자주 본' 학습에 들어간다 */
+    if (p.layerId !== undefined && p.layerId !== null) noteLayerUse(snapRef.current?.layerNames[p.layerId])
     if (pendingRef.current === null) {
       pendingRef.current = p
       setPending(p)
@@ -2015,6 +2162,7 @@ export function App() {
 
   /** v2.13: 보조 창 측정 점 확정 */
   const handleSubTapPoint = (p: MeasurePoint) => {
+    if (p.layerId !== undefined && p.layerId !== null) noteLayerUse(subSnapRef.current?.layerNames[p.layerId])
     if (subPendingRef.current === null) {
       subPendingRef.current = p
       setSubPending(p)
@@ -2105,6 +2253,8 @@ export function App() {
   /** v1.0.2: 원터치 선택 결과를 기록에 추가 (해당 창의 측정 목록) */
   const addPickToPane = useCallback(
     (pane: 'main' | 'sub', pick: EntityPick) => {
+      /* v1.0.3: 원터치로 고른 선의 레이어를 학습한다 */
+      noteLayerUse(pick.layerName)
       const m = entityPickToMeasurement(pick)
       if (pane === 'sub') {
         subPendingRef.current = null
@@ -2122,7 +2272,7 @@ export function App() {
       setReadoutClosed(false)
       flashOneTouchHint(null)
     },
-    [flashOneTouchHint]
+    [flashOneTouchHint, noteLayerUse]
   )
 
   /** v1.0.2: 주 창 원터치 탭 — 가까운 단일 선분·호·원 선택 (스냅 인덱스가 아직 없으면 먼저 만든다) */
@@ -2158,6 +2308,7 @@ export function App() {
   )
 
   const handleToggleMeasure = () => {
+    setLayerTap(null)
     setMeasureMode((m) => {
       const subActive = isSubPaneActive()
       if (m) {
@@ -2351,7 +2502,7 @@ export function App() {
   // v1.0.1: Android 뒤로 가기 처리 (MainActivity 가 window.__ttakHandleBack() 을 호출)
   //   1) 열린 모달/시트/팝업(더보기 메뉴·검색창 포함) → 그것만 닫기
   //   2) 도면의 측정 모드 · 2분할 → 도면은 유지하고 그것만 끄기
-  //   3) 도면이 열려 있으면 → 「현재 도면을 닫고 목록으로 돌아갈까요?」 확인 팝업
+  //   3) 도면이 열려 있으면 → 「현재 도면을 닫을까요?」 확인 팝업 (v1.0.3: 경고 문구 없이 짧게)
   //   4) 홈(도면 목록) → 「딱도면을 종료할까요?」 확인 팝업
   backHandlerRef.current = () => {
     if (document.querySelector('.nv-menu')) {
@@ -2486,6 +2637,8 @@ export function App() {
                 onTapPoint={handleTapPoint}
                 onLive={handleLiveChange}
                 onPickEntity={handlePickMain}
+                paneActive={!splitOn || activePane === 'main'}
+                onLayerTap={handleLayerTapMain}
               />
               {splitOn && drawing && (
                 <span className="split-pane-tag" data-testid="split-primary-tag">
@@ -2524,6 +2677,8 @@ export function App() {
                     onTapPoint={handleSubTapPoint}
                     onLive={handleSubLiveChange}
                     onPickEntity={handlePickSub}
+                    paneActive={activePane === 'sub'}
+                    onLayerTap={handleLayerTapSub}
                   />
                   <div className="split-secondary-bar" data-testid="split-secondary-bar">
                     <span className="split-file-badge" data-testid="split-secondary-badge" title={subDrawing?.fileName ?? '보조 창'}>
@@ -2589,6 +2744,56 @@ export function App() {
               onClearVault={() => setConfirmClear(true)}
               folderPanel={<FolderPanel onOpenFile={openFile} onToast={showToast} />}
             />
+          )}
+
+          {drawing && layerTap && !measureMode && (
+            <div className="layer-tap-popup" data-testid="layer-tap-popup" role="dialog" aria-label="선택한 선의 레이어">
+              <div className="layer-tap-head">
+                <span
+                  className="swatch"
+                  style={{ background: `#${((activeLayers.find((l) => l.name === layerTap.name)?.color ?? 0x888888) & 0xffffff).toString(16).padStart(6, '0')}` }}
+                  aria-hidden
+                />
+                <span className="layer-tap-label">선택한 선의 레이어</span>
+                <span className="layer-tap-name" data-testid="layer-tap-name">{layerTap.name}</span>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={() => setLayerTap(null)}
+                  aria-label="닫기"
+                  data-testid="layer-tap-close"
+                >
+                  <IconClose width={16} height={16} />
+                </button>
+              </div>
+              <div className="layer-tap-actions">
+                <button
+                  type="button"
+                  className="btn btn-ghost layer-tap-btn"
+                  onClick={() => {
+                    const target = layerTap
+                    setLayerTap(null)
+                    noteLayerUse(target.name)
+                    handleSoloLayer(target.pane, target.name)
+                  }}
+                  data-testid="layer-tap-only"
+                >
+                  이 레이어만 보기
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost layer-tap-btn"
+                  onClick={() => {
+                    const target = layerTap
+                    setLayerTap(null)
+                    handleToggleLayer(target.name, false)
+                  }}
+                  data-testid="layer-tap-off"
+                >
+                  이 레이어만 끄기
+                </button>
+              </div>
+            </div>
           )}
 
           {drawing && !measureMode && !native && (
@@ -2722,7 +2927,18 @@ export function App() {
       />
 
       {drawer === 'layers' && (
-        <LayersSheet layers={activeLayers} onToggle={handleToggleLayer} onAll={handleAllLayers} onBulkToggle={handleBulkLayers} onClose={() => setDrawer(null)} />
+        <LayersSheet
+          layers={activeLayers}
+          onToggle={handleToggleLayer}
+          onAll={handleAllLayers}
+          onBulkToggle={handleBulkLayers}
+          pins={layerPins}
+          learned={layerLearned}
+          onTogglePin={handleToggleLayerPin}
+          onResetSmart={handleResetLayerSmart}
+          resetTick={layerSmartResetTick}
+          onClose={() => setDrawer(null)}
+        />
       )}
       {drawer === 'search' && (
         <SearchSheet items={activeTextItems} loading={activeTextIndexState === 'loading'} progress={activeTextProgress} onJump={handleSearchJump} onClose={() => setDrawer(null)} />
@@ -2794,8 +3010,7 @@ export function App() {
           layer={140}
         >
           <div className="confirm-body">
-            <p data-testid="native-close-message">현재 도면을 닫고 목록으로 돌아갈까요?</p>
-            <p className="confirm-sub">큰 도면은 다시 열 때 불러오는 시간이 걸려요.</p>
+            <p data-testid="native-close-message">현재 도면을 닫을까요?</p>
             <div className="confirm-actions">
               <button type="button" className="btn" onClick={() => setConfirmCloseDrawing(false)} data-testid="native-close-cancel">
                 취소

@@ -496,7 +496,7 @@ function writeLtypeTable(w, lineTypes) {
   w.g(0, 'ENDTAB')
 }
 
-function writeLayerTable(w, layers, lineTypes = []) {
+function writeLayerTable(w, layers, lineTypes = [], dimStyles = []) {
   w.section('TABLES')
   if (lineTypes.length) writeLtypeTable(w, lineTypes)
   w.g(0, 'TABLE'); w.g(2, 'LAYER'); w.g(5, w.nextHandle()); w.g(330, '0'); w.g(100, 'AcDbSymbolTable'); w.g(70, layers.length)
@@ -512,6 +512,23 @@ function writeLayerTable(w, layers, lineTypes = []) {
     w.g(6, l.linetype ?? 'Continuous')
   }
   w.g(0, 'ENDTAB')
+  /* v1.0.3: DIMSTYLE 표 — 합성 DIMENSION(미리 그려진 *D 블록이 없는 치수)의 DIMTXT/DIMSCALE 검증용.
+   * dimStyles: [{ name, values: [[groupCode, value], ...] }] (dimStyleCodes 그룹 코드)
+   */
+  if (dimStyles.length) {
+    w.g(0, 'TABLE'); w.g(2, 'DIMSTYLE'); w.g(5, w.nextHandle()); w.g(330, '0'); w.g(100, 'AcDbSymbolTable'); w.g(70, dimStyles.length)
+    for (const s of dimStyles) {
+      w.g(0, 'DIMSTYLE')
+      w.g(105, w.nextHandle())
+      w.g(330, w.nextHandle())
+      w.g(100, 'AcDbSymbolTableRecord')
+      w.g(100, 'AcDbDimStyleTableRecord')
+      w.g(2, s.name)
+      w.g(70, 0)
+      for (const [code, value] of s.values) w.g(code, value)
+    }
+    w.g(0, 'ENDTAB')
+  }
   w.endsec()
 }
 
@@ -1829,6 +1846,150 @@ export function buildV213Display() {
   return w.text()
 }
 
+// 16) v103-dim-mask.dxf — 딱도면 v1.0.3: 치수 문자 배경 마스크(반투명·최소 여백) · 치수 글씨 크기(캡 높이·\H) 검증용 익명 픽스처.
+//   - 레이어 V103-CH(초록) 찬넬 선 위로 V103-DIM(마젠타) 치수 글자가 지나간다.
+//   - *D300/*D3300 미리 그려진 치수 블록의 MTEXT 에 배경 마스크(90=2 도면 배경색, 45=1.5) →
+//     반투명(0.58) 이라 뒤 초록 선이 비쳐 보이고, 여백은 글자 높이의 8% 이하로 붙는다.
+//   - 합성 DIMENSION(블록 없음, DIMSTYLE V103DIM: DIMTXT 100 · DIMSCALE 1) → 글씨 높이 100.
+//   - MTEXT \H0.7x;(상대) · \H150;(절대) · 범위 {…} 복원 · TEXT 'HHH'(캡 높이 100) 검증.
+//   - 전체 bbox x 0..3000 · y 0..2800
+// ============================================================================
+export function buildV103DimMask() {
+  const w = new DxfWriter()
+  writeHeader(w, { ltscale: 1 })
+  writeLayerTable(
+    w,
+    [
+      { name: '0', color: 7 },
+      { name: 'V103-CH', color: 3 },
+      { name: 'V103-DIM', color: 6 },
+      { name: 'V103-TXT', color: 7 },
+    ],
+    [],
+    [
+      {
+        name: 'V103DIM',
+        values: [
+          [40, '1.0'], // DIMSCALE
+          [41, '100.0'], // DIMASZ
+          [42, '50.0'], // DIMEXO
+          [44, '50.0'], // DIMEXE
+          [140, '100.0'], // DIMTXT — 치수 글씨 높이
+          [147, '50.0'], // DIMGAP
+          [271, '0'], // DIMDEC — 소수 0자리
+          [278, '46'], // DIMDSEP '.'
+          [78, '8'], // DIMZIN — 뒤쪽 0 생략
+          [176, '256'], // DIMCLRD BYLAYER
+          [177, '256'], // DIMCLRE BYLAYER
+          [178, '256'], // DIMCLRT BYLAYER
+        ],
+      },
+    ]
+  )
+
+  w.section('BLOCKS')
+  beginBlock(w, '*Model_Space', [0, 0])
+  endBlock(w)
+
+  // 치수 '300' — 수평 찬넬(y 1000·1060) 위. 글자 중심 (1500, 1030) · 높이 100 · 배경 마스크.
+  beginBlock(w, '*D300', [0, 0])
+  line(w, '0', 1350, 1030, 1650, 1030, { handle: 'E401' })
+  mtext(w, '0', '300', 1500, 1030, 100, { handle: 'E402', attachment: 5, bg: 2, bgScale: 1.5 })
+  endBlock(w)
+
+  // 치수 '3300' — 수직 찬넬(x 2300·2360) 위. 90° 회전 · 높이 100 · 배경 마스크.
+  beginBlock(w, '*D3300', [0, 0])
+  line(w, '0', 2330, 1300, 2330, 1600, { handle: 'E411' })
+  mtext(w, '0', '3300', 2330, 1500, 100, { handle: 'E412', attachment: 5, rot: 90, bg: 2, bgScale: 1.5 })
+  endBlock(w)
+  w.endsec()
+
+  w.section('ENTITIES')
+  // 초록 찬넬: 수평 2줄(y 1000·1060) · 수직 2줄(x 2300·2360) · 합성 치수용 수평 2줄(y 1900·1960)
+  line(w, 'V103-CH', 0, 1000, 3000, 1000, { handle: 'E001' })
+  line(w, 'V103-CH', 0, 1060, 3000, 1060, { handle: 'E002' })
+  line(w, 'V103-CH', 2300, 1200, 2300, 1800, { handle: 'E003' })
+  line(w, 'V103-CH', 2360, 1200, 2360, 1800, { handle: 'E004' })
+  line(w, 'V103-CH', 200, 1900, 1500, 1900, { handle: 'E005' })
+  line(w, 'V103-CH', 200, 1960, 1500, 1960, { handle: 'E006' })
+
+  // 미리 그려진 블록을 참조하는 DIMENSION 두 개
+  dimension(w, 'V103-DIM', '*D300', 1500, 1030, 1500, 1030, { handle: 'E101', measurement: 300, style: 'V103DIM' })
+  dimension(w, 'V103-DIM', '*D3300', 2330, 1500, 2330, 1500, { handle: 'E102', measurement: 300, dimType: 1, style: 'V103DIM' })
+
+  // 블록 없는 합성 DIMENSION — DIMSTYLE V103DIM(DIMTXT 100 · DIMSCALE 1) → 글씨 높이 100
+  w.g(0, 'DIMENSION')
+  writeCommon(w, { handle: 'E103', layer: 'V103-DIM' })
+  w.g(100, 'AcDbDimension')
+  w.g(10, '300.0'); w.g(20, '1900.0'); w.g(30, '0.0')
+  w.g(70, 0)
+  w.g(71, 5)
+  w.g(42, '600.0')
+  w.g(1, '')
+  w.g(3, 'V103DIM')
+  w.g(100, 'AcDbAlignedDimension')
+  w.g(13, '300.0'); w.g(23, '1900.0'); w.g(33, '0.0')
+  w.g(14, '900.0'); w.g(24, '1900.0'); w.g(34, '0.0')
+
+  // 글씨 높이 감사용 TEXT 'HHH' — 캡 높이 = 글자 높이 100 (대문자 H 기준)
+  textEnt(w, 'V103-TXT', 'HHH', 300, 2400, 100, { handle: 'E201' })
+  // MTEXT 기준 '3300' · \H0.7x; 상대 · \H150; 절대 · 범위 {…} 복원 · 대조군
+  mtext(w, 'V103-TXT', '3300', 300, 2700, 100, { handle: 'E202', attachment: 1 })
+  mtext(w, 'V103-TXT', '{\\H0.7x;1950}', 900, 2700, 100, { handle: 'E203', attachment: 1 })
+  mtext(w, 'V103-TXT', '{\\H150;1950}', 1500, 2700, 100, { handle: 'E204', attachment: 1 })
+  mtext(w, 'V103-TXT', 'A {\\H0.5x;B} C', 2100, 2700, 100, { handle: 'E205', attachment: 1 })
+  mtext(w, 'V103-TXT', '1950', 2700, 2700, 100, { handle: 'E206', attachment: 1 })
+  w.endsec()
+  w.g(0, 'EOF')
+  return w.text()
+}
+
+// 17) v103-layers.dxf — 딱도면 v1.0.3: 레이어 스마트 정렬(핀 고정 · 클릭 학습 · 유채색/객체 수 우선 · 꺼진 것만 · 접힘) 검증용 익명 픽스처.
+//   - V103-GRN-BIG(초록 30줄) · V103-GRN-SMALL(초록 2줄) · V103-WHT-BIG(흰색 30줄 · 무채색) · V103-LEARN(회색 5줄)
+//   - V103-OFF(빨강 3줄 · 62=-2 꺼짐) · V103-OFF2(파랑 1줄 · 꺼짐)
+//   - V103-EMPTY(객체 0개) · DEFPOINTS(2줄) · 0(객체 0개)
+// ============================================================================
+export function buildV103Layers() {
+  const w = new DxfWriter()
+  writeHeader(w, { ltscale: 1 })
+  writeLayerTable(w, [
+    { name: '0', color: 7 },
+    { name: 'V103-GRN-BIG', color: 3 },
+    { name: 'V103-GRN-SMALL', color: 3 },
+    { name: 'V103-WHT-BIG', color: 7 },
+    { name: 'V103-LEARN', color: 8 },
+    { name: 'V103-OFF', color: -2 },
+    { name: 'V103-OFF2', color: -2 },
+    { name: 'V103-EMPTY', color: 4 },
+    { name: 'DEFPOINTS', color: 7 },
+  ])
+  w.section('BLOCKS')
+  beginBlock(w, '*Model_Space', [0, 0])
+  endBlock(w)
+  w.endsec()
+  w.section('ENTITIES')
+  for (let i = 0; i < 30; i++) {
+    line(w, 'V103-GRN-BIG', 0, i * 100, 1000, i * 100, { handle: w.nextHandle() })
+  }
+  line(w, 'V103-GRN-SMALL', 0, 3100, 500, 3100, { handle: w.nextHandle() })
+  line(w, 'V103-GRN-SMALL', 0, 3150, 500, 3150, { handle: w.nextHandle() })
+  for (let i = 0; i < 30; i++) {
+    line(w, 'V103-WHT-BIG', 0, 4000 + i * 50, 1000, 4000 + i * 50, { handle: w.nextHandle() })
+  }
+  for (let i = 0; i < 5; i++) {
+    line(w, 'V103-LEARN', 0, 6500 + i * 50, 1000, 6500 + i * 50, { handle: w.nextHandle() })
+  }
+  for (let i = 0; i < 3; i++) {
+    line(w, 'V103-OFF', 0, 7500 + i * 50, 1000, 7500 + i * 50, { handle: w.nextHandle() })
+  }
+  line(w, 'V103-OFF2', 0, 8000, 1000, 8000, { handle: w.nextHandle() })
+  line(w, 'DEFPOINTS', 0, 9000, 1000, 9000, { handle: w.nextHandle() })
+  line(w, 'DEFPOINTS', 0, 9050, 1000, 9050, { handle: w.nextHandle() })
+  w.endsec()
+  w.g(0, 'EOF')
+  return w.text()
+}
+
 // CLI
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const a = buildXclipBasic()
@@ -1859,6 +2020,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   fs.writeFileSync(path.join(FIX, 'v212-display.dxf'), n212)
   const n213 = buildV213Display()
   fs.writeFileSync(path.join(FIX, 'v213-display.dxf'), n213)
+  const v103dim = buildV103DimMask()
+  fs.writeFileSync(path.join(FIX, 'v103-dim-mask.dxf'), v103dim)
+  const v103lay = buildV103Layers()
+  fs.writeFileSync(path.join(FIX, 'v103-layers.dxf'), v103lay)
   console.log(`[gen-stress-dxf] xclip-basic.dxf ${(a.length / 1024).toFixed(1)} KB`)
   console.log(`[gen-stress-dxf] stress-135layers.dxf ${(b.length / 1024 / 1024).toFixed(2)} MB`)
   console.log(`[gen-stress-dxf] v22-display.dxf ${(d.length / 1024).toFixed(1)} KB`)
@@ -1873,6 +2038,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   console.log(`[gen-stress-dxf] v211-huge-snap.dxf ${(m211.length / 1024).toFixed(1)} KB`)
   console.log(`[gen-stress-dxf] v212-display.dxf ${(n212.length / 1024).toFixed(1)} KB`)
   console.log(`[gen-stress-dxf] v213-display.dxf ${(n213.length / 1024).toFixed(1)} KB`)
+  console.log(`[gen-stress-dxf] v103-dim-mask.dxf ${(v103dim.length / 1024).toFixed(1)} KB`)
+  console.log(`[gen-stress-dxf] v103-layers.dxf ${(v103lay.length / 1024).toFixed(1)} KB`)
   // --big: 성능 실측용 대형 변형(약 27만 엔티티, 21MB급 현장 DWG 의 DXF 규모에 가깝게)
   if (process.argv.includes('--big')) {
     const c = buildStress135(10)

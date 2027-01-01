@@ -30,6 +30,10 @@ interface ViewerStageProps {
   onLive: (live: LiveState | null) => void
   /** v1.0.2: 원터치 탭 — 도면 좌표와 허용 반경(도면 단위)을 넘긴다 */
   onPickEntity: (x: number, y: number, tol: number) => void
+  /** v1.0.3: 이 창이 활성 창인가 (2분할에서 비활성 창을 누르는 첫 탭은 창 전환에만 쓴다) */
+  paneActive?: boolean
+  /** v1.0.3: 일반 보기 모드에서 도면을 콕 탭 → 그 위치의 선 레이어 액션 팝업 */
+  onLayerTap?: (x: number, y: number, tol: number) => void
   /** v2.13: 2분할 보조 창이면 'sub-' — 오버레이·캔버스 testid 를 겹치지 않게 구분한다 */
   testIdPrefix?: string
 }
@@ -620,6 +624,8 @@ export function ViewerStage(props: ViewerStageProps) {
     let gesture: TouchGesture = { stage: 'idle' }
     // v1.0.2: 원터치 모드 탭 추적 — 짧은 제자리 탭(움직임 < LONG_PRESS_MOVE_TOL)이면 그 위치의 선을 고른다
     let tapCand: { pointerId: number; x: number; y: number; moved: boolean } | null = null
+    // v1.0.3: 일반 보기 모드(측정 꺼짐) 콕 탭 추적 — 짧고 제자리인 탭이면 그 선의 레이어 팝업
+    let plainTap: { pointerId: number; x: number; y: number; t: number; moved: boolean } | null = null
 
     const flush = () => {
       raf = 0
@@ -724,7 +730,19 @@ export function ViewerStage(props: ViewerStageProps) {
 
     // 캡처 단계(창)에서 먼저 받아 OrbitControls(같은 캔버스의 버블 리스너)보다 앞선다
     const onWinPointerDown = (e: PointerEvent) => {
-      if (!propsRef.current.measureMode) return
+      if (!propsRef.current.measureMode) {
+        /* v1.0.3: 일반 보기 모드 — 도면을 콕 탭하면 그 선의 레이어 액션(이 레이어만 끄기/보기).
+         * 드래그(이동) · 핀치 · 비활성 창 전환 탭은 제외한다.
+         */
+        plainTap = null
+        if (!propsRef.current.onLayerTap) return
+        if (propsRef.current.paneActive === false) return
+        if (e.target !== canvas) return
+        if (e.pointerType === 'mouse' && e.button !== 0) return
+        if (!e.isPrimary) return
+        plainTap = { pointerId: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), moved: false }
+        return
+      }
       if (e.target !== canvas) return
       // v1.0.2 원터치 측정: 짧은 탭 = 그 위치의 선 하나 선택.
       // v1.0.2 UI(1702): 원터치에서도 꾹 누르면(터치 0.5초 롱프레스) 2점 모드와 똑같이 루페(×5 확대경)로
@@ -841,7 +859,15 @@ export function ViewerStage(props: ViewerStageProps) {
     }
 
     const onWinPointerMove = (e: PointerEvent) => {
-      if (!propsRef.current.measureMode) return
+      if (!propsRef.current.measureMode) {
+        if (
+          plainTap && e.pointerId === plainTap.pointerId &&
+          Math.hypot(e.clientX - plainTap.x, e.clientY - plainTap.y) >= LONG_PRESS_MOVE_TOL
+        ) {
+          plainTap.moved = true
+        }
+        return
+      }
       // v1.0.2 원터치: 탭 후보가 움직이면 탭 취소 (도면 팬/줌으로 통과)
       // v1.0.2 UI(1702): 롱프레스 대기·루페 캡처 중 이동은 아래 공통 경로(팬 전환 · 0.5× 미세 이동)로 흐른다
       if (propsRef.current.measureKind === 'onetouch') {
@@ -871,6 +897,16 @@ export function ViewerStage(props: ViewerStageProps) {
     }
 
     const onWinPointerUp = (e: PointerEvent) => {
+      if (!propsRef.current.measureMode) {
+        const t = plainTap
+        plainTap = null
+        if (!t || t.pointerId !== e.pointerId || t.moved) return
+        if (Math.hypot(e.clientX - t.x, e.clientY - t.y) >= LONG_PRESS_MOVE_TOL) return
+        if (performance.now() - t.t > 400) return
+        const hit = tapWorldAt(e.clientX, e.clientY)
+        if (hit && propsRef.current.onLayerTap) propsRef.current.onLayerTap(hit.wx, hit.wy, hit.unitsPerPx * PICK_TOLERANCE_PX)
+        return
+      }
       // v1.0.2 원터치: 제자리 탭이면 그 지점에서 가장 가까운 선 하나를 고른다
       // v1.0.2 UI(1702): 꾹 누르기 루페 캡처 중이면 루페 커서 위치의 선을 고른다
       if (propsRef.current.measureKind === 'onetouch') {
@@ -932,6 +968,10 @@ export function ViewerStage(props: ViewerStageProps) {
 
     const onWinPointerCancel = (e: PointerEvent) => {
       tapCand = null
+      if (!propsRef.current.measureMode) {
+        plainTap = null
+        return
+      }
       if (gesture.stage === 'pending' && e.pointerId === gesture.pointerId) {
         window.clearTimeout(gesture.timer)
         gesture = { stage: 'idle' }
@@ -981,6 +1021,7 @@ export function ViewerStage(props: ViewerStageProps) {
       if (gesture.stage === 'pending') window.clearTimeout(gesture.timer)
       gesture = { stage: 'idle' }
       tapCand = null
+      plainTap = null
       captureRef.current = null
       // v2.15: 뷰어가 바뀌거나 언마운트될 때 루페용 GPU 자원을 해제한다
       disposeLoupeGpu()

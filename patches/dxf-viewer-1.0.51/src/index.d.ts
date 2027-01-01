@@ -51,7 +51,7 @@ export type DxfViewerOptions = {
 export type DxfViewerLoadParams = {
     url: string,
     fonts?: string[] | null,
-    progressCbk?: ((phase: "font" | "fetch" | "parse" | "prepare",
+    progressCbk?: ((phase: "font" | "fetch" | "parse" | "prepare" | "instantiate",
                    processedSize: number, totalSize: number) => void) | null,
     workerFactory?: (() => Worker) | null
 }
@@ -61,7 +61,11 @@ export type LayerInfo = {
     displayName: string,
     color: number,
     /** False for a layer the drawing has switched off. Follows ShowLayer() afterwards. */
-    visible: boolean
+    visible: boolean,
+    /** v1.0.3: number of scene objects (batches) on the layer - 0 for an empty layer. */
+    objectCount: number,
+    /** v1.0.3: total vertex count of the layer's scene objects. */
+    vertexCount: number
 }
 
 export type EventName = "loaded" | "cleared" | "destroyed" | "resized" | "pointerdown" |

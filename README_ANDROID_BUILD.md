@@ -66,7 +66,7 @@ keyPassword=<키 비밀번호>
 
 1. Play Console → 앱 **딱도면** → 테스트 → **비공개 테스트** → 새 버전 만들기
 2. `android/app/build/outputs/bundle/release/app-release.aab` 업로드
-3. 출시 노트: "v1.0.3 — 버전 안정화(원터치 측정 · 2점 스냅 필터 · 설정 정보 3섹션 · 원터치 루페 · 폴더 안내)"
+3. 출시 노트: "v1.0.3 — 레이어 스마트 정렬 · 치수 배경 마스크 반투명/글씨 크기 보정 · 로딩 진행률·DWG 캐시 · 도면 닫기 확인 팝업 복원"
 4. **결제/후원 없음** (Play Billing 미포함 · 광고 SDK 0) · **전체 저장소 권한(`MANAGE_EXTERNAL_STORAGE`) 없음**
 5. 데이터 안전성 양식: "앱이 수집하는 데이터 없음" (도면·파일은 기기 안에서만 처리, 네트워크 전송 없음)
 6. v1.0.3 도 **광고 포함 여부: 아니오** (외부 광고 SDK 0 · `딱공수` 자체 배너만)
@@ -87,13 +87,13 @@ keyPassword=<키 비밀번호>
 
 - Android 권한: `INTERNET` 만 있다(WebView 로컬 서버용 · 외부 요청 0). **저장소 권한 없음** (`READ_EXTERNAL_STORAGE`/`MANAGE_EXTERNAL_STORAGE` 미선언).
 
-## 6-0. v1.0.3 — 앱 버전 올림 (versionCode 4)
+## 6-0. v1.0.3 — 레이어 스마트 정렬 · 치수 마스크/글씨 보정 · 로딩 성능 · 닫기 확인 팝업 복원
 
 | 항목 | 값 |
 | --- | --- |
 | 버전 | `versionCode 4` · `versionName "1.0.3"` · `APP_VERSION = '1.0.3'` |
-| 변경 | 버전 필드만 올림 — 기능·UI·아이콘은 v1.0.2 + icon62 + v1.0.2 UI 4건 그대로 |
-| 출시 노트 | "v1.0.3 — 버전 안정화(원터치 측정 · 2점 스냅 필터 · 설정 정보 3섹션 · 원터치 루페 · 폴더 안내)" |
+| 변경 | v1.0.2 + icon62 + v1.0.2 UI 4건 위에 **1-c** 레이어 스마트 정렬(핀·클릭 학습·유채색/객체 수 우선·빈 레이어/DEFPOINTS 접힘·선 탭 레이어 팝업) · **1-d** 치수 배경 마스크 반투명 0.58·여백 최대 8%·글씨 높이(`sCapHeight`·`\H`) 보정 · **1-f** 로딩 진행률 %·DWG→DXF IndexedDB 캐시(120MB·4건 LRU)·XCLIP 배치 스킵 · **도면 닫기 확인 팝업 복원**(`native-close-modal`, 「현재 도면을 닫을까요?」 [취소]/[닫기], 로딩 경고 문구 없음) |
+| 출시 노트 | "v1.0.3 — 레이어 스마트 정렬 · 치수 배경 마스크 반투명/글씨 크기 보정 · 로딩 진행률·DWG 캐시 · 도면 닫기 확인 팝업 복원" |
 
 ## 6-1. v1.0.2 에서 추가된 기능 — 원터치 측정 · 2점 스냅 필터
 
@@ -120,7 +120,7 @@ keyPassword=<키 비밀번호>
 | 네이티브 설정 슬림 | `UI 포인트 색상` 1줄 접힘 → 탭하면 4팔레트 펼침(`앰버 골드` 오타 수정) · 직교 1줄 설명 · 스냅 인덱스 진단 박스 제거 · 맨 아래 `버전 정보 v1.0.1` |
 | 네이티브 정보 시트 | `이 기기 보관함(IndexedDB)` 섹션 숨김 · `모두 기기 안에서 실행돼요` · 개발 메모 제거 · `개인정보처리방침` 링크(`https://ttakdev.github.io/ttakdomyeon-privacy/`) · 딱공수 패키지명 1회 |
 | 부팅 로딩(스플래시) | `#0B1220` + 공식 아이콘 + `딱도면` + `DWG · DXF 도면 뷰어` — React 오버레이(약 1초 후 페이드아웃, 새 의존성 0) · Android splash 배경/색 `#0B1220` |
-| Android 뒤로 가기 | `MainActivity` `OnBackPressedCallback` → `window.__ttakHandleBack()`: 열린 모달/시트/메뉴 닫기 → 측정·2분할 해제 → 「현재 도면을 닫고 목록으로 돌아갈까요?」 → 홈에서는 「딱도면을 종료할까요?」 → `exitApp` |
+| Android 뒤로 가기 | `MainActivity` `OnBackPressedCallback` → `window.__ttakHandleBack()`: 열린 모달/시트/메뉴 닫기 → 측정·2분할 해제 → 「현재 도면을 닫을까요?」 확인 팝업([취소]/[닫기] · 경고 문구 없음) → 홈에서는 「딱도면을 종료할까요?」 → `exitApp` |
 | Edge-to-Edge 시스템 바 겹침 수정 | `MainActivity.applyEdgeToEdgeInsets()` — `systemBars + displayCutout` 만큼 decorView padding(배경 `#0B1220`) + 밝은 아이콘 + WebView inset 0(이중 여백 방지), IME 높이 처리 |
 
 ## 7. 빌드 환경에서 확인된 것 / 확인 못 한 것

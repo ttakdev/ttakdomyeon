@@ -6,6 +6,10 @@ export interface LayerInfo {
   displayName: string
   color: number
   visible: boolean
+  /** v1.0.3: 레이어 스마트 정렬용 — 씬 객체(배치 묶음) 수. 0 이면 빈 레이어. */
+  objectCount?: number
+  /** v1.0.3: 레이어의 씬 객체 정점 수 합 (객체 수 많은 레이어 우선 정렬용) */
+  vertexCount?: number
 }
 
 export interface Point2 {
