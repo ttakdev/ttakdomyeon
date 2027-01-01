@@ -1,7 +1,7 @@
 // 딱도면 전역 설정
 
 export const APP_NAME = '딱도면'
-export const APP_VERSION = '1.0.2'
+export const APP_VERSION = '1.0.3'
 /** 사용자에게 보여 주는 릴리스 표기 (v2.16 … 설정 창 상태 1줄) */
 export const APP_RELEASE = 'v2.16'
 export const APP_TAGLINE = '광고 없음 · 오프라인 DWG/DXF 뷰어'

@@ -1,6 +1,6 @@
-# 딱도면 v1.0.2 — Android AAB 빌드·서명 가이드
+# 딱도면 v1.0.3 — Android AAB 빌드·서명 가이드
 
-- 앱 이름: **딱도면** · 패키지명: **`com.ttakdomyeon.app`** · `versionCode 3` · `versionName "1.0.2"`
+- 앱 이름: **딱도면** · 패키지명: **`com.ttakdomyeon.app`** · `versionCode 4` · `versionName "1.0.3"`
 - 구조: **Capacitor 9** (`@capacitor/core` · `@capacitor/cli` · `@capacitor/android`) — `dist/` 웹 자산을 앱 번들 안에 통째로 넣는 **100% 오프라인 자립 번들** (GitHub 저장소가 Private 이어도 그대로 동작)
 - 이 폴더의 `android/` 가 곧 Android Studio 프로젝트다.
 
@@ -66,10 +66,10 @@ keyPassword=<키 비밀번호>
 
 1. Play Console → 앱 **딱도면** → 테스트 → **비공개 테스트** → 새 버전 만들기
 2. `android/app/build/outputs/bundle/release/app-release.aab` 업로드
-3. 출시 노트: "v1.0.2 — 원터치 측정(선 한 번 탭으로 길이·각도·X/Y 증가 즉시 기록) · 2점 스냅 필터(끝점만 · 같은 레이어) · 호/원 길이 측정"
+3. 출시 노트: "v1.0.3 — 버전 안정화(원터치 측정 · 2점 스냅 필터 · 설정 정보 3섹션 · 원터치 루페 · 폴더 안내)"
 4. **결제/후원 없음** (Play Billing 미포함 · 광고 SDK 0) · **전체 저장소 권한(`MANAGE_EXTERNAL_STORAGE`) 없음**
 5. 데이터 안전성 양식: "앱이 수집하는 데이터 없음" (도면·파일은 기기 안에서만 처리, 네트워크 전송 없음)
-6. v1.0.2 도 **광고 포함 여부: 아니오** (외부 광고 SDK 0 · `딱공수` 자체 배너만)
+6. v1.0.3 도 **광고 포함 여부: 아니오** (외부 광고 SDK 0 · `딱공수` 자체 배너만)
 
 ## 6. v1.0.0 안에 들어간 Android 기능
 
@@ -86,6 +86,14 @@ keyPassword=<키 비밀번호>
 | 아이콘·스플래시 | 확정 CAD 아이콘 3종 → `public/icons/` · `android/res/mipmap-*`(적응형 `ic_launcher_foreground` 포함) · 어두운 스플래시 |
 
 - Android 권한: `INTERNET` 만 있다(WebView 로컬 서버용 · 외부 요청 0). **저장소 권한 없음** (`READ_EXTERNAL_STORAGE`/`MANAGE_EXTERNAL_STORAGE` 미선언).
+
+## 6-0. v1.0.3 — 앱 버전 올림 (versionCode 4)
+
+| 항목 | 값 |
+| --- | --- |
+| 버전 | `versionCode 4` · `versionName "1.0.3"` · `APP_VERSION = '1.0.3'` |
+| 변경 | 버전 필드만 올림 — 기능·UI·아이콘은 v1.0.2 + icon62 + v1.0.2 UI 4건 그대로 |
+| 출시 노트 | "v1.0.3 — 버전 안정화(원터치 측정 · 2점 스냅 필터 · 설정 정보 3섹션 · 원터치 루페 · 폴더 안내)" |
 
 ## 6-1. v1.0.2 에서 추가된 기능 — 원터치 측정 · 2점 스냅 필터
 

@@ -282,14 +282,12 @@ export function ViewerStage(props: ViewerStageProps) {
     return { cx: px, cy: py }
   }
 
-  /** v1.0.2: 화면 포인터 위치 → 도면 좌표 + 1 CSS px 당 도면 단위 (원터치 탭 선택용) */
-  const tapWorldAt = (clientX: number, clientY: number): { wx: number; wy: number; unitsPerPx: number } | null => {
+  /** v1.0.2: 캔버스 좌표(캔버스 원점 기준 CSS px) → 도면 좌표 + 1 CSS px 당 도면 단위 (원터치 탭 선택용) */
+  const tapWorldAtCanvas = (px: number, py: number): { wx: number; wy: number; unitsPerPx: number } | null => {
     const v = viewerRef.current
     if (!v) return null
     try {
       const rect = v.GetCanvas().getBoundingClientRect()
-      const px = clientX - rect.left
-      const py = clientY - rect.top
       if (px < 0 || py < 0 || px > rect.width || py > rect.height) return null
       const scene = v.CanvasToSceneCoord(px, py)
       const origin = v.GetOrigin()
@@ -302,6 +300,14 @@ export function ViewerStage(props: ViewerStageProps) {
     } catch {
       return null
     }
+  }
+
+  /** v1.0.2: 화면 포인터 위치 → 도면 좌표 + 1 CSS px 당 도면 단위 (원터치 탭 선택용) */
+  const tapWorldAt = (clientX: number, clientY: number): { wx: number; wy: number; unitsPerPx: number } | null => {
+    const v = viewerRef.current
+    if (!v) return null
+    const rect = v.GetCanvas().getBoundingClientRect()
+    return tapWorldAtCanvas(clientX - rect.left, clientY - rect.top)
   }
 
   /** 화면 포인터 위치 → 도면 좌표 · OSNAP · ORTHO 후보 계산 (v2.16: 터치 루페는 위쪽 오프셋 + 0.75× 감속 커서를 쓴다) */
@@ -642,6 +648,24 @@ export function ViewerStage(props: ViewerStageProps) {
       clearLive()
     }
 
+    /**
+     * v1.0.2 UI(1702): 원터치 캡처(꾹 누르기 루페 · 마우스 즉시 캡처) 종료 —
+     * 루페 십자선 커서(터치면 손가락보다 52px 위 · 0.5× 감속) 위치에서 가장 가까운 선 하나를 고른다.
+     */
+    const finishOneTouch = (pointerId: number, clientX: number, clientY: number) => {
+      const cap = captureRef.current
+      if (!cap || cap.pointerId !== pointerId) return false
+      queued = null
+      const cur = resolveCursor(clientX, clientY, cap)
+      captureRef.current = null
+      clearLive()
+      if (cur) {
+        const hit = tapWorldAtCanvas(cur.cx, cur.cy)
+        if (hit) propsRef.current.onPickEntity(hit.wx, hit.wy, hit.unitsPerPx * PICK_TOLERANCE_PX)
+      }
+      return true
+    }
+
     /** 루페 캡처 세션 종료 — 손을 떼면(commit=true) 그 위치에 점 확정 (v2.16: 같은 touchAnchor 로 커서를 계산해 확정점도 동일 좌표) */
     const finishAt = (pointerId: number, clientX: number, clientY: number, commit: boolean) => {
       const cap = captureRef.current
@@ -702,15 +726,31 @@ export function ViewerStage(props: ViewerStageProps) {
     const onWinPointerDown = (e: PointerEvent) => {
       if (!propsRef.current.measureMode) return
       if (e.target !== canvas) return
-      // v1.0.2 원터치 측정: 루페·캡처 없이 탭만 추적한다 (드래그는 OrbitControls 팬/줌 그대로 통과)
+      // v1.0.2 원터치 측정: 짧은 탭 = 그 위치의 선 하나 선택.
+      // v1.0.2 UI(1702): 원터치에서도 꾹 누르면(터치 0.5초 롱프레스) 2점 모드와 똑같이 루페(×5 확대경)로
+      //   선 위를 정밀 조준하고, 손을 떼는 순간 루페 커서 위치의 선을 고른다. 마우스는 2점 모드처럼 누르는 즉시 루페.
       if (propsRef.current.measureKind === 'onetouch') {
         if (e.pointerType === 'mouse') {
           if (e.button !== 0) return
+          if (e.shiftKey || e.ctrlKey || e.metaKey) return
         } else if (!e.isPrimary) {
           tapCand = null
           return
         }
+        if (captureRef.current || gesture.stage !== 'idle') return
         tapCand = { pointerId: e.pointerId, x: e.clientX, y: e.clientY, moved: false }
+        if (e.pointerType === 'touch') {
+          const pointerId = e.pointerId
+          const startX = e.clientX
+          const startY = e.clientY
+          const timer = window.setTimeout(activateLongPress, LONG_PRESS_MS)
+          gesture = { stage: 'pending', pointerId, startX, startY, lastX: startX, lastY: startY, timer }
+          return
+        }
+        // 마우스·펜: 누르는 즉시 루페 캡처 (2점 모드 데스크톱과 동일)
+        e.stopPropagation()
+        e.preventDefault()
+        startCapture(e)
         return
       }
       if (e.pointerType === 'touch') {
@@ -770,8 +810,15 @@ export function ViewerStage(props: ViewerStageProps) {
         const t = e.changedTouches[0]
         gesture = { stage: 'idle' }
         if (t && propsRef.current.measureMode) {
-          const res = computeAt(t.clientX, t.clientY, true)
-          if (res) propsRef.current.onTapPoint(res.live.b)
+          if (propsRef.current.measureKind === 'onetouch') {
+            // v1.0.2 UI(1702): 원터치 짧은 탭 — 그 위치의 선 하나 선택
+            tapCand = null
+            const hit = tapWorldAt(t.clientX, t.clientY)
+            if (hit) propsRef.current.onPickEntity(hit.wx, hit.wy, hit.unitsPerPx * PICK_TOLERANCE_PX)
+          } else {
+            const res = computeAt(t.clientX, t.clientY, true)
+            if (res) propsRef.current.onTapPoint(res.live.b)
+          }
         }
         return
       }
@@ -779,7 +826,15 @@ export function ViewerStage(props: ViewerStageProps) {
         const t = e.changedTouches[0]
         const g = gesture
         gesture = { stage: 'idle' }
-        if (t) finishAt(g.pointerId, t.clientX, t.clientY, true)
+        if (t) {
+          if (propsRef.current.measureKind === 'onetouch') {
+            // v1.0.2 UI(1702): 원터치 롱프레스 루페 — 손을 떼면 루페 커서 위치의 선 선택
+            tapCand = null
+            finishOneTouch(g.pointerId, t.clientX, t.clientY)
+          } else {
+            finishAt(g.pointerId, t.clientX, t.clientY, true)
+          }
+        }
         return
       }
       if (gesture.stage === 'pinch' || gesture.stage === 'pan') gesture = { stage: 'idle' }
@@ -788,11 +843,11 @@ export function ViewerStage(props: ViewerStageProps) {
     const onWinPointerMove = (e: PointerEvent) => {
       if (!propsRef.current.measureMode) return
       // v1.0.2 원터치: 탭 후보가 움직이면 탭 취소 (도면 팬/줌으로 통과)
+      // v1.0.2 UI(1702): 롱프레스 대기·루페 캡처 중 이동은 아래 공통 경로(팬 전환 · 0.5× 미세 이동)로 흐른다
       if (propsRef.current.measureKind === 'onetouch') {
         if (tapCand && e.pointerId === tapCand.pointerId) {
           if (Math.hypot(e.clientX - tapCand.x, e.clientY - tapCand.y) >= LONG_PRESS_MOVE_TOL) tapCand.moved = true
         }
-        return
       }
       if (gesture.stage === 'pending') {
         if (e.pointerId !== gesture.pointerId) return
@@ -817,10 +872,36 @@ export function ViewerStage(props: ViewerStageProps) {
 
     const onWinPointerUp = (e: PointerEvent) => {
       // v1.0.2 원터치: 제자리 탭이면 그 지점에서 가장 가까운 선 하나를 고른다
+      // v1.0.2 UI(1702): 꾹 누르기 루페 캡처 중이면 루페 커서 위치의 선을 고른다
       if (propsRef.current.measureKind === 'onetouch') {
         const t = tapCand
         tapCand = null
-        if (!t || e.pointerId !== t.pointerId || t.moved || !propsRef.current.measureMode) return
+        if (!propsRef.current.measureMode) return
+        if (captureRef.current && captureRef.current.pointerId === e.pointerId) {
+          gesture = { stage: 'idle' }
+          finishOneTouch(e.pointerId, e.clientX, e.clientY)
+          return
+        }
+        if (gesture.stage === 'pending' && e.pointerId === gesture.pointerId) {
+          // 터치 짧은 탭 — pointerup 이 touchend 보다 먼저 온 경우
+          window.clearTimeout(gesture.timer)
+          gesture = { stage: 'idle' }
+          if (t && !t.moved) {
+            const hit = tapWorldAt(e.clientX, e.clientY)
+            if (hit) propsRef.current.onPickEntity(hit.wx, hit.wy, hit.unitsPerPx * PICK_TOLERANCE_PX)
+          }
+          return
+        }
+        if (gesture.stage === 'pan' && e.pointerId === gesture.pointerId) {
+          gesture = { stage: 'idle' }
+          return
+        }
+        if (gesture.stage === 'loupe' && e.pointerId === gesture.pointerId) {
+          gesture = { stage: 'idle' }
+          finishOneTouch(e.pointerId, e.clientX, e.clientY)
+          return
+        }
+        if (!t || e.pointerId !== t.pointerId || t.moved) return
         const hit = tapWorldAt(e.clientX, e.clientY)
         if (hit) propsRef.current.onPickEntity(hit.wx, hit.wy, hit.unitsPerPx * PICK_TOLERANCE_PX)
         return
@@ -1165,8 +1246,8 @@ export function ViewerStage(props: ViewerStageProps) {
         )}
       </svg>
 
-      {/* v2.7 흰 테두리 정사각형 루페(돋보기) — v1.0.2 원터치 모드에서는 표시하지 않는다 */}
-      {props.measureMode && props.measureKind === '2pt' && (
+      {/* v2.7 흰 테두리 정사각형 루페(돋보기) — v1.0.2 UI(1702): 원터치 모드에서도 꾹 누르면 표시한다 */}
+      {props.measureMode && (
         <div
           ref={loupeBoxRef}
           className={`measure-loupe${loupeOn ? ' is-on' : ''}`}

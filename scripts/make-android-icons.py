@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-# 딱도면 v1.0.0 — 확정 CAD 아이콘 3종(public/icons)을 Android 리소스로 변환한다.
+# 딱도면 v1.0.2 — 확정 CAD 아이콘 3종(public/icons)을 Android 리소스로 변환한다.
 #   · mipmap-*/ic_launcher.png          (레거시 아이콘)
 #   · mipmap-*/ic_launcher_round.png    (둥근 아이콘, 원형 마스크)
-#   · mipmap-*/ic_launcher_foreground.png (적응형 아이콘 전경 — maskable 512 기준)
+#   · mipmap-*/ic_launcher_foreground.png (적응형 아이콘 전경 — 62% 세이프존 maskable 512 기준)
 #   · drawable*/splash.png              (어두운 배경 + 아이콘 + 앱 이름)
 # 사용: python3 scripts/make-android-icons.py   (Pillow 필요)
 import os
@@ -14,7 +14,7 @@ RES = os.path.join(ROOT, 'android', 'app', 'src', 'main', 'res')
 FONT = os.path.join(ROOT, 'resource', 'fonts', 'NanumGothic-Regular.ttf')
 
 BG = (11, 18, 32)          # #0B1220 — v1.0.1 앱 배경(네이비)과 같은 톤
-ICON_BG = '#101823'        # 적응형 아이콘 배경(아이콘 가장자리 색과 맞춤)
+ICON_BG = '#141C26'        # 적응형 아이콘 배경(62% 세이프존 아이콘 배경색과 통일 — v1.0.2)
 INK = (232, 238, 246)
 SUB = (124, 139, 161)
 
@@ -45,6 +45,7 @@ def round_mask(size):
 
 def make_icons():
     icon = load('icon-512.png')
+    # icon-maskable-512.png = 62% 세이프존 여백이 적용된 적응형 아이콘 소스(v1.0.2)
     maskable = load('icon-maskable-512.png')
     for dens, scale in DENSITIES.items():
         out = os.path.join(RES, f'mipmap-{dens}')
@@ -63,6 +64,7 @@ def make_icons():
         rounded.save(os.path.join(out, 'ic_launcher_round.png'), optimize=True)
 
         fg_size = int(round(108 * scale))
+        # 적응형 전경: icon-maskable-512.png(62% 세이프존 여백 적용본)을 108dp 캔버스 전체에 그대로 깐다.
         fg = maskable.resize((fg_size, fg_size), Image.LANCZOS)
         fg.save(os.path.join(out, 'ic_launcher_foreground.png'), optimize=True)
 

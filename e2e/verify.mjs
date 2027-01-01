@@ -491,8 +491,8 @@ const bucket = { consoleErrors: [], consoleWarnings: [], pageErrors: [], failedR
   const infoFieldTipText = (await infoFieldTip.count()) === 1 ? await infoFieldTip.innerText() : ''
   check(
     'v1.0.0 정보(i) 창: 딱공수 소개 카드 옆(바로 아래) 현장꿀팁연구소 유튜브 1줄 링크 — @fieldtip_lab',
-    (await infoFieldTip.count()) === 1 && infoFieldTipHref === 'https://www.youtube.com/@fieldtip_lab' && /현장꿀팁연구소/.test(infoFieldTipText) && /@fieldtip_lab/.test(infoFieldTipText) && infoText.includes('딱도면 v1.0.2'),
-    JSON.stringify({ href: infoFieldTipHref, text: infoFieldTipText, hasVersion: infoText.includes('딱도면 v1.0.2') })
+    (await infoFieldTip.count()) === 1 && infoFieldTipHref === 'https://www.youtube.com/@fieldtip_lab' && /현장꿀팁연구소/.test(infoFieldTipText) && /@fieldtip_lab/.test(infoFieldTipText) && infoText.includes('딱도면 v1.0.3'),
+    JSON.stringify({ href: infoFieldTipHref, text: infoFieldTipText, hasVersion: infoText.includes('딱도면 v1.0.3') })
   )
   await page.waitForTimeout(350)
   await page.screenshot({ path: path.join(OUT, 'info-modal.png') })
@@ -7220,11 +7220,23 @@ print(json.dumps({'thicknessPx':int(col.sum()),'totalRed':int(red.sum())}))
   await page.waitForSelector('[data-testid="native-search-row"]', { state: 'detached' })
   check('v1.0.1 Android 뒤로 가기 ①: 열린 검색창만 닫기(홈 유지)', (await page.locator('[data-testid="native-home"]').count()) === 1 && (await page.locator('[data-testid="native-row"]').count()) === 3, '')
 
-  // 폴더 설정 2회차 — 안내 없이 바로 선택기
+  // 폴더 설정 2회차 — v1.0.2 UI(1706): 1회성 플래그가 저장돼 있어도 안내는 계속 다시 나온다
   await page.locator('[data-testid="native-folder-setup"]').tap()
+  await page.waitForSelector('[data-testid="native-folder-guide"]', { timeout: 4000 })
+  const guideAgainText = await page.locator('[data-testid="native-folder-guide-text"]').innerText()
+  const pickCallsBefore2 = await page.evaluate(() => window.__ttakNativeState.pickFolderCalls)
+  const flagBefore2 = await page.evaluate(() => localStorage.getItem('ttakdomyeon.folderGuideSeen'))
   await page.waitForTimeout(250)
+  await page.screenshot({ path: path.join(DL, 'ttakdomyeon_v102_verify_folder_guide_again.png') })
+  await page.locator('[data-testid="native-folder-guide-confirm"]').tap()
+  await page.waitForTimeout(400)
   const pickCalls2 = await page.evaluate(() => window.__ttakNativeState.pickFolderCalls)
-  check('v1.0.1 폴더 설정 2회차: 1회성 안내 플래그 저장됨 → 안내 시트 없이 바로 시스템 폴더 선택기 호출', pickCalls2 === 2 && (await page.locator('[data-testid="native-folder-guide"]').count()) === 0, `pickCalls=${pickCalls2}`)
+  check(
+    'v1.0.2 UI(1706) 폴더 설정 2회차: 1회성 플래그(localStorage=1)가 있어도 안내 시트가 다시 표시(계속 나옴) · 안내 전 선택기 미호출 · 「폴더 선택하기」 확인 후에만 호출',
+    guideAgainText === 'Download 맨 위 폴더는 Android 보안상 선택이 막힐 수 있어요. Download 안의 하위 폴더(예: KakaoTalk 또는 도면 전용 폴더)를 선택해 주세요 · 전체 저장소 권한 없음' &&
+      flagBefore2 === '1' && pickCallsBefore2 === 1 && pickCalls2 === 2,
+    JSON.stringify({ guideAgainText, flagBefore2, pickCallsBefore2, pickCalls2 })
+  )
 
   // 휴지통: 확인 팝업 → 취소/삭제 → 권한 불가 시 목록에서만 제거
   const delUri = seedItems[0].uri
@@ -7370,7 +7382,7 @@ print(json.dumps({'thicknessPx':int(col.sum()),'totalRed':int(red.sum())}))
   check(
     'v1.0.1 네이티브 설정 슬림: 「UI 포인트 색상」 1줄 접힘(현재 컬러칩 + 슬레이트 ›) · 직교 1줄 설명 · 스냅 인덱스 진단/개발 노트/사족 문구 0건 · 맨 아래 버전 정보 v1.0.1',
     setState.native && !setState.paletteGroupOpen && setState.hasChip && /UI 포인트 색상/.test(setState.rowText) && /슬레이트/.test(setState.rowText) &&
-      setState.rowH <= 76 && !setState.hasSnapInfo && !setState.hasDevNote && setState.orthoDesc && /버전 정보 v1\.0\.2/.test(setState.version),
+      setState.rowH <= 76 && !setState.hasSnapInfo && !setState.hasDevNote && setState.orthoDesc && /버전 정보 v1\.0\.3/.test(setState.version),
     JSON.stringify(setState)
   )
   await page.waitForSelector('.toast', { state: 'detached', timeout: 6000 }).catch(() => {})
@@ -7406,7 +7418,7 @@ print(json.dumps({'thicknessPx':int(col.sum()),'totalRed':int(red.sum())}))
     const links = [...(m?.querySelectorAll('a') ?? [])].map((a) => a.getAttribute('href'))
     const pkgMatches = txt.match(/com\.ttakgongsu\.app/g) ?? []
     return {
-      version: txt.includes('딱도면 v1.0.2'),
+      version: txt.includes('딱도면 v1.0.3'),
       deviceRun: txt.includes('모두 기기 안에서 실행돼요'),
       browserRun: txt.includes('브라우저 안에서 실행돼요'),
       vaultSection: /이 기기 보관함|IndexedDB/.test(txt),
@@ -7607,14 +7619,350 @@ print(json.dumps({'thicknessPx':int(col.sum()),'totalRed':int(red.sum())}))
     paletteVisible: !!document.querySelector('[data-testid="settings-modal"] [data-testid="palette-group"]'),
     snapInfo: !!document.querySelector('[data-testid="settings-modal"] [data-testid="settings-snap-info"]'),
     accentText: document.querySelector('[data-testid="settings-modal"]')?.innerText.includes('밝은 하늘색 대신') ?? false,
+    infoSections: !!document.querySelector('[data-testid="settings-modal"] [data-testid="settings-info-sections"]'),
+    promo: !!document.querySelector('[data-testid="settings-modal"] [data-testid="promo-info-card"]'),
+    fieldHref: document.querySelector('[data-testid="settings-modal"] [data-testid="info-fieldtip-link"]')?.getAttribute('href') ?? '',
+    privacyHref: document.querySelector('[data-testid="settings-modal"] [data-testid="info-privacy-link"]')?.getAttribute('href') ?? '',
   }))
   await webCtx.close()
   check(
-    'v1.0.1 웹 정보·설정 회귀: 정보 버전 「딱도면 v1.0.1」 · 웹 보관함 섹션 유지 · 개인정보처리방침 링크는 앱 전용(웹 0개) · 웹 설정은 기존 4색 즉시 노출 + 스냅 진단 유지',
-    /딱도면 v1\.0\.2/.test(webInfo) && webFieldTipHref === 'https://www.youtube.com/@fieldtip_lab' && webInfoVault === 1 && webPrivacyLink === 0 &&
-      webSettings.paletteVisible && webSettings.snapInfo,
+    'v1.0.1 웹 정보·설정 회귀: 정보 버전 「딱도면 v1.0.3」 · 웹 보관함 섹션 유지 · 정보 시트의 개인정보처리방침 링크는 앱 전용(웹 정보 0개) · 웹 설정은 기존 4색 즉시 노출 + 스냅 진단 유지 + v1.0.2 UI 3개 섹션 동일 추가',
+    /딱도면 v1\.0\.3/.test(webInfo) && webFieldTipHref === 'https://www.youtube.com/@fieldtip_lab' && webInfoVault === 1 && webPrivacyLink === 0 &&
+      webSettings.paletteVisible && webSettings.snapInfo && webSettings.infoSections && webSettings.promo &&
+      webSettings.fieldHref === 'https://www.youtube.com/@fieldtip_lab' && webSettings.privacyHref === 'https://ttakdev.github.io/ttakdomyeon-privacy/',
     JSON.stringify({ webInfoVault, webPrivacyLink, webSettings })
   )
+}
+
+// ===========================================================================
+// 4.22) v1.0.2 UI (2026-12-31) — ① 설정 창에 정보(i) 화면의 3개 섹션만 추가(함께 쓰면 좋은 앱 ·
+//        현장꿀팁연구소 유튜브 · 개인정보처리방침) ② 2점/원터치 칩을 하단 측정 패널 바로 위로 이동
+//        (익명 픽스처 v27-display.dxf · 네이티브 목 · 모바일 360×740)
+// ===========================================================================
+{
+  const ctx = await browser.newContext({ viewport: { width: 360, height: 740 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true })
+  await ctx.addInitScript(() => {
+    try {
+      localStorage.clear()
+      sessionStorage.clear()
+    } catch {
+      /* 무시 */
+    }
+    window.__ttakNativeMock = {
+      async getFolder() {
+        return { connected: false }
+      },
+      async pickFolder() {
+        return { connected: false }
+      },
+      async listFolder() {
+        return { connected: false, items: [] }
+      },
+      async clearFolder() {
+        return { ok: true }
+      },
+      async deleteDocument() {
+        return { deleted: false, error: 'x' }
+      },
+      async pickFile() {
+        return { picked: false }
+      },
+      async exitApp() {
+        return { ok: true }
+      },
+      async addListener() {
+        return { remove() {} }
+      },
+      convertFileSrc(url) {
+        return String(url)
+      },
+    }
+  })
+  const page = await ctx.newPage()
+  wire(page, bucket, 'v102-ui')
+  await page.goto(BASE, { waitUntil: 'load' })
+  await page.waitForSelector('[data-testid="native-home"]', { timeout: 20000 })
+  await page.waitForSelector('[data-testid="native-boot-splash"]', { state: 'detached', timeout: 8000 }).catch(() => {})
+  await page.locator('[data-testid="file-input"]').setInputFiles(path.join(FIX, 'v27-display.dxf'))
+  await page.waitForSelector('[data-testid="toolbar"]', { timeout: 45000 })
+  await page.waitForFunction(() => !document.querySelector('[data-testid="busy-overlay"]'), null, { timeout: 45000 })
+  await page.waitForTimeout(400)
+
+  // ---- ② 측정 모드: 2점/원터치 칩이 하단 측정 패널 바로 위(measure-dock) ----
+  await page.locator('[data-testid="btn-measure"]').click()
+  await page.waitForSelector('[data-testid="measure-panel"]')
+  await page.waitForFunction(() => window.__ttakdomyeon.getSnapState().status === 'ready', null, { timeout: 60000 })
+  await page.waitForTimeout(300)
+  const uiGeo = () =>
+    page.evaluate(() => {
+      const r = (sel) => {
+        const el = document.querySelector(sel)
+        if (!el) return null
+        const b = el.getBoundingClientRect()
+        return { x: Math.round(b.x), y: Math.round(b.y), w: Math.round(b.width), h: Math.round(b.height), right: Math.round(b.right), bottom: Math.round(b.bottom), text: el.innerText?.trim() ?? '', pressed: el.getAttribute('aria-pressed') }
+      }
+      return {
+        vw: window.innerWidth,
+        vh: window.innerHeight,
+        guide: r('[data-testid="measure-guide"]'),
+        guideText: r('[data-testid="measure-guide-text"]'),
+        options: r('[data-testid="measure-options"]'),
+        panel: r('[data-testid="measure-panel"]'),
+        dock: r('[data-testid="measure-dock"]'),
+        toolbar: r('[data-testid="toolbar"]'),
+        c2pt: r('[data-testid="measure-mode-2pt"]'),
+        c1t: r('[data-testid="measure-mode-onetouch"]'),
+        cEnd: r('[data-testid="measure-filter-endpoint"]'),
+        cLayer: r('[data-testid="measure-filter-samelayer"]'),
+        cancel: r('[data-testid="measure-cancel"]'),
+        done: r('[data-testid="measure-done"]'),
+        clear: r('[data-testid="measure-clear"]'),
+      }
+    })
+  const g2 = await uiGeo()
+  const chips2 = [g2.c2pt, g2.c1t, g2.cEnd, g2.cLayer]
+  check(
+    'v1.0.2 UI ② 2점(기본): 2점/원터치·끝점만·같은 레이어 칩 4개가 상단 우측이 아니라 하단 측정 패널 바로 위(간격 0~8px · 패널 상단 위) · 패널과 겹침 0 · 화면 안',
+    g2.options && g2.panel && g2.guide &&
+      chips2.every((c) => c && c.x >= 0 && c.right <= g2.vw && c.y >= 0 && c.bottom <= g2.vh) &&
+      chips2.map((c) => c.text).join('|') === '2점|원터치|끝점만|같은 레이어' &&
+      g2.c2pt.pressed === 'true' && g2.c1t.pressed === 'false' &&
+      g2.options.y > g2.guide.bottom + 60 &&
+      g2.options.bottom <= g2.panel.y && g2.panel.y - g2.options.bottom >= 0 && g2.panel.y - g2.options.bottom <= 8 &&
+      g2.options.x >= g2.panel.x && g2.options.right <= g2.panel.right && g2.options.right >= g2.panel.right - 3,
+    JSON.stringify({ options: g2.options, panel: g2.panel, guide: g2.guide, chips: chips2.map((c) => ({ t: c?.text, x: c?.x, y: c?.y, r: c?.right, b: c?.bottom })) })
+  )
+  check(
+    'v1.0.2 UI ② 칩 4개 한 줄 컴팩트(높이 ≤ 40px) · 하단 툴바(탭바)와 패널 간격 ≥ 4px(겹침 0) · 패널 높이 ≤ 80px 유지 · ×/✓/초기화 버튼 그대로',
+    g2.options && g2.panel && g2.toolbar && g2.cancel && g2.done && g2.clear &&
+      g2.options.h <= 40 && g2.c2pt.y === g2.c1t.y && g2.cEnd.y === g2.cLayer.y &&
+      g2.panel.bottom <= g2.toolbar.y && g2.toolbar.y - g2.panel.bottom >= 4 &&
+      g2.panel.h <= 80 &&
+      g2.cancel.x >= g2.panel.x && g2.cancel.right <= g2.panel.right && g2.done.x >= g2.panel.x && g2.done.right <= g2.panel.right &&
+      g2.clear.x >= g2.panel.x && g2.clear.right <= g2.panel.right && g2.cancel.y >= g2.panel.y && g2.clear.y >= g2.panel.y,
+    JSON.stringify({ optH: g2.options?.h, panel: g2.panel, toolbar: g2.toolbar, cancel: g2.cancel, done: g2.done, clear: g2.clear })
+  )
+  await page.waitForTimeout(150)
+  await page.screenshot({ path: path.join(DL, 'ttakdomyeon_v102_verify_measure.png') })
+
+  // 원터치 클릭 → 토글·안내 동기화 · 칩은 여전히 패널 바로 위
+  await page.locator('[data-testid="measure-mode-onetouch"]').click()
+  await page.waitForTimeout(250)
+  const g1 = await uiGeo()
+  check(
+    'v1.0.2 UI ② 원터치 클릭: aria-pressed/안내 “원터치 측정” 동기화 · 필터 칩 숨김(2점·원터치만) · 칩 클러스터는 여전히 패널 바로 위(간격 0~8px)',
+    g1.guideText && g1.guideText.text === '원터치 측정' && g1.c1t.pressed === 'true' && g1.c2pt.pressed === 'false' &&
+      g1.cEnd === null && g1.cLayer === null && g1.options && g1.panel &&
+      g1.options.bottom <= g1.panel.y && g1.panel.y - g1.options.bottom >= 0 && g1.panel.y - g1.options.bottom <= 8 &&
+      g1.options.right <= g1.panel.right,
+    JSON.stringify({ guide: g1.guideText?.text, options: g1.options, panel: g1.panel, pressed: [g1.c2pt?.pressed, g1.c1t?.pressed] })
+  )
+  // ---- ③ v1.0.2 UI(1702) 원터치 측정 꾹 누르기 → 2점 모드와 같은 루페(×5 확대경)로 정밀 조준 ----
+  const cdp = await ctx.newCDPSession(page)
+  const touchEv = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y, id: 1 }] })
+  await page.evaluate(() => {
+    const v = window.__ttakdomyeon.getViewer()
+    const o = v.GetOrigin()
+    v.SetView({ x: 1000 - o.x, y: 0 - o.y }, 3000)
+    v.Render()
+  })
+  await page.waitForTimeout(220)
+  const lpPt = await page.evaluate(() => {
+    const v = window.__ttakdomyeon.getViewer()
+    const o = v.GetOrigin()
+    const rect = v.GetCanvas().getBoundingClientRect()
+    const c = v.SceneToCanvasCoord(1000 - o.x, 0 - o.y)
+    const cam = v.GetCamera()
+    return { x: rect.left + c.x, y: rect.top + c.y, cam: { x: cam.position.x, y: cam.position.y, zoom: cam.zoom } }
+  })
+  const readOne = () =>
+    page.evaluate(() => {
+      const st = window.__ttakdomyeon.getMeasureState()
+      const lp = document.querySelector('[data-testid="measure-loupe"]')
+      const v = window.__ttakdomyeon.getViewer()
+      const c = v.GetCamera()
+      return { kind: st.kind, live: st.live ? st.live.b : null, measurements: st.measurements, loupe: lp?.dataset.active ?? null, loupeZoom: lp?.dataset.zoom ?? null, loupeNodes: document.querySelectorAll('[data-testid="measure-loupe"]').length, cam: { x: c.position.x, y: c.position.y, zoom: c.zoom } }
+    })
+  await touchEv('touchStart', lpPt.x, lpPt.y + 52)
+  await page.waitForTimeout(300)
+  const o300 = await readOne()
+  await page.waitForTimeout(330)
+  const o620 = await readOne()
+  check(
+    'v1.0.2 UI ③(1702) 원터치 꾹 누르기 0.5초 → 루페(×5) 활성: 300ms 시점 꺼짐(data-active=0) → 620ms 시점 data-active=1 · 루페 커서(손가락 52px 위)에 live 스냅 · 카메라 고정 · 아직 기록 0건',
+    o300.loupe === '0' && o300.live === null && o620.loupe === '1' && o620.loupeZoom === '5' && !!o620.live && o620.measurements.length === 0 &&
+      Math.abs(o620.cam.x - lpPt.cam.x) < 1e-6 && Math.abs(o620.cam.y - lpPt.cam.y) < 1e-6 && Math.abs(o620.cam.zoom - lpPt.cam.zoom) < 1e-6,
+    JSON.stringify({ o300: { loupe: o300.loupe, live: o300.live }, o620: { loupe: o620.loupe, zoom: o620.loupeZoom, live: o620.live, n: o620.measurements.length, cam: o620.cam } })
+  )
+  await page.screenshot({ path: path.join(DL, 'ttakdomyeon_v102_verify_onetouch_loupe.png') })
+  await touchEv('touchMove', lpPt.x + 20, lpPt.y + 52)
+  await page.waitForTimeout(200)
+  const oDrag = await readOne()
+  await touchEv('touchEnd', 0, 0)
+  await page.waitForTimeout(350)
+  const oEnd = await page.evaluate(() => {
+    const st = window.__ttakdomyeon.getMeasureState()
+    const lp = document.querySelector('[data-testid="measure-loupe"]')
+    const len = document.querySelector('[data-testid="measure-live-length"]')?.textContent ?? ''
+    return { kind: st.kind, measurements: st.measurements, loupe: lp?.dataset.active ?? null, len }
+  })
+  const pick1 = oEnd.measurements[0]?.pick
+  check(
+    'v1.0.2 UI ③(1702) 원터치 루페 중 드래그: 0.5× 미세 이동에도 루페 유지 · 도면 안 끌림 → 손 떼면 루페 닫힘 + 커서 위치의 선 L1(0,0)-(4000,0) 원터치 선택(길이 4000 · 각도 0 · 패널 4,000.0 mm)',
+    oDrag.loupe === '1' && !!oDrag.live && Math.abs(oDrag.cam.x - lpPt.cam.x) < 1e-6 && Math.abs(oDrag.cam.y - lpPt.cam.y) < 1e-6 &&
+      oEnd.loupe === '0' && oEnd.kind === 'onetouch' && oEnd.measurements.length === 1 && pick1?.kind === 'segment' &&
+      Math.abs(pick1.length - 4000) < 1e-6 && Math.abs(pick1.angle) < 1e-9 && oEnd.len === '4,000.0 mm',
+    JSON.stringify({ drag: { loupe: oDrag.loupe, live: oDrag.live, cam: oDrag.cam }, end: { loupe: oEnd.loupe, n: oEnd.measurements.length, pick: pick1, len: oEnd.len } })
+  )
+  // 짧은 탭은 그대로 원터치 선택(꾹 누르기 없이 탭) — 다른 선 L2 (2000,-1500)-(2000,3000)
+  await page.evaluate(() => {
+    const v = window.__ttakdomyeon.getViewer()
+    const o = v.GetOrigin()
+    v.SetView({ x: 2000 - o.x, y: 1000 - o.y }, 3000)
+    v.Render()
+  })
+  await page.waitForTimeout(220)
+  const l2 = await page.evaluate(() => {
+    const v = window.__ttakdomyeon.getViewer()
+    const o = v.GetOrigin()
+    const rect = v.GetCanvas().getBoundingClientRect()
+    const c = v.SceneToCanvasCoord(2000 - o.x, 1000 - o.y)
+    return { x: rect.left + c.x, y: rect.top + c.y }
+  })
+  await touchEv('touchStart', l2.x + 3, l2.y)
+  await page.waitForTimeout(90)
+  await touchEv('touchEnd', 0, 0)
+  await page.waitForTimeout(350)
+  const oTap = await readOne()
+  const pick2 = oTap.measurements[1]?.pick
+  check(
+    'v1.0.2 UI ③(1702) 원터치 짧은 탭은 기존 그대로: 90ms 탭 → 루페 없이 선 L2(2000,-1500)-(2000,3000) 선택(길이 4500 · 각도 90°) · 기록 2건',
+    oTap.loupe === '0' && oTap.measurements.length === 2 && pick2?.kind === 'segment' && Math.abs(pick2.length - 4500) < 1e-6 && Math.abs(pick2.angle - 90) < 1e-9,
+    JSON.stringify({ loupe: oTap.loupe, n: oTap.measurements.length, pick: pick2 })
+  )
+
+  // 2점 복귀 → 필터 칩 2개 복귀 · 같은 자리
+  await page.locator('[data-testid="measure-mode-2pt"]').click()
+  await page.waitForTimeout(250)
+  const g3 = await uiGeo()
+  check(
+    'v1.0.2 UI ② 2점 복귀: 안내 “1점 선택” · 필터 칩 2개 복귀 · aria-pressed=true · 칩 위치 그대로(패널 바로 위)',
+    g3.guideText && g3.guideText.text === '1점 선택' && g3.c2pt.pressed === 'true' && g3.c1t.pressed === 'false' &&
+      g3.cEnd && g3.cLayer && g3.options && g3.panel &&
+      g3.options.bottom <= g3.panel.y && g3.panel.y - g3.options.bottom >= 0 && g3.panel.y - g3.options.bottom <= 8,
+    JSON.stringify({ guide: g3.guideText?.text, filters: [!!g3.cEnd, !!g3.cLayer], optionsBottom: g3.options?.bottom, panelTop: g3.panel?.y })
+  )
+
+  // ---- ① 설정 창: 정보(i) 화면의 3개 섹션만 추가 ----
+  await page.locator('[data-testid="measure-guide-close"]').click()
+  await page.waitForTimeout(200)
+  await page.locator('[data-testid="native-viewer-menu"]').tap()
+  await page.waitForSelector('[data-testid="native-viewer-menu-list"]')
+  await page.locator('[data-testid="nv-menu-settings"]').tap()
+  await page.waitForSelector('[data-testid="settings-modal"]')
+  await page.waitForTimeout(250)
+  const setInfo = await page.evaluate(() => {
+    const m = document.querySelector('[data-testid="settings-modal"]')
+    const txt = m?.innerText ?? ''
+    const q = (sel) => m?.querySelector(sel) ?? null
+    const promo = q('[data-testid="settings-info-sections"] [data-testid="promo-info-card"]')
+    const field = q('[data-testid="settings-info-sections"] [data-testid="info-fieldtip-link"]')
+    const priv = q('[data-testid="settings-info-sections"] [data-testid="info-privacy-link"]')
+    return {
+      native: !!q('[data-testid="settings-native"]'),
+      sections: !!q('[data-testid="settings-info-sections"]'),
+      title: /함께 쓰면 좋은 앱/.test(txt),
+      promoText: promo?.innerText.replace(/\n/g, ' | ') ?? '',
+      promoBtn: promo?.querySelector('button')?.textContent?.trim() ?? '',
+      fieldText: field?.textContent?.trim() ?? '',
+      fieldHref: field?.getAttribute('href') ?? '',
+      fieldTarget: field?.getAttribute('target') ?? '',
+      privText: priv?.textContent?.trim() ?? '',
+      privHref: priv?.getAttribute('href') ?? '',
+      // 1659 정정: 버전 그리드·라이선스·작동 방식·오픈소스 고지는 넣지 않는다
+      hasVersionGrid: /딱도면 v1\.0\.3/.test(txt),
+      hasLicense: /GPL-3\.0|라이선스/.test(txt),
+      hasDeviceRun: /100% 기기 내 처리/.test(txt),
+      hasOss: /오픈소스 라이선스 고지/.test(txt),
+      hasInfoGrid: !!q('.info-grid'),
+      hasLicenseList: !!q('[data-testid="license-list"]'),
+      hasVault: !!q('[data-testid="info-vault"]'),
+      version: q('[data-testid="settings-version"]')?.innerText.replace(/\n/g, ' ') ?? '',
+      order: ['settings-palette', 'settings-measure', 'settings-info-sections', 'settings-version'].map((id) => {
+        const el = q(`[data-testid="${id}"]`)
+        return el ? Math.round(el.getBoundingClientRect().top) : -1
+      }),
+    }
+  })
+  check(
+    'v1.0.2 UI ① 네이티브 설정: 정보 화면의 3개 섹션 추가 — 「함께 쓰면 좋은 앱」 제목 + 딱공수 소개 카드(com.ttakgongsu.app · 「딱공수 소개 보기」 버튼 · 「Google Play 출시 준비 중」)',
+    setInfo.native && setInfo.sections && setInfo.title &&
+      /딱공수 - 공수계산기·실수령 계산/.test(setInfo.promoText) && /com\.ttakgongsu\.app/.test(setInfo.promoText) &&
+      setInfo.promoBtn === '딱공수 소개 보기' && /Google Play 출시 준비 중/.test(setInfo.promoText),
+    JSON.stringify({ promoText: setInfo.promoText, promoBtn: setInfo.promoBtn })
+  )
+  check(
+    'v1.0.2 UI ① 설정 링크 2개: 「현장꿀팁연구소 유튜브 · @fieldtip_lab」 → youtube.com/@fieldtip_lab · 「개인정보처리방침」 → ttakdomyeon-privacy (새 창)',
+    setInfo.fieldText === '현장꿀팁연구소 유튜브 · @fieldtip_lab' && setInfo.fieldHref === 'https://www.youtube.com/@fieldtip_lab' && setInfo.fieldTarget === '_blank' &&
+      setInfo.privText === '개인정보처리방침' && setInfo.privHref === 'https://ttakdev.github.io/ttakdomyeon-privacy/' &&
+      // 정보(i) 화면과 같은 컴포넌트·마크업(promo-info-card · info-fieldtip-link · info-privacy-link) 재사용
+      setInfo.sections && setInfo.order.every((v) => v >= 0),
+    JSON.stringify({ fieldText: setInfo.fieldText, fieldHref: setInfo.fieldHref, privText: setInfo.privText, privHref: setInfo.privHref })
+  )
+  check(
+    'v1.0.2 UI ① 1659 정정 준수: 설정에는 3개 섹션만 — 「딱도면 v1.0.3」·GPL-3.0 라이선스·「100% 기기 내 처리」·「오픈소스 라이선스 고지」·보관함 0건 (기존 버전 정보 1줄만 유지)',
+    !setInfo.hasVersionGrid && !setInfo.hasLicense && !setInfo.hasDeviceRun && !setInfo.hasOss && !setInfo.hasInfoGrid && !setInfo.hasLicenseList && !setInfo.hasVault && /버전 정보 v1\.0\.3/.test(setInfo.version),
+    JSON.stringify({ hasVersionGrid: setInfo.hasVersionGrid, hasLicense: setInfo.hasLicense, hasDeviceRun: setInfo.hasDeviceRun, hasOss: setInfo.hasOss, version: setInfo.version })
+  )
+  await page.waitForTimeout(200)
+  await page.screenshot({ path: path.join(DL, 'ttakdomyeon_v102_verify_settings.png') })
+  // 「딱공수 소개 보기」 → 딱공수 소개 팝업이 설정 창 위에 열린다 · 닫으면 설정 유지
+  await page.locator('[data-testid="settings-modal"] [data-testid="promo-info-card"] button').tap()
+  await page.waitForSelector('[data-testid="ttakgongsu-modal"]', { timeout: 4000 })
+  await page.waitForTimeout(200)
+  const ttakTop = await page.evaluate(() => {
+    const t = document.querySelector('[data-testid="ttakgongsu-modal"]')
+    if (!t) return null
+    const r = t.getBoundingClientRect()
+    const el = document.elementFromPoint(r.left + r.width / 2, r.top + 30)
+    return { visible: r.width > 0 && r.height > 0, onTop: !!el && !!el.closest('[data-testid="ttakgongsu-modal"]'), hasStoreBtn: !!t.querySelector('[data-testid="ttak-store-btn"]') }
+  })
+  check('v1.0.2 UI ① 「딱공수 소개 보기」 클릭 → 딱공수 소개 팝업이 설정 창 위에 열림(가려지지 않음 · 「Google Play에서 보기」 버튼)', !!ttakTop && ttakTop.visible && ttakTop.onTop && ttakTop.hasStoreBtn, JSON.stringify(ttakTop))
+  await page.locator('[data-testid="ttakgongsu-modal"] button[aria-label="닫기"]').tap()
+  await page.waitForSelector('[data-testid="ttakgongsu-modal"]', { state: 'detached', timeout: 4000 }).catch(() => {})
+  const stillSettings = await page.evaluate(() => ({ settings: !!document.querySelector('[data-testid="settings-modal"]'), ttak: !!document.querySelector('[data-testid="ttakgongsu-modal"]') }))
+  check('v1.0.2 UI ① 딱공수 팝업 닫으면 설정 창 유지', stillSettings.settings && !stillSettings.ttak, JSON.stringify(stillSettings))
+  await page.locator('[data-testid="settings-modal"] button[aria-label="닫기"]').tap()
+  await page.waitForSelector('[data-testid="settings-modal"]', { state: 'detached' })
+
+  // 정보(i) 화면 원본은 그대로 (버전·라이선스·작동 방식·오픈소스 고지 + 3개 섹션 모두)
+  await page.locator('[data-testid="native-viewer-menu"]').tap()
+  await page.waitForSelector('[data-testid="native-viewer-menu-list"]')
+  await page.locator('[data-testid="nv-menu-info"]').tap()
+  await page.waitForSelector('[data-testid="info-modal"]')
+  await page.waitForTimeout(200)
+  const infoStill = await page.evaluate(() => {
+    const m = document.querySelector('[data-testid="info-modal"]')
+    const txt = m?.innerText ?? ''
+    return {
+      version: /딱도면 v1\.0\.3/.test(txt),
+      license: /GPL-3\.0/.test(txt),
+      deviceRun: /100% 기기 내 처리/.test(txt),
+      oss: /오픈소스 라이선스 고지/.test(txt),
+      promo: !!m?.querySelector('[data-testid="promo-info-card"]'),
+      field: m?.querySelector('[data-testid="info-fieldtip-link"]')?.getAttribute('href') ?? '',
+      privacy: m?.querySelector('[data-testid="info-privacy-link"]')?.getAttribute('href') ?? '',
+    }
+  })
+  check(
+    'v1.0.2 UI ① 정보(i) 화면 원본 유지: 「딱도면 v1.0.3」·GPL-3.0·「100% 기기 내 처리」·오픈소스 라이선스 고지 + 딱공수 카드·유튜브·개인정보처리방침 그대로',
+    infoStill.version && infoStill.license && infoStill.deviceRun && infoStill.oss && infoStill.promo &&
+      infoStill.field === 'https://www.youtube.com/@fieldtip_lab' && infoStill.privacy === 'https://ttakdev.github.io/ttakdomyeon-privacy/',
+    JSON.stringify(infoStill)
+  )
+  await page.locator('[data-testid="info-modal"] button[aria-label="닫기"]').tap()
+  await page.waitForSelector('[data-testid="info-modal"]', { state: 'detached' })
+  await ctx.close()
 }
 
 // ===========================================================================

@@ -1012,13 +1012,29 @@ p {
 }
 
 /* ------------------------------- 측정 패널 (v2.10 슬림 2줄) -------------------------------- */
-.measure-panel {
+/* v1.0.2 UI(요청 1701): 하단 도크 — 측정 패널과 그 바로 위의 2점/원터치 칩을 한 묶음으로
+   화면 아래(툴바 바로 위 .stage 안)에 고정한다. 칩이 패널 높이와 무관하게 항상 패널 바로 위에 붙는다. */
+.measure-dock {
   position: absolute;
   left: 50%;
   bottom: 8px;
   transform: translateX(-50%);
   width: min(600px, calc(100% - 16px));
   z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  pointer-events: none;
+}
+
+.measure-dock > * {
+  pointer-events: auto;
+}
+
+.measure-panel {
+  position: relative;
+  width: 100%;
   background: color-mix(in srgb, var(--surface) 94%, transparent);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
@@ -1217,18 +1233,16 @@ p {
 }
 
 /* ------------------- v1.0.2 원터치 측정 · 2점 스냅 필터 칩 ------------------- */
-/* 상단 안내 바(26px) 바로 아래 오른쪽 모서리에 붙는 컴팩트 칩 클러스터(2줄까지 접힘).
-   화면 가운데·왼쪽 위 영역은 비워 둔어 상단 경계 터치 롱프레스(+52px 커서 오프셋)를 가로막지 않는다. */
+/* v1.0.2 UI(요청 1701): 상단 우측 → 하단 측정 패널 바로 위(measure-dock 안)로 이동.
+   한 줄 컴팩트 칩 클러스터(360px 에서 4개 모두 한 줄) · 오른쪽 정렬이라 도면 가림을 줄인다. */
 .measure-options {
-  position: absolute;
-  top: 30px;
-  right: 4px;
-  z-index: 6;
   display: flex;
-  flex-direction: column;
-  align-items: flex-end;
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
   gap: 3px;
-  max-width: calc(100% - 8px);
+  max-width: 100%;
   padding: 3px;
   border-radius: 10px;
   background: color-mix(in srgb, var(--surface) 90%, transparent);
@@ -1263,12 +1277,6 @@ p {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--accent-ink);
-}
-
-@media (max-width: 340px) {
-  .measure-options {
-    max-width: 148px;
-  }
 }
 
 .measure-entity-note {
@@ -3668,6 +3676,19 @@ p {
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+/* v1.0.2 UI: 설정 창의 정보 3개 섹션 (정보 화면과 같은 마크업·마진으로 정리) */
+.settings-info-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 2px;
+}
+.settings-info-sections .info-fieldtip-link {
+  margin-top: 0;
+}
+.settings-info-sections .info-section-title {
+  margin-top: 4px;
 }
 .ns-card {
   background: #101a2e;

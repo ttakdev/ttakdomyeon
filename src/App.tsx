@@ -2387,6 +2387,59 @@ export function App() {
     return true
   }
 
+  // v1.0.2 UI(요청 1701): 2점/원터치 전환 · 2점 스냅 필터 칩 — 화면 상단 우측이 아니라
+  //   하단 측정 패널 바로 위(measure-dock)에 붙여 손이 닿는 곳에서 바로 바꿀 수 있게 한다.
+  const measureOptionsNode = drawing && measureMode ? (
+    <div className="measure-options" data-testid="measure-options" role="group" aria-label="측정 방식과 스냅 필터">
+      <div className="measure-chips" role="group" aria-label="측정 모드">
+        <button
+          type="button"
+          className={`measure-chip${measureKind === '2pt' ? ' is-active' : ''}`}
+          aria-pressed={measureKind === '2pt'}
+          onClick={() => handleMeasureKind('2pt')}
+          data-testid="measure-mode-2pt"
+        >
+          2점
+        </button>
+        <button
+          type="button"
+          className={`measure-chip${measureKind === 'onetouch' ? ' is-active' : ''}`}
+          aria-pressed={measureKind === 'onetouch'}
+          aria-label="원터치 측정"
+          title="원터치 측정 — 선을 한 번 탭하면 길이·각도가 바로 기록돼요"
+          onClick={() => handleMeasureKind('onetouch')}
+          data-testid="measure-mode-onetouch"
+        >
+          원터치
+        </button>
+      </div>
+      {measureKind === '2pt' && (
+        <div className="measure-chips" role="group" aria-label="스냅 필터">
+          <button
+            type="button"
+            className={`measure-chip${endpointOnly ? ' is-active' : ''}`}
+            aria-pressed={endpointOnly}
+            title="끝점만 스냅 — 중간점·중심·교차점을 건너뛰고 선 끝점에만 붙어요"
+            onClick={handleToggleEndpointOnly}
+            data-testid="measure-filter-endpoint"
+          >
+            끝점만
+          </button>
+          <button
+            type="button"
+            className={`measure-chip${sameLayerOnly ? ' is-active' : ''}`}
+            aria-pressed={sameLayerOnly}
+            title="같은 레이어 — 첫 점과 같은 레이어에만 스냅돼요"
+            onClick={handleToggleSameLayerOnly}
+            data-testid="measure-filter-samelayer"
+          >
+            같은 레이어
+          </button>
+        </div>
+      )}
+    </div>
+  ) : null
+
   return (
     <div className={`app${dragOver ? ' is-dragover' : ''}`} data-testid="app-root">
       {!native && <Header onOpenFile={() => fileInputRef.current?.click()} onSample={openSample} onInfo={() => setShowInfo(true)} onSettings={() => setShowSettings(true)} busy={!!busy} />}
@@ -2512,64 +2565,14 @@ export function App() {
           </div>
 
           {drawing && measureMode && (
-            <>
-              <div className="measure-guide" data-testid="measure-guide" role="status">
-                <span className="measure-guide-text" data-testid="measure-guide-text">
-                  {measureKind === 'onetouch' ? (oneTouchHint ?? '원터치 측정') : activePending ? '2점 선택' : '1점 선택'}
-                </span>
-                <button type="button" className="measure-guide-close" onClick={handleToggleMeasure} aria-label="측정 모드 닫기" data-testid="measure-guide-close">
-                  <IconClose width={16} height={16} />
-                </button>
-              </div>
-              <div className="measure-options" data-testid="measure-options" role="group" aria-label="측정 방식과 스냅 필터">
-                <div className="measure-chips" role="group" aria-label="측정 모드">
-                  <button
-                    type="button"
-                    className={`measure-chip${measureKind === '2pt' ? ' is-active' : ''}`}
-                    aria-pressed={measureKind === '2pt'}
-                    onClick={() => handleMeasureKind('2pt')}
-                    data-testid="measure-mode-2pt"
-                  >
-                    2점
-                  </button>
-                  <button
-                    type="button"
-                    className={`measure-chip${measureKind === 'onetouch' ? ' is-active' : ''}`}
-                    aria-pressed={measureKind === 'onetouch'}
-                    aria-label="원터치 측정"
-                    title="원터치 측정 — 선을 한 번 탭하면 길이·각도가 바로 기록돼요"
-                    onClick={() => handleMeasureKind('onetouch')}
-                    data-testid="measure-mode-onetouch"
-                  >
-                    원터치
-                  </button>
-                </div>
-                {measureKind === '2pt' && (
-                  <div className="measure-chips" role="group" aria-label="스냅 필터">
-                    <button
-                      type="button"
-                      className={`measure-chip${endpointOnly ? ' is-active' : ''}`}
-                      aria-pressed={endpointOnly}
-                      title="끝점만 스냅 — 중간점·중심·교차점을 건너뛰고 선 끝점에만 붙어요"
-                      onClick={handleToggleEndpointOnly}
-                      data-testid="measure-filter-endpoint"
-                    >
-                      끝점만
-                    </button>
-                    <button
-                      type="button"
-                      className={`measure-chip${sameLayerOnly ? ' is-active' : ''}`}
-                      aria-pressed={sameLayerOnly}
-                      title="같은 레이어 — 첫 점과 같은 레이어에만 스냅돼요"
-                      onClick={handleToggleSameLayerOnly}
-                      data-testid="measure-filter-samelayer"
-                    >
-                      같은 레이어
-                    </button>
-                  </div>
-                )}
-              </div>
-            </>
+            <div className="measure-guide" data-testid="measure-guide" role="status">
+              <span className="measure-guide-text" data-testid="measure-guide-text">
+                {measureKind === 'onetouch' ? (oneTouchHint ?? '원터치 측정') : activePending ? '2점 선택' : '1점 선택'}
+              </span>
+              <button type="button" className="measure-guide-close" onClick={handleToggleMeasure} aria-label="측정 모드 닫기" data-testid="measure-guide-close">
+                <IconClose width={16} height={16} />
+              </button>
+            </div>
           )}
 
           {!drawing && !native && (
@@ -2619,20 +2622,23 @@ export function App() {
           )}
 
           {showMeasurePanel && (
-            <MeasurePanel
-              unit={activeUnit}
-              onUnit={handleChangeUnit}
-              insunits={activeInsunits}
-              measurements={activeMeasurements}
-              pending={activePending}
-              live={activeLive}
-              readoutClosed={readoutClosed}
-              measureMode={measureMode}
-              snapProgress={activeSnapProgress}
-              onClear={handleClearMeasure}
-              onCancel={handleMeasureCancel}
-              onDone={handleMeasureDone}
-            />
+            <div className="measure-dock" data-testid="measure-dock">
+              {measureOptionsNode}
+              <MeasurePanel
+                unit={activeUnit}
+                onUnit={handleChangeUnit}
+                insunits={activeInsunits}
+                measurements={activeMeasurements}
+                pending={activePending}
+                live={activeLive}
+                readoutClosed={readoutClosed}
+                measureMode={measureMode}
+                snapProgress={activeSnapProgress}
+                onClear={handleClearMeasure}
+                onCancel={handleMeasureCancel}
+                onDone={handleMeasureDone}
+              />
+            </div>
           )}
 
           {busy && (
@@ -2754,6 +2760,7 @@ export function App() {
         onToggleOrtho={handleToggleOrtho}
         snapStatus={activeSnapState}
         snapStatusLine={activeSnapStatusLine}
+        onTtakOpen={() => setShowTtak(true)}
         native={native}
       />
       <TtakGongsuModal open={showTtak} onClose={() => setShowTtak(false)} onStoreClick={handleTtakStoreClick} />

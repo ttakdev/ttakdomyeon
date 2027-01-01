@@ -1,6 +1,6 @@
 // 딱도면 v1.0.2 — 원터치 측정 · 2점 스냅 필터(끝점만 · 같은 레이어) 실동작 검증 스크립트
 // - `npm run build` 후 실행: node tests/verify-v102.mjs  (playwright + chromium 필요 · e2e/verify.mjs 와 같은 환경)
-// - 360×740 모바일 뷰포트에서 UI 배치(칩이 상단 경계 터치를 가리지 않는지)와 실제 탭 선택을 확인한다.
+// - 360×740 모바일 뷰포트에서 UI 배치(2점/원터치 칩이 하단 측정 패널 바로 위에 붙고 패널·툴바와 겹치지 않는지)와 실제 탭 선택을 확인한다.
 // - 합성 픽스처(test-fixtures/v27-display.dxf)만 사용한다 — 실제 도면·현장 데이터 없음.
 import { chromium } from 'playwright'
 import http from 'node:http'
@@ -123,6 +123,7 @@ const readMeasure = (page) =>
       lineLabels: Array.from(document.querySelectorAll('[data-testid="measure-line-label"] text')).map((e) => e.textContent),
       entityPaths: document.querySelectorAll('[data-testid="measure-entity-path"]').length,
       loupeNodes: document.querySelectorAll('[data-testid="measure-loupe"]').length,
+      loupeActive: document.querySelector('[data-testid="measure-loupe"]')?.dataset.active ?? null,
     }
   })
 
@@ -164,6 +165,9 @@ try {
       guideText: rect('[data-testid="measure-guide-text"]'),
       close: rect('[data-testid="measure-guide-close"]'),
       options: rect('[data-testid="measure-options"]'),
+      panel: rect('[data-testid="measure-panel"]'),
+      dock: rect('[data-testid="measure-dock"]'),
+      toolbar: rect('[data-testid="toolbar"]'),
       c2pt: rect('[data-testid="measure-mode-2pt"]'),
       c1t: rect('[data-testid="measure-mode-onetouch"]'),
       cEnd: rect('[data-testid="measure-filter-endpoint"]'),
@@ -182,9 +186,21 @@ try {
     JSON.stringify({ options: L.options, chips: chipList.map((c) => ({ t: c.text, x: c.x, r: c.right, y: c.y, b: c.bottom })), guide: L.guide, close: L.close })
   )
   check(
-    '360px: 칩 클러스터가 화면 가운데 열(x=180)을 가리지 않는다 — 상단 경계 터치 롱프레스(+52px 오프셋) 방해 0',
-    L.options && (L.options.x > L.vw / 2 || L.options.right < L.vw / 2),
-    `options x=${L.options?.x}..${L.options?.right} vw/2=${L.vw / 2}`
+    'v1.0.2 UI: 2점/원터치 칩 클러스터가 상단(안내 바 아래)이 아니라 하단 측정 패널 바로 위 — 간격 0~8px · 패널과 겹침 0 · 가로 넘침 0 · 오른쪽 정렬',
+    L.options && L.panel && L.guide &&
+      L.options.y > L.guide.bottom + 60 &&
+      L.options.bottom <= L.panel.y && L.panel.y - L.options.bottom >= 0 && L.panel.y - L.options.bottom <= 8 &&
+      L.options.x >= L.panel.x && L.options.right <= L.panel.right && L.options.right >= L.panel.right - 2 &&
+      L.options.right <= L.vw && L.options.bottom <= L.panel.y,
+    JSON.stringify({ options: L.options, panel: L.panel, guide: L.guide })
+  )
+  check(
+    'v1.0.2 UI: 칩 4개 모두 한 줄(높이 ≤ 40px)로 컴팩트 · 하단 툴바(탭바)와 겹침 0px · 패널 높이 ≤ 80px 유지',
+    L.options && L.panel && L.toolbar &&
+      L.options.h <= 40 && L.c2pt.y === L.c1t.y && L.cEnd.y === L.cLayer.y &&
+      L.panel.bottom <= L.toolbar.y && L.toolbar.y - L.panel.bottom >= 4 &&
+      L.panel.h <= 80,
+    JSON.stringify({ optH: L.options?.h, panel: L.panel, toolbar: L.toolbar, chipsY: chipList.map((c) => c?.y) })
   )
 
   // ---- 2) 2점 모드 기본값 + 필터 기본 OFF ---------------------------------------------------------
@@ -194,12 +210,27 @@ try {
   // ---- 3) 원터치 측정: 선 한 번 탭 → 정확한 길이·각도 즉시 기록 --------------------------------------
   await page.locator('[data-testid="measure-mode-onetouch"]').click()
   await page.waitForTimeout(200)
-  const afterKind = await page.evaluate(() => ({
-    guide: document.querySelector('[data-testid="measure-guide-text"]')?.textContent?.trim(),
-    filters: document.querySelector('[data-testid="measure-options"]')?.querySelectorAll('[data-testid="measure-filter-endpoint"], [data-testid="measure-filter-samelayer"]').length ?? -1,
-    onePressed: document.querySelector('[data-testid="measure-mode-onetouch"]')?.getAttribute('aria-pressed'),
-  }))
+  const afterKind = await page.evaluate(() => {
+    const r = (sel) => {
+      const el = document.querySelector(sel)
+      if (!el) return null
+      const b = el.getBoundingClientRect()
+      return { x: Math.round(b.x), y: Math.round(b.y), w: Math.round(b.width), h: Math.round(b.height), right: Math.round(b.right), bottom: Math.round(b.bottom) }
+    }
+    return {
+      guide: document.querySelector('[data-testid="measure-guide-text"]')?.textContent?.trim(),
+      filters: document.querySelector('[data-testid="measure-options"]')?.querySelectorAll('[data-testid="measure-filter-endpoint"], [data-testid="measure-filter-samelayer"]').length ?? -1,
+      onePressed: document.querySelector('[data-testid="measure-mode-onetouch"]')?.getAttribute('aria-pressed'),
+      options: r('[data-testid="measure-options"]'),
+      panel: r('[data-testid="measure-panel"]'),
+    }
+  })
   check('원터치 칩 클릭: 안내 “원터치 측정” · 필터 칩 숨김 · aria-pressed=true', afterKind.guide === '원터치 측정' && afterKind.filters === 0 && afterKind.onePressed === 'true', JSON.stringify(afterKind))
+  check(
+    'v1.0.2 UI: 원터치 모드에서도 칩(2점 · 원터치)이 하단 측정 패널 바로 위에 그대로 — 간격 0~8px · 패널과 겹침 0',
+    afterKind.options && afterKind.panel && afterKind.options.bottom <= afterKind.panel.y && afterKind.panel.y - afterKind.options.bottom >= 0 && afterKind.panel.y - afterKind.options.bottom <= 8,
+    JSON.stringify({ options: afterKind.options, panel: afterKind.panel })
+  )
 
   // L1 (0,0)-(4000,0) 수평선: 화면 가운데가 월드 (1000,0) 이 되게 두고, 선에서 3px 아래를 탭
   await setWorldView(page, 1000, 0, 3000)
@@ -218,7 +249,7 @@ try {
     m.readout.len === '4,000.0 mm' && m.readout.ang === '0.0°' && m.readout.dx === '+4,000.0 mm' && m.readout.dy === '+0.0 mm' && m.readout.note === null && /기록 1건/.test(m.historyToggle ?? '') && m.lineLabels.includes('4,000.0 mm') && m.entityPaths === 0,
     JSON.stringify({ readout: m.readout, toggle: m.historyToggle, labels: m.lineLabels })
   )
-  check('원터치 모드: 루페(돋보기) 노드 0 — 2점 모드 전용 루페가 뜨지 않는다 · 안내는 “원터치 측정” 유지', m.loupeNodes === 0 && m.guideText === '원터치 측정', `loupe=${m.loupeNodes} guide=${m.guideText}`)
+  check('원터치 모드: 루페(돋보기)는 꾹 누르기 전까지 숨김(data-active=0) · 안내는 “원터치 측정” 유지 (v1.0.2 UI 1702: 원터치도 꾹 누르면 루페 표시)', m.loupeNodes === 1 && m.loupeActive === '0' && m.guideText === '원터치 측정', `loupe=${m.loupeNodes} active=${m.loupeActive} guide=${m.guideText}`)
 
   // L2 (2000,-1500)-(2000,3000) 수직선: L1 과 겹치지 않는 (2000,1000) 부근을 탭 → 길이 4500 · 각도 90°
   await setWorldView(page, 2000, 1000, 3000)

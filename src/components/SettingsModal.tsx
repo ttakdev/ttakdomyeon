@@ -4,8 +4,9 @@ import type { SnapStatusInfo } from '../types'
 import { describeTruncationReasons } from '../lib/snapStatus'
 import { SNAP_RADIUS_PX } from '../lib/snap'
 import { UI_PALETTES, paletteDef, type UiPalette } from '../lib/theme'
-import { APP_VERSION } from '../config'
-import { IconChevronRight } from './Icons'
+import { APP_VERSION, FIELD_TIP_HANDLE, FIELD_TIP_NAME, FIELD_TIP_URL, PRIVACY_URL } from '../config'
+import { IconChevronRight, IconExternal, IconLock } from './Icons'
+import { PromoInfoCard } from './Promo'
 
 interface SettingsModalProps {
   open: boolean
@@ -18,8 +19,45 @@ interface SettingsModalProps {
   /** v2.9: 스냅 인덱스 빌드 상태 (버전 + 상태 1줄 표시) — 웹 설정 창 전용 */
   snapStatus?: SnapStatusInfo
   snapStatusLine?: string
+  /** v1.0.2 UI: 설정 창의 딱공수 소개 카드 「딱공수 소개 보기」 → 딱공수 소개 팝업 열기 */
+  onTtakOpen: () => void
   /** v1.0.1: Android 앱 전용 슬림 설정 (색상 접기·진단 박스 제거·버전 정보 1줄) */
   native?: boolean
+}
+
+/**
+ * v1.0.2 UI (요청 1659 정정): 정보(i) 화면에 있던 3개 섹션만 설정 창에도 같이 넣는다.
+ * 함께 쓰면 좋은 앱(딱공수 소개 카드) · 현장꿀팁연구소 유튜브 링크 · 개인정보처리방침 버튼 —
+ * 정보 화면과 똑같은 컴포넌트(PromoInfoCard)와 마크업·링크를 그대로 재사용한다.
+ * 버전·라이선스·작동 방식·오픈소스 라이선스 고지는 넣지 않는다(정보(i) 화면에만 유지).
+ */
+function SettingsInfoSections({ onTtakOpen }: { onTtakOpen: () => void }) {
+  return (
+    <div className="settings-info-sections" data-testid="settings-info-sections">
+      <div className="info-section-title">함께 쓰면 좋은 앱</div>
+      <PromoInfoCard onOpen={onTtakOpen} />
+      <a
+        className="btn btn-ghost btn-block info-fieldtip-link"
+        href={FIELD_TIP_URL}
+        target="_blank"
+        rel="noreferrer noopener"
+        data-testid="info-fieldtip-link"
+      >
+        <IconExternal width={15} height={15} />
+        {FIELD_TIP_NAME} 유튜브 · {FIELD_TIP_HANDLE}
+      </a>
+      <a
+        className="btn btn-ghost btn-block info-fieldtip-link"
+        href={PRIVACY_URL}
+        target="_blank"
+        rel="noreferrer noopener"
+        data-testid="info-privacy-link"
+      >
+        <IconLock width={15} height={15} />
+        개인정보처리방침
+      </a>
+    </div>
+  )
 }
 
 /** Native 전용 슬림 설정 — 색상은 접어 두고 탭하면 4개 팔레트 펼침, 스냅 진단 없음 */
@@ -28,7 +66,8 @@ function NativeSettingsBody({
   onChangePalette,
   ortho,
   onToggleOrtho,
-}: Pick<SettingsModalProps, 'palette' | 'onChangePalette' | 'ortho' | 'onToggleOrtho'>) {
+  onTtakOpen,
+}: Pick<SettingsModalProps, 'palette' | 'onChangePalette' | 'ortho' | 'onToggleOrtho' | 'onTtakOpen'>) {
   const [paletteOpen, setPaletteOpen] = useState(false)
   const current = paletteDef(palette)
   return (
@@ -101,6 +140,8 @@ function NativeSettingsBody({
         </div>
       </div>
 
+      <SettingsInfoSections onTtakOpen={onTtakOpen} />
+
       <div className="ns-version" data-testid="settings-version">
         <span>버전 정보</span>
         <b>v{APP_VERSION}</b>
@@ -119,13 +160,20 @@ export function SettingsModal({
   onToggleOrtho,
   snapStatus,
   snapStatusLine,
+  onTtakOpen,
   native,
 }: SettingsModalProps) {
   if (!open) return null
   if (native) {
     return (
       <Modal title="설정" onClose={onClose} testId="settings-modal">
-        <NativeSettingsBody palette={palette} onChangePalette={onChangePalette} ortho={ortho} onToggleOrtho={onToggleOrtho} />
+        <NativeSettingsBody
+          palette={palette}
+          onChangePalette={onChangePalette}
+          ortho={ortho}
+          onToggleOrtho={onToggleOrtho}
+          onTtakOpen={onTtakOpen}
+        />
       </Modal>
     )
   }
@@ -217,6 +265,7 @@ export function SettingsModal({
             </p>
           )}
         </div>
+        <SettingsInfoSections onTtakOpen={onTtakOpen} />
       </div>
     </Modal>
   )

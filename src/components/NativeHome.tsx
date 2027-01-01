@@ -5,7 +5,8 @@
 //   · 도면 목록(도면 목록 (N) · 최신순/이름순/크기순) · 맨 아래 딱공수 배너.
 // - ★ 즐겨찾기는 양쪽 탭 모두 항상 맨 위 고정 (#111A2C 틴트 + 「일반」 구분선, 즐겨찾기 0개면 구분선 없음).
 // - 파일 열기: ACTION_OPEN_DOCUMENT + takePersistableUriPermission → 복사 없이 URI 만 [최근 연 파일]에 기록.
-// - 폴더 설정: 최초 1회만 짧은 안내 시트 후 ACTION_OPEN_DOCUMENT_TREE(Download 힌트).
+// - 폴더 설정: 누를 때마다 짧은 안내 시트 후 ACTION_OPEN_DOCUMENT_TREE(Download 힌트).
+//   (v1.0.2 UI 1706: 예전에는 localStorage 1회성 플래그로 안내를 한 번만 보여 줬는데, 이제는 매번 보여 준다.)
 // - 🗑 휴지통: 「기기 원본 파일도 함께 삭제됩니다. 계속할까요?」 확인 팝업 필수 → SAF 삭제, 권한 불가 시 「목록에서만 제거」.
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
 import { assetUrl } from '../config'
@@ -54,14 +55,8 @@ function isDrawingName(name: string): boolean {
   return /\.(dwg|dxf)$/i.test(name)
 }
 
-function guideSeen(): boolean {
-  try {
-    return localStorage.getItem(GUIDE_SEEN_KEY) === '1'
-  } catch {
-    return false
-  }
-}
-
+// v1.0.2 UI(1706): 폴더 설정 안내를 1회만 보여 주던 게이트를 제거 — 안내는 누를 때마다 항상 표시한다.
+//   (옛 localStorage 플래그는 더 이상 읽지 않는다. 기존 사용자 기기에 '1' 이 남아 있어도 안내는 계속 나온다.)
 function markGuideSeen(): void {
   try {
     localStorage.setItem(GUIDE_SEEN_KEY, '1')
@@ -281,16 +276,8 @@ export function NativeHome({ onOpenFile, onSample, onInfo, onSettings, onTtakOpe
 
   const handleFolderSetup = async () => {
     if (picking) return
-    setPicking(true)
-    try {
-      if (!guideSeen()) {
-        setShowGuide(true)
-        return
-      }
-      await doPickFolder()
-    } finally {
-      if (mountedRef.current) setPicking(false)
-    }
+    // v1.0.2 UI(1706): 폴더 설정 안내는 1회성이 아니라 누를 때마다 계속 보여 준다
+    setShowGuide(true)
   }
 
   const confirmGuide = async () => {
