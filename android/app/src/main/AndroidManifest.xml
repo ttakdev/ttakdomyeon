@@ -22,7 +22,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
-            <!-- v1.0.0: 파일 관리자·카톡 등에서 .dwg/.dxf 를 탭하면 딱도면으로 바로 열기 (ACTION_VIEW) -->
+            <!-- v1.0.0 · v1.0.4: 도면 전용 MIME(application/acad · dwg · dxf …)은 경로와 무관하게 바로 열기 (ACTION_VIEW) -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -32,10 +32,20 @@
                 <data android:host="*" />
                 <data android:mimeType="application/acad" />
                 <data android:mimeType="application/x-acad" />
-                <data android:mimeType="application/dxf" />
+                <data android:mimeType="application/dwg" />
+                <data android:mimeType="application/x-dwg" />
                 <data android:mimeType="image/vnd.dwg" />
+                <data android:mimeType="image/x-dwg" />
+                <data android:mimeType="application/dxf" />
+                <data android:mimeType="application/x-dxf" />
                 <data android:mimeType="image/vnd.dxf" />
             </intent-filter>
+
+            <!-- v1.0.4: 파일 관리자·카톡 등이 MIME 을 모를 때(*/*) — 경로가 .dwg/.dxf 로 끝나는 파일만 최소 범위로 받는다.
+                 · Android 공식 문서(data-element · pathPattern) 기준 — XML 에서 리터럴 점(.)은 역슬래시 2개(\\.)로 적는다.
+                   (역슬래시 1개 \\. 는 XML 에서 이스케이프로 소비되어 기기에서 매칭되지 않는다 — v1.0.4 확정)
+                 · .* 는 lazy 라 이름에 점이 여러 개면(예: a.b.dwg) 첫 점에서 멈춰 실패한다 → 점 2개·3개 패턴을 함께 둔다.
+                 · Android 12(API 31)+ 는 역슬래시 없는 pathSuffix 도 함께 본다(문자 그대로 끝 비교 · minSdk 26 은 pathPattern 사용). -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -45,10 +55,24 @@
                 <data android:host="*" />
                 <data android:mimeType="*/*" />
                 <data android:pathPattern=".*\\.dwg" />
+                <data android:pathPattern=".*\\..*\\.dwg" />
+                <data android:pathPattern=".*\\..*\\..*\\.dwg" />
                 <data android:pathPattern=".*\\.dxf" />
+                <data android:pathPattern=".*\\..*\\.dxf" />
+                <data android:pathPattern=".*\\..*\\..*\\.dxf" />
                 <data android:pathPattern=".*\\.DWG" />
+                <data android:pathPattern=".*\\..*\\.DWG" />
                 <data android:pathPattern=".*\\.DXF" />
+                <data android:pathPattern=".*\\..*\\.DXF" />
+                <data android:pathSuffix=".dwg" />
+                <data android:pathSuffix=".dxf" />
+                <data android:pathSuffix=".DWG" />
+                <data android:pathSuffix=".DXF" />
+                <data android:pathSuffix=".Dwg" />
+                <data android:pathSuffix=".Dxf" />
             </intent-filter>
+
+            <!-- v1.0.4: 카카오톡 등이 확장자를 모른 채 application/octet-stream 으로 넘기는 경우 — 위와 같은 경로 규칙(.dwg/.dxf 끝)만 받는다 -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -58,9 +82,37 @@
                 <data android:host="*" />
                 <data android:mimeType="application/octet-stream" />
                 <data android:pathPattern=".*\\.dwg" />
+                <data android:pathPattern=".*\\..*\\.dwg" />
+                <data android:pathPattern=".*\\..*\\..*\\.dwg" />
                 <data android:pathPattern=".*\\.dxf" />
+                <data android:pathPattern=".*\\..*\\.dxf" />
+                <data android:pathPattern=".*\\..*\\..*\\.dxf" />
                 <data android:pathPattern=".*\\.DWG" />
+                <data android:pathPattern=".*\\..*\\.DWG" />
                 <data android:pathPattern=".*\\.DXF" />
+                <data android:pathPattern=".*\\..*\\.DXF" />
+                <data android:pathSuffix=".dwg" />
+                <data android:pathSuffix=".dxf" />
+                <data android:pathSuffix=".DWG" />
+                <data android:pathSuffix=".DXF" />
+                <data android:pathSuffix=".Dwg" />
+                <data android:pathSuffix=".Dxf" />
+            </intent-filter>
+
+            <!-- v1.0.4: 공유(ACTION_SEND · EXTRA_STREAM) 수신 — 도면 MIME 과 octet-stream 만(모든 파일을 가로채지 않는다 · */* 없음) -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/acad" />
+                <data android:mimeType="application/x-acad" />
+                <data android:mimeType="application/dwg" />
+                <data android:mimeType="application/x-dwg" />
+                <data android:mimeType="image/vnd.dwg" />
+                <data android:mimeType="image/x-dwg" />
+                <data android:mimeType="application/dxf" />
+                <data android:mimeType="application/x-dxf" />
+                <data android:mimeType="image/vnd.dxf" />
+                <data android:mimeType="application/octet-stream" />
             </intent-filter>
 
         </activity>

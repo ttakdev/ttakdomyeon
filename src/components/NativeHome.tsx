@@ -231,11 +231,12 @@ export function NativeHome({ onOpenFile, onSample, onInfo, onSettings, onTtakOpe
     if (busyUri) return
     setBusyUri(item.uri)
     try {
-      const file = await nativeReadFile({ uri: item.uri, name: item.name, size: item.size, lastModified: item.lastModified })
+      // v1.0.4: 외부 앱(카톡 등)에서 연 파일은 내부 캐시 사본(cachePath)으로 다시 연다 — 임시 URI 가 만료돼도 열린다
+      const file = await nativeReadFile({ uri: item.uri, path: item.cachePath, name: item.name, size: item.size, lastModified: item.lastModified })
       markOpened(item)
       await onOpenFile(file)
     } catch {
-      onToast(`도면을 열지 못했어요: ${item.name}`)
+      onToast(item.cachePath ? `캐시가 정리되어 열 수 없어요: ${item.name} · 카톡에서 다시 열어 주세요` : `도면을 열지 못했어요: ${item.name}`)
     } finally {
       if (mountedRef.current) setBusyUri(null)
     }
@@ -424,6 +425,16 @@ export function NativeHome({ onOpenFile, onSample, onInfo, onSettings, onTtakOpe
           <span>폴더 설정</span>
         </button>
       </div>
+
+      {/* v1.0.4: 도면 폴더가 아직 미연결이면 — 과하지 않게 1탭 「도면 폴더 연결하기」 안내 (기존 폴더 설정 안내·Download 힌트 재사용) */}
+      {!folder.connected && (
+        <div className="nh-connect" data-testid="native-folder-connect-banner">
+          <span className="nh-connect-text">폴더를 한 번 연결하면 도면을 한꺼번에 모아 봐요</span>
+          <button type="button" className="nh-connect-btn" onClick={() => void handleFolderSetup()} disabled={picking} data-testid="native-folder-connect">
+            도면 폴더 연결하기
+          </button>
+        </div>
+      )}
 
       {/* 도면 목록 헤더 */}
       <div className="nh-listhead">

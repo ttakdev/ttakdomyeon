@@ -491,8 +491,8 @@ const bucket = { consoleErrors: [], consoleWarnings: [], pageErrors: [], failedR
   const infoFieldTipText = (await infoFieldTip.count()) === 1 ? await infoFieldTip.innerText() : ''
   check(
     'v1.0.0 정보(i) 창: 딱공수 소개 카드 옆(바로 아래) 현장꿀팁연구소 유튜브 1줄 링크 — @fieldtip_lab',
-    (await infoFieldTip.count()) === 1 && infoFieldTipHref === 'https://www.youtube.com/@fieldtip_lab' && /현장꿀팁연구소/.test(infoFieldTipText) && /@fieldtip_lab/.test(infoFieldTipText) && infoText.includes('딱도면 v1.0.3'),
-    JSON.stringify({ href: infoFieldTipHref, text: infoFieldTipText, hasVersion: infoText.includes('딱도면 v1.0.3') })
+    (await infoFieldTip.count()) === 1 && infoFieldTipHref === 'https://www.youtube.com/@fieldtip_lab' && /현장꿀팁연구소/.test(infoFieldTipText) && /@fieldtip_lab/.test(infoFieldTipText) && infoText.includes('딱도면 v1.0.4'),
+    JSON.stringify({ href: infoFieldTipHref, text: infoFieldTipText, hasVersion: infoText.includes('딱도면 v1.0.4') })
   )
   await page.waitForTimeout(350)
   await page.screenshot({ path: path.join(OUT, 'info-modal.png') })
@@ -7416,7 +7416,7 @@ print(json.dumps({'thicknessPx':int(col.sum()),'totalRed':int(red.sum())}))
   check(
     'v1.0.1 네이티브 설정 슬림: 「UI 포인트 색상」 1줄 접힘(현재 컬러칩 + 슬레이트 ›) · 직교 1줄 설명 · 스냅 인덱스 진단/개발 노트/사족 문구 0건 · 맨 아래 버전 정보 v1.0.1',
     setState.native && !setState.paletteGroupOpen && setState.hasChip && /UI 포인트 색상/.test(setState.rowText) && /슬레이트/.test(setState.rowText) &&
-      setState.rowH <= 76 && !setState.hasSnapInfo && !setState.hasDevNote && setState.orthoDesc && /버전 정보 v1\.0\.2/.test(setState.version),
+      setState.rowH <= 76 && !setState.hasSnapInfo && !setState.hasDevNote && setState.orthoDesc && /버전 정보 v1\.0\.4/.test(setState.version),
     JSON.stringify(setState)
   )
   await page.waitForSelector('.toast', { state: 'detached', timeout: 6000 }).catch(() => {})
@@ -7452,7 +7452,7 @@ print(json.dumps({'thicknessPx':int(col.sum()),'totalRed':int(red.sum())}))
     const links = [...(m?.querySelectorAll('a') ?? [])].map((a) => a.getAttribute('href'))
     const pkgMatches = txt.match(/com\.ttakgongsu\.app/g) ?? []
     return {
-      version: txt.includes('딱도면 v1.0.3'),
+      version: txt.includes('딱도면 v1.0.4'),
       deviceRun: txt.includes('모두 기기 안에서 실행돼요'),
       browserRun: txt.includes('브라우저 안에서 실행돼요'),
       vaultSection: /이 기기 보관함|IndexedDB/.test(txt),
@@ -7703,8 +7703,8 @@ print(json.dumps({'thicknessPx':int(col.sum()),'totalRed':int(red.sum())}))
   }))
   await webCtx.close()
   check(
-    'v1.0.1 웹 정보·설정 회귀: 정보 버전 「딱도면 v1.0.3」 · 웹 보관함 섹션 유지 · 정보 시트의 개인정보처리방침 링크는 앱 전용(웹 정보 0개) · 웹 설정은 기존 4색 즉시 노출 + 스냅 진단 유지 + v1.0.2 UI 3개 섹션 동일 추가',
-    /딱도면 v1\.0\.2/.test(webInfo) && webFieldTipHref === 'https://www.youtube.com/@fieldtip_lab' && webInfoVault === 1 && webPrivacyLink === 0 &&
+    'v1.0.1 웹 정보·설정 회귀: 정보 버전 「딱도면 v1.0.4」 · 웹 보관함 섹션 유지 · 정보 시트의 개인정보처리방침 링크는 앱 전용(웹 정보 0개) · 웹 설정은 기존 4색 즉시 노출 + 스냅 진단 유지 + v1.0.2 UI 3개 섹션 동일 추가',
+    /딱도면 v1\.0\.4/.test(webInfo) && webFieldTipHref === 'https://www.youtube.com/@fieldtip_lab' && webInfoVault === 1 && webPrivacyLink === 0 &&
       webSettings.paletteVisible && webSettings.snapInfo && webSettings.infoSections && webSettings.promo &&
       webSettings.fieldHref === 'https://www.youtube.com/@fieldtip_lab' && webSettings.privacyHref === 'https://ttakdev.github.io/ttakdomyeon-privacy/',
     JSON.stringify({ webInfoVault, webPrivacyLink, webSettings })
@@ -7957,7 +7957,7 @@ print(json.dumps({'thicknessPx':int(col.sum()),'totalRed':int(red.sum())}))
       privText: priv?.textContent?.trim() ?? '',
       privHref: priv?.getAttribute('href') ?? '',
       // 1659 정정: 버전 그리드·라이선스·작동 방식·오픈소스 고지는 넣지 않는다
-      hasVersionGrid: /딱도면 v1\.0\.2/.test(txt),
+      hasVersionGrid: /딱도면 v1\.0\.4/.test(txt),
       hasLicense: /GPL-3\.0|라이선스/.test(txt),
       hasDeviceRun: /100% 기기 내 처리/.test(txt),
       hasOss: /오픈소스 라이선스 고지/.test(txt),
@@ -7987,8 +7987,8 @@ print(json.dumps({'thicknessPx':int(col.sum()),'totalRed':int(red.sum())}))
     JSON.stringify({ fieldText: setInfo.fieldText, fieldHref: setInfo.fieldHref, privText: setInfo.privText, privHref: setInfo.privHref })
   )
   check(
-    'v1.0.2 UI ① 1659 정정 준수: 설정에는 3개 섹션만 — 「딱도면 v1.0.3」·GPL-3.0 라이선스·「100% 기기 내 처리」·「오픈소스 라이선스 고지」·보관함 0건 (기존 버전 정보 1줄만 유지)',
-    !setInfo.hasVersionGrid && !setInfo.hasLicense && !setInfo.hasDeviceRun && !setInfo.hasOss && !setInfo.hasInfoGrid && !setInfo.hasLicenseList && !setInfo.hasVault && /버전 정보 v1\.0\.2/.test(setInfo.version),
+    'v1.0.2 UI ① 1659 정정 준수: 설정에는 3개 섹션만 — 「딱도면 v1.0.4」·GPL-3.0 라이선스·「100% 기기 내 처리」·「오픈소스 라이선스 고지」·보관함 0건 (기존 버전 정보 1줄만 유지)',
+    !setInfo.hasVersionGrid && !setInfo.hasLicense && !setInfo.hasDeviceRun && !setInfo.hasOss && !setInfo.hasInfoGrid && !setInfo.hasLicenseList && !setInfo.hasVault && /버전 정보 v1\.0\.4/.test(setInfo.version),
     JSON.stringify({ hasVersionGrid: setInfo.hasVersionGrid, hasLicense: setInfo.hasLicense, hasDeviceRun: setInfo.hasDeviceRun, hasOss: setInfo.hasOss, version: setInfo.version })
   )
   await page.waitForTimeout(200)
@@ -8022,7 +8022,7 @@ print(json.dumps({'thicknessPx':int(col.sum()),'totalRed':int(red.sum())}))
     const m = document.querySelector('[data-testid="info-modal"]')
     const txt = m?.innerText ?? ''
     return {
-      version: /딱도면 v1\.0\.2/.test(txt),
+      version: /딱도면 v1\.0\.4/.test(txt),
       license: /GPL-3\.0/.test(txt),
       deviceRun: /100% 기기 내 처리/.test(txt),
       oss: /오픈소스 라이선스 고지/.test(txt),
@@ -8032,7 +8032,7 @@ print(json.dumps({'thicknessPx':int(col.sum()),'totalRed':int(red.sum())}))
     }
   })
   check(
-    'v1.0.2 UI ① 정보(i) 화면 원본 유지: 「딱도면 v1.0.3」·GPL-3.0·「100% 기기 내 처리」·오픈소스 라이선스 고지 + 딱공수 카드·유튜브·개인정보처리방침 그대로',
+    'v1.0.2 UI ① 정보(i) 화면 원본 유지: 「딱도면 v1.0.4」·GPL-3.0·「100% 기기 내 처리」·오픈소스 라이선스 고지 + 딱공수 카드·유튜브·개인정보처리방침 그대로',
     infoStill.version && infoStill.license && infoStill.deviceRun && infoStill.oss && infoStill.promo &&
       infoStill.field === 'https://www.youtube.com/@fieldtip_lab' && infoStill.privacy === 'https://ttakdev.github.io/ttakdomyeon-privacy/',
     JSON.stringify(infoStill)
@@ -8474,6 +8474,383 @@ print(json.dumps(res))
     )
     await ctx.close()
   }
+}
+
+// ===========================================================================
+// 4.34) v1.0.4 — 카톡·외부 앱 도면 열기 수리 (Manifest pathPattern · ACTION_SEND · 콜드 스타트·중복 방지 ·
+//        확장자/첫 바이트 검증 · 스트리밍 복사·진행률·LRU · 최근 도면 자동 등록 · 폴더 연결 1탭 안내)
+// ===========================================================================
+{
+  // ---- A) AndroidManifest.xml — intent-filter 를 실제로 파싱해 검증 ----
+  const manifestPath = path.join(ROOT, 'android/app/src/main/AndroidManifest.xml')
+  const manifestSrc = fs.readFileSync(manifestPath, 'utf8')
+  const filters = []
+  for (const m of manifestSrc.matchAll(/<intent-filter>([\s\S]*?)<\/intent-filter>/g)) {
+    const block = m[1]
+    const actions = [...block.matchAll(/<action\s+android:name="([^"]+)"/g)].map((x) => x[1])
+    const categories = [...block.matchAll(/<category\s+android:name="([^"]+)"/g)].map((x) => x[1])
+    const data = [...block.matchAll(/<data\b[^>]*\/>/g)].map((d) => {
+      const attrs = {}
+      for (const a of d[0].matchAll(/android:([a-zA-Z]+)="([^"]*)"/g)) attrs[a[1]] = a[2]
+      return attrs
+    })
+    filters.push({ actions, categories, data })
+  }
+  const viewFilters = filters.filter((f) => f.actions.includes('android.intent.action.VIEW'))
+  const sendFilters = filters.filter((f) => f.actions.includes('android.intent.action.SEND'))
+  const viewPatterns = viewFilters.flatMap((f) => f.data.map((d) => d.pathPattern).filter(Boolean))
+  const viewSuffixes = viewFilters.flatMap((f) => f.data.map((d) => d.pathSuffix).filter(Boolean))
+  const viewMimes = [...new Set(viewFilters.flatMap((f) => f.data.map((d) => d.mimeType).filter(Boolean)))]
+  const sendMimes = [...new Set(sendFilters.flatMap((f) => f.data.map((d) => d.mimeType).filter(Boolean)))]
+  const BS = '\\'
+  const pyFile = path.join(OUT, 'v104_manifest_check.py')
+  fs.writeFileSync(
+    pyFile,
+    [
+      'import sys, xml.etree.ElementTree as ET',
+      'root = ET.parse(sys.argv[1]).getroot()',
+      'NS = "{http://schemas.android.com/apk/res/android}"',
+      'pats = [d.get(NS + "pathPattern") for d in root.iter("data") if d.get(NS + "pathPattern")]',
+      'sufs = [d.get(NS + "pathSuffix") for d in root.iter("data") if d.get(NS + "pathSuffix")]',
+      'bs = chr(92)',
+      'bad = 0',
+      'for p in pats:',
+      '    q = p.replace(bs + bs + ".", "D")',
+      '    if bs in q or "." in q.replace(".*", ""): bad += 1',
+      'print("PATTERNS", len(pats), "SUFFIXES", len(sufs), "BAD", bad, "DIR", sum(1 for p in pats if bs + bs + "." in p))',
+    ].join('\n')
+  )
+  let pyOut = ''
+  try {
+    pyOut = execFileSync('python3', [pyFile, manifestPath], { encoding: 'utf8' }).trim()
+  } catch (e) {
+    pyOut = 'ERR ' + String(e).slice(0, 100)
+  }
+  check(
+    'v1.0.4 Manifest XML 파싱(Python ElementTree): pathPattern 20개 전부 역슬래시 2개(\\. — 공식 문서 XML 이스케이프) · 단일 역슬래시 0개 · pathSuffix 12개',
+    pyOut === 'PATTERNS 20 SUFFIXES 12 BAD 0 DIR 20',
+    pyOut
+  )
+
+  // PATTERN_SIMPLE_GLOB 근사 매처 — `.*` 는 임의 문자열, XML 의 `\\.`(역슬래시 2개)는 컴파일 시 `\.` 로 풀려 리터럴 점이 된다
+  const globToRe = (patXml) => {
+    const pat = patXml.replaceAll(BS + BS, BS)
+    let re = '^'
+    for (let i = 0; i < pat.length; i++) {
+      const ch = pat[i]
+      if (ch === '\\' && i + 1 < pat.length) {
+        re += pat[i + 1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+        i++
+      } else if (ch === '.') {
+        re += '.'
+      } else if (ch === '*') {
+        re += '*'
+      } else {
+        re += ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      }
+    }
+    return new RegExp(re + '$')
+  }
+  const BS2 = BS + BS
+  const needPatterns = [
+    '.*' + BS2 + '.dwg',
+    '.*' + BS2 + '..*' + BS2 + '.dwg',
+    '.*' + BS2 + '..*' + BS2 + '..*' + BS2 + '.dwg',
+    '.*' + BS2 + '.dxf',
+    '.*' + BS2 + '..*' + BS2 + '.dxf',
+    '.*' + BS2 + '.DWG',
+    '.*' + BS2 + '.DXF',
+  ]
+  const missingPatterns = needPatterns.filter((p) => !viewPatterns.includes(p))
+  check(
+    'v1.0.4 Manifest pathPattern 역슬래시 2개(.dwg/.dxf · 대소문자 · 다중 점 2·3개): viewFilters 경로패턴에 모두 존재하고 홀수(단일) 역슬래시 0개',
+    missingPatterns.length === 0 && viewPatterns.length >= 20 && viewPatterns.every((p) => p.includes(BS2) && !p.replaceAll(BS2, '').includes(BS)),
+    JSON.stringify({ missing: missingPatterns, patterns: viewPatterns.length })
+  )
+  const pat = (p) => viewPatterns.find((x) => x === p) || ''
+  const globChecks = {
+    single: globToRe(pat('.*' + BS2 + '.dwg')).test('/download/floor.dwg'),
+    multiDot: globToRe(pat('.*' + BS2 + '..*' + BS2 + '.dwg')).test('/kakao/multi.dot.plan.dwg'),
+    tripleDot: globToRe(pat('.*' + BS2 + '..*' + BS2 + '..*' + BS2 + '.dwg')).test('/a/b.x.y.z.dwg'),
+    upper: globToRe(pat('.*' + BS2 + '.DWG')).test('/x/PLAN.DWG') && globToRe(pat('.*' + BS2 + '.DXF')).test('/x/PLAN.DXF'),
+    dxf: globToRe(pat('.*' + BS2 + '.dxf')).test('/x/sample_floor.dxf'),
+    notOther: !globToRe(pat('.*' + BS2 + '.dwg')).test('/x/photo.jpg') && !globToRe(pat('.*' + BS2 + '.dxf')).test('/x/doc.pdf'),
+  }
+  check(
+    'v1.0.4 Manifest 경로패턴 매칭: 단일 점 .dwg · 다중 점(a.b.dwg · a.b.c.dwg) · 대소문자 .DWG/.DXF · .dxf 매칭 · jpg/pdf 불일치',
+    Object.values(globChecks).every(Boolean),
+    JSON.stringify(globChecks)
+  )
+  const suffixesOk = ['.dwg', '.dxf', '.DWG', '.DXF', '.Dwg', '.Dxf'].every((s) => viewSuffixes.includes(s))
+  const varsGradle = fs.readFileSync(path.join(ROOT, 'android/variables.gradle'), 'utf8')
+  check(
+    'v1.0.4 Manifest pathSuffix 병행(API 31+ · 역슬래시 없음) + minSdk 26 확인 — 구버전은 pathPattern 이 담당',
+    suffixesOk && viewSuffixes.length === 12 && /minSdkVersion\s*=\s*26/.test(varsGradle),
+    JSON.stringify({ suffixes: viewSuffixes, min: (varsGradle.match(/minSdkVersion\s*=\s*\d+/) || [''])[0] })
+  )
+  const needMimes = ['application/acad', 'application/x-acad', 'application/dwg', 'application/x-dwg', 'image/vnd.dwg', 'image/x-dwg', 'application/dxf', 'application/x-dxf', 'image/vnd.dxf', 'application/octet-stream', '*/*']
+  const missingMimes = needMimes.filter((m) => !viewMimes.includes(m))
+  const genericViewFilters = viewFilters.filter((f) => f.data.some((d) => d.mimeType === '*/*' || d.mimeType === 'application/octet-stream'))
+  const genericAllPathGuarded = genericViewFilters.length >= 2 && genericViewFilters.every((f) => f.data.some((d) => d.pathPattern || d.pathSuffix))
+  check(
+    'v1.0.4 Manifest VIEW MIME 확장: 도면 MIME 9종 + application/octet-stream + */* · octet-stream/*\\/* 필터는 모두 경로(.dwg/.dxf) 조건 필수(과도한 가로채기 방지)',
+    missingMimes.length === 0 && genericAllPathGuarded,
+    JSON.stringify({ missing: missingMimes, genericFilters: genericViewFilters.length })
+  )
+  const sendOk =
+    sendFilters.length === 1 &&
+    sendFilters[0].categories.includes('android.intent.category.DEFAULT') &&
+    ['application/dwg', 'application/x-dwg', 'image/x-dwg', 'application/dxf', 'application/x-dxf', 'application/octet-stream'].every((m) => sendMimes.includes(m)) &&
+    !sendMimes.includes('*/*')
+  check(
+    'v1.0.4 Manifest ACTION_SEND 수신 필터: 도면 MIME + application/octet-stream 만(*/* 없음) · DEFAULT 카테고리',
+    sendOk,
+    JSON.stringify({ sendFilters: sendFilters.length, sendMimes })
+  )
+  const perms = [...manifestSrc.matchAll(/<uses-permission\s+android:name="([^"]+)"/g)].map((m) => m[1])
+  check(
+    'v1.0.4 Manifest 권한 최소: INTERNET 1개만 · MANAGE_EXTERNAL_STORAGE/READ_EXTERNAL_STORAGE/WRITE_EXTERNAL_STORAGE 0건',
+    perms.length === 1 && perms[0] === 'android.permission.INTERNET' && !/EXTERNAL_STORAGE/.test(manifestSrc),
+    JSON.stringify(perms)
+  )
+
+  // ---- B) TtakFileBridgePlugin.java — 정적 검증 ----
+  const java = fs.readFileSync(path.join(ROOT, 'android/app/src/main/java/com/ttakdomyeon/app/TtakFileBridgePlugin.java'), 'utf8')
+  const javaChecks = {
+    coldStart: /public void load\(\)\s*\{[\s\S]*?getActivity\(\)[\s\S]*?\.getIntent\(\)/.test(java),
+    newIntent: /protected void handleOnNewIntent\(Intent intent\)/.test(java),
+    send: /Intent\.ACTION_SEND/.test(java) && /Intent\.EXTRA_STREAM/.test(java) && /getClipData\(\)/.test(java),
+    dedupe: /DUP_WINDOW_MS = 1500L/.test(java) && /intent == lastIntentRef/.test(java) && /lastIntentKey/.test(java),
+    displayName: /OpenableColumns\.DISPLAY_NAME/.test(java) && /kindFromName/.test(java) && /toLowerCase\(Locale\.ROOT\)/.test(java) && /hasExtension/.test(java),
+    sniff: /head\[0\] == 'A' && head\[1\] == 'C'/.test(java) && /SECTION/.test(java) && /AutoCAD Binary DXF/.test(java),
+    rejected: /EVENT_FILE_REJECTED = "fileOpenRejected"/.test(java) && /DWG 또는 DXF 파일만 열 수 있어요/.test(java) && /notifyRejected\(/.test(java),
+    streaming: /COPY_BUFFER_BYTES = 128 \* 1024/.test(java) && /new byte\[COPY_BUFFER_BYTES\]/.test(java) && !/readAllBytes|ByteArrayOutputStream|Files\.copy\(/.test(java),
+    progress: /EVENT_FILE_PROGRESS = "fileOpenProgress"/.test(java) && /notifyProgress\(meta\.name/.test(java),
+    lru: /MAX_CACHE_BYTES = 450L/.test(java) && /MAX_CACHE_FILES = 12/.test(java) && /pruneOpenedCache\(/.test(java) && /lastModified\(\)/.test(java),
+    worker: /Executors\.newSingleThreadExecutor/.test(java),
+    cacheDir: /new File\(getContext\(\)\.getCacheDir\(\), "opened"\)/.test(java),
+  }
+  check(
+    'v1.0.4 플러그인 콜드 스타트·중복 방지: load() getActivity().getIntent() · handleOnNewIntent · ACTION_SEND EXTRA_STREAM/ClipData · 같은 인텐트/1.5초 중복 차단 · 작업 스레드',
+    javaChecks.coldStart && javaChecks.newIntent && javaChecks.send && javaChecks.dedupe && javaChecks.worker,
+    JSON.stringify(javaChecks)
+  )
+  check(
+    'v1.0.4 플러그인 확장자·내용 검증: OpenableColumns.DISPLAY_NAME 확장자 대소문자 무시 · 확장자 없는 octet-stream 첫 바이트(AC10 · SECTION) 판별 · 지원 외는 fileOpenRejected 안내만',
+    javaChecks.displayName && javaChecks.sniff && javaChecks.rejected,
+    JSON.stringify(javaChecks)
+  )
+  check(
+    'v1.0.4 플러그인 대용량 대응: 128KB 버퍼 스트리밍 복사(전체 byte[] 적재 0) · fileOpenProgress 진행률 · opened/ 캐시 450MB·12개 LRU 정리',
+    javaChecks.streaming && javaChecks.progress && javaChecks.lru && javaChecks.cacheDir,
+    JSON.stringify(javaChecks)
+  )
+
+  // ---- C) 버전 표기 일치 ----
+  const gradleSrc = fs.readFileSync(path.join(ROOT, 'android/app/build.gradle'), 'utf8')
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'))
+  const cfgSrc = fs.readFileSync(path.join(ROOT, 'src/config.ts'), 'utf8')
+  const batSrc = fs.readFileSync(path.join(ROOT, 'AAB_빌드_실행.bat'), 'utf8')
+  const verChk = {
+    gradle: /versionCode\s+5\b/.test(gradleSrc) && /versionName\s+"1\.0\.4"/.test(gradleSrc),
+    pkg: pkg.version === '1.0.4',
+    cfg: /APP_VERSION = '1\.0\.4'/.test(cfgSrc),
+    bat: /versionCode 5 \/ versionName 1\.0\.4/.test(batSrc),
+  }
+  check('v1.0.4 버전 일치: build.gradle versionCode 5·versionName "1.0.4" · package.json 1.0.4 · APP_VERSION 1.0.4 · AAB_빌드_실행.bat', Object.values(verChk).every(Boolean), JSON.stringify(verChk))
+
+  // ---- D) 브라우저 행동 검증(네이티브 목 · 폴더 미연결) ----
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true })
+  await ctx.addInitScript(() => {
+    try {
+      localStorage.clear()
+      sessionStorage.clear()
+    } catch {
+      /* 무시 */
+    }
+    const state = { folder: null, pickFolderCalls: 0, convertCalls: [] }
+    const cbs = {}
+    window.__ttakStateV104 = state
+    window.__ttakEmitV104 = (name, data) => {
+      const list = cbs[name] || []
+      list.forEach((fn) => fn({ data }))
+    }
+    window.__ttakReadyV104 = () => ['fileOpened', 'fileOpenRejected', 'fileOpenProgress'].every((n) => (cbs[n] || []).length > 0)
+    window.__ttakNativeMock = {
+      async getFolder() {
+        return state.folder ? { connected: true, ...state.folder } : { connected: false }
+      },
+      async pickFolder() {
+        state.pickFolderCalls += 1
+        state.folder = { uri: 'content://com.android.externalstorage.documents/tree/primary%3ADownload%2Fdrawings', name: 'Download/drawings' }
+        return { connected: true, ...state.folder }
+      },
+      async listFolder() {
+        return state.folder ? { connected: true, ...state.folder, items: [], truncated: false } : { connected: false, items: [] }
+      },
+      async clearFolder() {
+        state.folder = null
+        return { ok: true }
+      },
+      async deleteDocument() {
+        return { deleted: false, error: 'x' }
+      },
+      async pickFile() {
+        return { picked: false }
+      },
+      async exitApp() {
+        return { ok: true }
+      },
+      async addListener(eventName, cb) {
+        cbs[eventName] = cbs[eventName] || []
+        cbs[eventName].push(cb)
+        return { remove() {} }
+      },
+      convertFileSrc(url) {
+        state.convertCalls.push(String(url))
+        return String(url).includes('piping-sample') || String(url).includes('opened-') ? '/samples/piping-sample.dxf' : String(url)
+      },
+    }
+  })
+  const page = await ctx.newPage()
+  wire(page, bucket, 'v104-external')
+  await page.goto(BASE, { waitUntil: 'load' })
+  await page.waitForSelector('[data-testid="native-home"]', { timeout: 20000 })
+  await page.waitForSelector('[data-testid="native-boot-splash"]', { state: 'detached', timeout: 8000 }).catch(() => {})
+  await page.waitForFunction(() => window.__ttakReadyV104 && window.__ttakReadyV104(), null, { timeout: 8000 })
+
+  // ① 홈: 폴더 미연결 1탭 안내 배너
+  const banner = page.locator('[data-testid="native-folder-connect-banner"]')
+  const bannerCount = await banner.count()
+  const bannerText = bannerCount ? await banner.innerText() : ''
+  const connectBtnText = bannerCount ? await page.locator('[data-testid="native-folder-connect"]').innerText() : ''
+  check(
+    'v1.0.4 홈 폴더 미연결 1탭 안내: 「도면 폴더 연결하기」 배너 표시(과하지 않은 1줄) · 버튼 문구 일치',
+    bannerCount === 1 && connectBtnText === '도면 폴더 연결하기' && /폴더를 한 번 연결하면/.test(bannerText),
+    JSON.stringify({ bannerCount, bannerText: bannerText.replace(/\n/g, ' | '), connectBtnText })
+  )
+  await page.locator('[data-testid="native-folder-connect"]').tap()
+  await page.waitForSelector('[data-testid="native-folder-guide"]', { timeout: 5000 })
+  const guideText = await page.locator('[data-testid="native-folder-guide-text"]').innerText()
+  const pickBefore = await page.evaluate(() => window.__ttakStateV104.pickFolderCalls)
+  await page.locator('[data-testid="native-folder-guide-cancel"]').tap()
+  await page.waitForSelector('[data-testid="native-folder-guide"]', { state: 'detached' })
+  check(
+    'v1.0.4 홈 배너 탭 → 기존 폴더 설정 안내(Download 하위 폴더 힌트 · 전체 저장소 권한 없음) 재사용 · 취소 시 pickFolder 미호출',
+    /Download 맨 위 폴더는 Android 보안상 선택이 막힐 수 있어요/.test(guideText) && /전체 저장소 권한 없음/.test(guideText) && pickBefore === 0 && (await banner.count()) === 1,
+    JSON.stringify({ pickBefore })
+  )
+
+  // ② 외부 앱(카톡)에서 대용량 도면을 여는 중 — 진행률 표시
+  await page.evaluate(() => window.__ttakEmitV104('fileOpenProgress', { name: 'kakao-plan.dxf', percent: 45, bytes: 43000000 }))
+  await page.waitForSelector('[data-testid="open-progress"]', { timeout: 5000 })
+  const progText = await page.locator('[data-testid="open-progress-text"]').innerText()
+  check(
+    'v1.0.4 외부 도면 스트리밍 복사 진행률: 「도면을 준비하는 중… 45%」 배너 표시',
+    /도면을 준비하는 중… 45%/.test(progText),
+    progText
+  )
+
+  // ③ fileOpened 도착 → 자동 열기 + 최근 도면 자동 등록 + 뷰어 폴더 연결 안내
+  const cachePath = '/data/user/0/com.ttakdomyeon.app/cache/opened/opened-1700000000-kakao-plan.dxf'
+  const extUri = 'content://com.kakao.talk.fileprovider/attachment/9988'
+  await page.evaluate(
+    ({ cachePath, extUri }) =>
+      window.__ttakEmitV104('fileOpened', {
+        uri: extUri,
+        path: cachePath,
+        name: 'kakao-plan.dxf',
+        size: 8414,
+        lastModified: 1767196800000,
+        cached: true,
+        via: 'view',
+      }),
+    { cachePath, extUri }
+  )
+  await waitLoaded(page)
+  const metaExt = await page.evaluate(() => window.__ttakdomyeon.getMeta())
+  const progGone = await page.locator('[data-testid="open-progress"]').count()
+  const recentStored = await page.evaluate(() => JSON.parse(localStorage.getItem('ttakdomyeon.recent.v101') || '[]'))
+  const extRec = recentStored.find((r) => r.uri === extUri)
+  check(
+    'v1.0.4 외부 앱에서 연 도면(ACTION_VIEW·카톡 content://) 자동 열기: 캐시 사본 경로로 읽어 뷰어 표시 · 진행률 배너 사라짐',
+    !!metaExt && metaExt.fileName === 'kakao-plan.dxf' && metaExt.entityCount > 0 && progGone === 0,
+    JSON.stringify({ meta: metaExt && { f: metaExt.fileName, ent: metaExt.entityCount }, progGone })
+  )
+  check(
+    'v1.0.4 외부에서 연 도면 → 「최근 연 파일」 자동 등록(ttakdomyeon.recent.v101): source=file · cachePath 내부 캐시 사본 경로 저장 · 임시 URI 만료 대비',
+    !!extRec && extRec.source === 'file' && extRec.name === 'kakao-plan.dxf' && extRec.cachePath === cachePath && extRec.size === 8414 && extRec.openedAt > 0,
+    JSON.stringify(extRec)
+  )
+  const hint = page.locator('[data-testid="viewer-folder-connect"]')
+  const hintCount = await hint.count()
+  const hintBtn = hintCount ? await page.locator('[data-testid="viewer-folder-connect-btn"]').innerText() : ''
+  const hintBox = hintCount ? await hint.boundingBox() : null
+  check(
+    'v1.0.4 뷰어 폴더 미연결 얇은 1탭 안내: 외부에서 연 도면 + 폴더 없음 → 상단 바 아래 1줄 안내(높이 ≤ 56px) · 「도면 폴더 연결하기」 버튼',
+    hintCount === 1 && hintBtn === '도면 폴더 연결하기' && !!hintBox && hintBox.height <= 56,
+    JSON.stringify({ hintCount, hintBtn, h: hintBox && Math.round(hintBox.height) })
+  )
+  await page.waitForTimeout(150)
+  await page.screenshot({ path: path.join(DL, 'ttakdomyeon_v104_verify_viewer_folder_hint.png') })
+
+  // ④ 뷰어 안내 → 폴더 연결 1탭 → 안내 사라짐 · 토스트
+  await page.locator('[data-testid="viewer-folder-connect-btn"]').tap()
+  await page.waitForSelector('[data-testid="viewer-folder-guide"]', { timeout: 5000 })
+  const vGuideText = await page.locator('[data-testid="viewer-folder-guide-text"]').innerText()
+  await page.locator('[data-testid="viewer-folder-guide-confirm"]').tap()
+  await page.waitForFunction(() => window.__ttakStateV104.pickFolderCalls === 1, null, { timeout: 5000 })
+  await page.waitForSelector('[data-testid="viewer-folder-connect"]', { state: 'detached', timeout: 5000 })
+  const connToast = await page.locator('.toast').innerText().catch(() => '')
+  check(
+    'v1.0.4 뷰어 1탭 폴더 연결: 안내 확인 → pickFolder 1회(Download 힌트) → 안내 사라짐 · 「도면 폴더를 연결했어요…」 토스트',
+    /Download 맨 위 폴더는 Android 보안상/.test(vGuideText) && (await page.evaluate(() => window.__ttakStateV104.pickFolderCalls)) === 1 && /도면 폴더를 연결했어요/.test(connToast),
+    JSON.stringify({ connToast })
+  )
+
+  // ⑤ 홈 복귀 → 배너 사라짐(연결됨) · 최근 연 파일 탭에 외부 도면 · 다시 열면 캐시 사본 경로 사용
+  await page.waitForSelector('.toast', { state: 'detached', timeout: 6000 }).catch(() => {})
+  await page.evaluate(() => window.__ttakHandleBack())
+  await page.waitForSelector('[data-testid="native-close-modal"]', { timeout: 5000 })
+  await page.locator('[data-testid="native-close-confirm"]').tap()
+  await page.waitForSelector('[data-testid="native-home"]', { timeout: 5000 })
+  const bannerAfter = await page.locator('[data-testid="native-folder-connect-banner"]').count()
+  await page.locator('[data-testid="native-tab-recent"]').tap()
+  await page.waitForTimeout(200)
+  const recentRows = await page.locator('[data-testid="native-row"]').evaluateAll((els) => els.map((e) => ({ name: e.getAttribute('data-name'), src: e.getAttribute('data-source') })))
+  check(
+    'v1.0.4 폴더 연결 후 홈: 1탭 안내 배너 사라짐 · 「최근 연 파일」 탭에 외부에서 연 kakao-plan.dxf(source=file) 노출',
+    bannerAfter === 0 && recentRows.some((r) => r.name === 'kakao-plan.dxf' && r.src === 'file'),
+    JSON.stringify({ bannerAfter, recentRows })
+  )
+  await page.evaluate(() => {
+    window.__ttakStateV104.convertCalls.length = 0
+  })
+  await page.locator('[data-testid="native-row"][data-name="kakao-plan.dxf"] [data-testid="native-open"]').tap()
+  await waitLoaded(page)
+  const metaReopen = await page.evaluate(() => window.__ttakdomyeon.getMeta())
+  const convertCalls = await page.evaluate(() => window.__ttakStateV104.convertCalls.slice())
+  check(
+    'v1.0.4 최근 연 파일에서 다시 열기: 만료된 content:// 대신 내부 캐시 사본 경로(cachePath)로 읽는다',
+    !!metaReopen && metaReopen.fileName === 'kakao-plan.dxf' && convertCalls.some((u) => u === cachePath),
+    JSON.stringify({ convertCalls, f: metaReopen && metaReopen.fileName })
+  )
+
+  // ⑥ 지원 외 파일 거부 — 크래시 없이 안내 문구만
+  await page.locator('[data-testid="native-back"]').tap()
+  await page.waitForSelector('[data-testid="native-home"]', { timeout: 5000 })
+  await page.evaluate(() => window.__ttakEmitV104('fileOpenRejected', { name: 'meeting-notes.pdf', message: 'DWG 또는 DXF 파일만 열 수 있어요.' }))
+  await page.waitForSelector('.toast', { timeout: 5000 })
+  const rejToast = await page.locator('.toast').innerText()
+  const afterReject = await page.evaluate(() => ({ home: document.querySelectorAll('[data-testid="native-home"]').length, err: document.querySelectorAll('[data-testid="error-banner"]').length }))
+  check(
+    'v1.0.4 지원 외 파일(fileOpenRejected): 크래시·에러 배너 없이 토스트 「DWG 또는 DXF 파일만 열 수 있어요. (meeting-notes.pdf)」 만 표시',
+    /DWG 또는 DXF 파일만 열 수 있어요\./.test(rejToast) && /meeting-notes\.pdf/.test(rejToast) && afterReject.home === 1 && afterReject.err === 0,
+    JSON.stringify({ rejToast, afterReject })
+  )
+  await page.waitForTimeout(150)
+  await page.screenshot({ path: path.join(DL, 'ttakdomyeon_v104_verify_home_connected.png') })
+  await ctx.close()
 }
 
 // ===========================================================================

@@ -59,9 +59,20 @@ import { LayersSheet } from './components/LayersSheet'
 import { SearchSheet } from './components/SearchSheet'
 import { RecentSheet } from './components/RecentSheet'
 import { FolderPanel } from './components/FolderPanel'
-import { NativeHome } from './components/NativeHome'
+import { FOLDER_GUIDE_TEXT, NativeHome } from './components/NativeHome'
 import { NativeViewerHeader } from './components/NativeViewerHeader'
-import { isNativeApp, nativeExitApp, nativeOnFileOpened, nativePickFile, nativeReadFile, type NativeFileInfo } from './lib/native'
+import {
+  isNativeApp,
+  nativeExitApp,
+  nativeGetFolder,
+  nativeOnFileOpened,
+  nativeOnFileOpenProgress,
+  nativeOnFileOpenRejected,
+  nativePickFile,
+  nativePickFolder,
+  nativeReadFile,
+  type NativeFileInfo,
+} from './lib/native'
 import { recordNativeRecent } from './lib/nativeRecent'
 import { InfoModal } from './components/InfoModal'
 import { SettingsModal } from './components/SettingsModal'
@@ -308,6 +319,13 @@ export function App() {
   const [error, setError] = useState<string | null>(null)
   const [toast, setToast] = useState<string | null>(null)
   const toastTimer = useRef<number | null>(null)
+  /** v1.0.4: 외부 앱(카톡 등)에서 연 도면을 앱 내부 캐시로 스트리밍 복사하는 동안의 진행률 */
+  const [openProgress, setOpenProgress] = useState<{ name: string; percent: number } | null>(null)
+  /** v1.0.4: 외부에서 연 도면을 보고 있고 도면 폴더가 아직 없을 때 — 얇은 1탭 「도면 폴더 연결하기」 안내 */
+  const [viewerFolderHint, setViewerFolderHint] = useState(false)
+  const [viewerFolderGuide, setViewerFolderGuide] = useState(false)
+  /** v1.0.4: 방금 연 도면이 외부 앱(ACTION_VIEW/ACTION_SEND)에서 온 것인지 */
+  const externalOpenRef = useRef(false)
 
   const [showInfo, setShowInfo] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
@@ -1592,18 +1610,34 @@ export function App() {
   useEffect(() => {
     if (!isNativeApp()) return
     let cancelled = false
-    let remove: (() => void) | null = null
+    const removers: Array<() => void> = []
     const handleOpened = async (info: NativeFileInfo) => {
       try {
         const file = await nativeReadFile(info)
         if (cancelled) return
+        setOpenProgress(null)
+        // v1.0.4: 외부 앱(카톡 등)에서 연 도면을 「최근 연 파일」에 자동 등록한다.
+        //   임시 content URI 가 만료돼도 다시 열 수 있게 플러그인이 내부 캐시(opened/)로 복사해 둔 경로(cachePath)를 함께 저장한다.
+        recordNativeRecent({
+          uri: info.uri || `cache://${info.path ?? info.name}`,
+          name: info.name,
+          size: info.size,
+          lastModified: info.lastModified,
+          source: 'file',
+          openedAt: Date.now(),
+          cachePath: info.path || undefined,
+        })
+        externalOpenRef.current = true
         launchFileRef.current = file
         if (viewerReadyRef.current) {
           launchFileRef.current = null
           void openFileRef.current(file)
         }
       } catch {
-        if (!cancelled) showToast('전달받은 도면을 열지 못했어요. 파일 관리자에서 다시 열어 보세요.')
+        if (!cancelled) {
+          setOpenProgress(null)
+          showToast('전달받은 도면을 열지 못했어요. 파일 관리자에서 다시 열어 보세요.')
+        }
       }
     }
     void (async () => {
@@ -1612,14 +1646,38 @@ export function App() {
           void handleOpened(info)
         })
         if (cancelled) off()
-        else remove = off
+        else removers.push(off)
       } catch {
         /* 네이티브 브리지 없음 */
+      }
+      // v1.0.4: 외부 앱에서 연 파일이 도면이 아니거나 열 수 없으면 크래시 없이 안내 문구만 보여 준다
+      try {
+        const offRejected = await nativeOnFileOpenRejected((rej) => {
+          if (cancelled) return
+          setOpenProgress(null)
+          const base = rej.message || 'DWG 또는 DXF 파일만 열 수 있어요.'
+          showToast(rej.name ? `${base} (${rej.name})` : base)
+        })
+        if (cancelled) offRejected()
+        else removers.push(offRejected)
+      } catch {
+        /* 무시 */
+      }
+      // v1.0.4: 대용량 도면 내부 캐시 복사 진행률 표시
+      try {
+        const offProgress = await nativeOnFileOpenProgress((p) => {
+          if (cancelled) return
+          setOpenProgress({ name: p.name || '도면', percent: typeof p.percent === 'number' ? p.percent : -1 })
+        })
+        if (cancelled) offProgress()
+        else removers.push(offProgress)
+      } catch {
+        /* 무시 */
       }
     })()
     return () => {
       cancelled = true
-      if (remove) remove()
+      for (const off of removers) off()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -1631,6 +1689,50 @@ export function App() {
     launchFileRef.current = null
     void openFileRef.current(f)
   }, [viewerReady])
+
+  // v1.0.4: 외부에서 연 도면이 열리면 — 도면 폴더가 아직 없을 때만 얇은 1탭 「도면 폴더 연결하기」 안내를 보여 준다(과하지 않게 · 세션당 1회)
+  useEffect(() => {
+    if (!isNativeApp() || !drawing || !externalOpenRef.current) {
+      setViewerFolderHint(false)
+      return
+    }
+    externalOpenRef.current = false
+    try {
+      if (sessionStorage.getItem('ttakdomyeon.viewer.folderHintDismissed') === '1') return
+    } catch {
+      /* 무시 */
+    }
+    let alive = true
+    void nativeGetFolder()
+      .then((f) => {
+        if (alive && !f.connected) setViewerFolderHint(true)
+      })
+      .catch(() => undefined)
+    return () => {
+      alive = false
+    }
+  }, [drawing])
+
+  const dismissViewerFolderHint = useCallback(() => {
+    setViewerFolderHint(false)
+    try {
+      sessionStorage.setItem('ttakdomyeon.viewer.folderHintDismissed', '1')
+    } catch {
+      /* 무시 */
+    }
+  }, [])
+
+  const confirmViewerFolderConnect = useCallback(async () => {
+    setViewerFolderGuide(false)
+    try {
+      const picked = await nativePickFolder()
+      if (!picked) return
+      setViewerFolderHint(false)
+      showToast('도면 폴더를 연결했어요. 폴더 안의 .dwg / .dxf 를 모아 보여요.')
+    } catch {
+      showToast('도면 폴더를 열지 못했어요.')
+    }
+  }, [showToast])
 
   const openSample = () => {
     void loadRequestRef.current({ type: 'sample', name: '배관 평면 샘플.dxf' })
@@ -2608,6 +2710,19 @@ export function App() {
         />
       )}
 
+      {/* v1.0.4: 외부 앱(카톡 등)에서 연 도면 + 도면 폴더 미연결 — 얇은 1탭 「도면 폴더 연결하기」 안내(과하지 않게) */}
+      {native && drawing && viewerFolderHint && (
+        <div className="nv-folder-hint" data-testid="viewer-folder-connect">
+          <button type="button" className="nv-folder-hint-btn" onClick={() => setViewerFolderGuide(true)} data-testid="viewer-folder-connect-btn">
+            도면 폴더 연결하기
+          </button>
+          <span className="nv-folder-hint-text">폴더를 연결하면 도면을 한꺼번에 모아 봐요</span>
+          <button type="button" className="nv-folder-hint-close" onClick={dismissViewerFolderHint} aria-label="폴더 연결 안내 닫기" data-testid="viewer-folder-connect-close">
+            <IconClose width={15} height={15} />
+          </button>
+        </div>
+      )}
+
       <main className="app-main">
         <div className={`stage${splitOn ? ' is-split' : ''}`} data-testid="stage" data-split={splitOn ? '1' : '0'}>
           <div className="split-panes" data-testid="split-panes">
@@ -3072,6 +3187,35 @@ export function App() {
         <div className="toast" role="status">
           {toast}
         </div>
+      )}
+
+      {/* v1.0.4: 외부 앱(카톡 등)에서 연 대용량 도면을 내부 캐시로 복사하는 동안 진행률 표시 */}
+      {openProgress && (
+        <div className="open-progress" data-testid="open-progress" role="status" aria-live="polite">
+          <span className="spinner" aria-hidden />
+          <span data-testid="open-progress-text">
+            {openProgress.percent >= 0 ? `도면을 준비하는 중… ${openProgress.percent}%` : '도면을 준비하는 중…'}
+          </span>
+        </div>
+      )}
+
+      {/* v1.0.4: 외부에서 연 도면 보기 중 — 도면 폴더 연결 안내(기존 Download 힌트 문구 재사용) */}
+      {viewerFolderGuide && (
+        <Modal title="도면 폴더 설정" onClose={() => setViewerFolderGuide(false)} testId="viewer-folder-guide" size="small" layer={130}>
+          <div className="confirm-body nh-guide-body">
+            <p className="nh-guide-text" data-testid="viewer-folder-guide-text">
+              {FOLDER_GUIDE_TEXT}
+            </p>
+            <div className="confirm-actions">
+              <button type="button" className="btn" onClick={() => setViewerFolderGuide(false)} data-testid="viewer-folder-guide-cancel">
+                취소
+              </button>
+              <button type="button" className="btn btn-accent" onClick={() => void confirmViewerFolderConnect()} data-testid="viewer-folder-guide-confirm">
+                폴더 선택하기
+              </button>
+            </div>
+          </div>
+        </Modal>
       )}
     </div>
   )

@@ -12,11 +12,29 @@ import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor
 export interface NativeFileInfo {
   /** SAF/content URI (content://…) — Android 에서는 항상 있음 */
   uri: string
-  /** file:// 로 들어온 경우 앱 캐시에 복사한 절대 경로 */
+  /** 앱 내부 캐시(opened/)에 복사해 둔 절대 경로 — v1.0.4: 외부 앱에서 연 도면도 여기로 스트리밍 복사된다 */
   path?: string
   name: string
   size: number
   lastModified: number
+  /** v1.0.4: 외부 앱(카톡 등)에서 연 파일을 앱 내부 캐시로 복사해 둔 경우 true */
+  cached?: boolean
+  /** v1.0.4: 들어온 경로 — view(ACTION_VIEW) · send(ACTION_SEND) · picker */
+  via?: string
+}
+
+/** v1.0.4: 외부 앱에서 연 파일이 도면(.dwg/.dxf)이 아니거나 열 수 없을 때 — 크래시 없이 안내만 한다 */
+export interface NativeOpenRejected {
+  name?: string
+  message?: string
+}
+
+/** v1.0.4: 외부 앱에서 연 대용량 도면을 내부 캐시로 스트리밍 복사하는 동안의 진행률 */
+export interface NativeOpenProgress {
+  name?: string
+  /** 0~100 · 크기를 모르면 -1 */
+  percent?: number
+  bytes?: number
 }
 
 export interface NativeFolderInfo {
@@ -67,7 +85,7 @@ interface TtakFileBridgeApi {
   deleteDocument(options: { uri: string }): Promise<NativeDeleteResult>
   /** v1.0.1: 홈에서 「종료」 확인 후 앱 종료 */
   exitApp?(): Promise<{ ok: boolean }>
-  addListener(eventName: 'fileOpened', listener: (data: NativeFileInfo) => void): Promise<PluginListenerHandle> | PluginListenerHandle
+  addListener(eventName: string, listener: (data: unknown) => void): Promise<PluginListenerHandle> | PluginListenerHandle
   convertFileSrc?(path: string): string
 }
 
@@ -114,6 +132,8 @@ function normalizeInfo(raw: unknown): NativeFileInfo | null {
     name: typeof src.name === 'string' && src.name ? src.name : 'drawing',
     size: num(src.size),
     lastModified: num(src.lastModified),
+    cached: src.cached === true,
+    via: typeof src.via === 'string' ? src.via : '',
   }
 }
 
@@ -244,7 +264,7 @@ export async function nativeReadFile(info: NativeFileInfo): Promise<File> {
   })
 }
 
-/** ACTION_VIEW(.dwg/.dxf 탭) 으로 앱에 전달된 파일 수신 — 콜드 스타트분은 플러그인이 보관했다가 전달한다 */
+/** ACTION_VIEW(.dwg/.dxf 탭) · ACTION_SEND(공유) 로 앱에 전달된 파일 수신 — 콜드 스타트분은 플러그인이 보관했다가 전달한다 */
 export async function nativeOnFileOpened(cb: (file: NativeFileInfo) => void): Promise<() => void> {
   const b = bridge()
   if (!b) return () => undefined
@@ -252,6 +272,59 @@ export async function nativeOnFileOpened(cb: (file: NativeFileInfo) => void): Pr
     const handle = await b.addListener('fileOpened', (data) => {
       const info = normalizeInfo(data)
       if (info) cb(info)
+    })
+    return () => {
+      try {
+        void handle?.remove?.()
+      } catch {
+        /* 무시 */
+      }
+    }
+  } catch {
+    return () => undefined
+  }
+}
+
+/** v1.0.4: 외부 앱에서 연 파일이 도면이 아니거나 열 수 없을 때 안내 문구 수신(크래시 없음) */
+export async function nativeOnFileOpenRejected(cb: (rej: NativeOpenRejected) => void): Promise<() => void> {
+  const b = bridge()
+  if (!b) return () => undefined
+  try {
+    const handle = await b.addListener('fileOpenRejected', (data) => {
+      if (!data || typeof data !== 'object') return
+      const outer = data as Record<string, unknown>
+      const src = outer.data && typeof outer.data === 'object' ? (outer.data as Record<string, unknown>) : outer
+      cb({
+        name: typeof src.name === 'string' ? src.name : '',
+        message: typeof src.message === 'string' ? src.message : '',
+      })
+    })
+    return () => {
+      try {
+        void handle?.remove?.()
+      } catch {
+        /* 무시 */
+      }
+    }
+  } catch {
+    return () => undefined
+  }
+}
+
+/** v1.0.4: 외부 앱에서 연 대용량 도면의 내부 캐시 복사 진행률 */
+export async function nativeOnFileOpenProgress(cb: (p: NativeOpenProgress) => void): Promise<() => void> {
+  const b = bridge()
+  if (!b) return () => undefined
+  try {
+    const handle = await b.addListener('fileOpenProgress', (data) => {
+      if (!data || typeof data !== 'object') return
+      const outer = data as Record<string, unknown>
+      const src = outer.data && typeof outer.data === 'object' ? (outer.data as Record<string, unknown>) : outer
+      cb({
+        name: typeof src.name === 'string' ? src.name : '',
+        percent: typeof src.percent === 'number' && Number.isFinite(src.percent) ? src.percent : -1,
+        bytes: num(src.bytes),
+      })
     })
     return () => {
       try {

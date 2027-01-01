@@ -4083,3 +4083,123 @@ p {
   font-size: 12.5px;
   font-weight: 800;
 }
+
+/* ----------------- v1.0.4: 외부 도면 열기 — 폴더 연결 1탭 안내 · 준비 진행률 ----------------- */
+/* 홈: 도면 폴더 미연결일 때만 보이는 1탭 안내 배너 */
+.nh-connect {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 2px 14px 0;
+  padding: 9px 10px 9px 13px;
+  background: #111a2c;
+  border: 1px solid #223049;
+  border-radius: 10px;
+}
+.nh-connect-text {
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--nh-dim, #8c9bb1);
+  line-height: 1.35;
+}
+.nh-connect-btn {
+  flex: 0 0 auto;
+  height: 34px;
+  padding: 0 12px;
+  background: transparent;
+  border: 1px solid #3b4f70;
+  border-radius: 9px;
+  color: #e2e8f0;
+  font-size: 13px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+.nh-connect-btn:active {
+  background: rgba(148, 163, 184, 0.12);
+}
+.nh-connect-btn:disabled {
+  opacity: 0.55;
+}
+
+/* 뷰어: 상단 바 아래 얇은 1줄 「도면 폴더 연결하기」 안내 */
+.nv-folder-hint {
+  flex: 0 0 auto;
+  position: relative;
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 6px 10px;
+  background: #0f1a2e;
+  border-bottom: 1px solid var(--nh-line);
+  color: var(--nh-text);
+}
+.nv-folder-hint-btn {
+  flex: 0 0 auto;
+  height: 30px;
+  padding: 0 10px;
+  background: #e2e8f0;
+  border: none;
+  border-radius: 8px;
+  color: #0b1220;
+  font-size: 12.5px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+.nv-folder-hint-btn:active {
+  background: #cbd5e1;
+}
+.nv-folder-hint-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--nh-dim, #8c9bb1);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.nv-folder-hint-close {
+  flex: 0 0 auto;
+  width: 30px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: none;
+  border-radius: 8px;
+  color: #94a3b8;
+}
+.nv-folder-hint-close:active {
+  background: rgba(148, 163, 184, 0.14);
+}
+
+/* 외부에서 연 도면 준비(내부 캐시 스트리밍 복사) 진행률 */
+.open-progress {
+  position: fixed;
+  left: 50%;
+  top: calc(env(safe-area-inset-top, 0px) + 64px);
+  transform: translateX(-50%);
+  z-index: 160;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100vw - 32px);
+  padding: 9px 14px;
+  background: rgba(17, 26, 44, 0.96);
+  border: 1px solid #2b3b55;
+  border-radius: 999px;
+  color: #e2e8f0;
+  font-size: 13px;
+  font-weight: 700;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.4);
+  pointer-events: none;
+}
+.open-progress .spinner {
+  width: 14px;
+  height: 14px;
+}

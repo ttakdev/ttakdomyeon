@@ -1,6 +1,6 @@
-# 딱도면 v1.0.3 — Android AAB 빌드·서명 가이드
+# 딱도면 v1.0.4 — Android AAB 빌드·서명 가이드
 
-- 앱 이름: **딱도면** · 패키지명: **`com.ttakdomyeon.app`** · `versionCode 4` · `versionName "1.0.3"`
+- 앱 이름: **딱도면** · 패키지명: **`com.ttakdomyeon.app`** · `versionCode 5` · `versionName "1.0.4"`
 - 구조: **Capacitor 9** (`@capacitor/core` · `@capacitor/cli` · `@capacitor/android`) — `dist/` 웹 자산을 앱 번들 안에 통째로 넣는 **100% 오프라인 자립 번들** (GitHub 저장소가 Private 이어도 그대로 동작)
 - 이 폴더의 `android/` 가 곧 Android Studio 프로젝트다.
 
@@ -66,16 +66,16 @@ keyPassword=<키 비밀번호>
 
 1. Play Console → 앱 **딱도면** → 테스트 → **비공개 테스트** → 새 버전 만들기
 2. `android/app/build/outputs/bundle/release/app-release.aab` 업로드
-3. 출시 노트: "v1.0.3 — 레이어 스마트 정렬 · 치수 배경 마스크 반투명/글씨 크기 보정 · 로딩 진행률·DWG 캐시 · 도면 닫기 확인 팝업 복원"
+3. 출시 노트: "v1.0.4 — 카톡·외부 앱에서 도면 열기 수리(확장자 인식·공유 수신·대용량 스트리밍) · 최근 도면 자동 등록 · 도면 폴더 연결 1탭 안내"
 4. **결제/후원 없음** (Play Billing 미포함 · 광고 SDK 0) · **전체 저장소 권한(`MANAGE_EXTERNAL_STORAGE`) 없음**
 5. 데이터 안전성 양식: "앱이 수집하는 데이터 없음" (도면·파일은 기기 안에서만 처리, 네트워크 전송 없음)
-6. v1.0.3 도 **광고 포함 여부: 아니오** (외부 광고 SDK 0 · `딱공수` 자체 배너만)
+6. v1.0.4 도 **광고 포함 여부: 아니오** (외부 광고 SDK 0 · `딱공수` 자체 배너만)
 
 ## 6. v1.0.0 안에 들어간 Android 기능
 
 | 기능 | 구현 |
 | --- | --- |
-| `.dwg` / `.dxf` 탭 → 딱도면 바로 열기 | `AndroidManifest.xml` `ACTION_VIEW` intent-filter(content:// · file:// · 도면 MIME · `.*\.dwg/.dxf`) → `TtakFileBridgePlugin.handleOnNewIntent()` → JS `fileOpened` 이벤트 |
+| `.dwg` / `.dxf` 탭 → 딱도면 바로 열기 | `AndroidManifest.xml` `ACTION_VIEW` intent-filter(content:// · file:// · 도면 MIME · 역슬래시 2개 경로패턴 `.*\\.dwg/.dxf`(공식 문서 XML 이스케이프) + pathSuffix · octet-stream) + `ACTION_SEND` 필터 → `TtakFileBridgePlugin.load()`/`handleOnNewIntent()` → 내부 캐시 스트리밍 복사 → JS `fileOpened` 이벤트 |
 | 도면 폴더 1회 허용 | `ACTION_OPEN_DOCUMENT_TREE` + `takePersistableUriPermission` → `TtakFileBridgePlugin.pickFolder()` |
 | 폴더 내 `.dwg / .dxf` 자동 모아 보기 | `listFolder()` — SAF 하위 폴더까지(최대 500개 · 깊이 6) `DocumentsContract` 쿼리 |
 | 파일 수정 날짜 + 용량 표시 · 최신순 정렬 | 목록 행에 `YYYY.MM.DD HH:mm` · `KB/MB` 표기, `lastModified` 내림차순 |
@@ -87,7 +87,19 @@ keyPassword=<키 비밀번호>
 
 - Android 권한: `INTERNET` 만 있다(WebView 로컬 서버용 · 외부 요청 0). **저장소 권한 없음** (`READ_EXTERNAL_STORAGE`/`MANAGE_EXTERNAL_STORAGE` 미선언).
 
-## 6-0. v1.0.3 — 레이어 스마트 정렬 · 치수 마스크/글씨 보정 · 로딩 성능 · 닫기 확인 팝업 복원
+## 6-0. v1.0.4 — 카톡·외부 앱 도면 열기 수리 · 최근 도면 자동 등록 · 도면 폴더 연결 1탭 안내
+
+| 항목 | 값 |
+| --- | --- |
+| 버전 | `versionCode 5` · `versionName "1.0.4"` · `APP_VERSION = '1.0.4'` |
+| Manifest | `pathPattern` 을 공식 문서 기준 역슬래시 2개 `.*\\.dwg` · 다중 점 `.*\\..*\\.dwg` · `.*\\..*\\..*\\.dwg`(대소문자)로 적고 `pathSuffix`(.dwg/.dxf/.DWG/.DXF/.Dwg/.Dxf · API 31+)를 병행. `*/*`·`application/octet-stream` VIEW 필터는 같은 경로 규칙만 받고, 도면 전용 MIME(application/dwg·x-dwg·image/x-dwg·application/x-dxf …)은 경로 무관. `ACTION_SEND`(EXTRA_STREAM) 필터는 도면 MIME + octet-stream 만(`*/*` 없음) |
+| 플러그인 | `load()` 콜드 스타트 `getActivity().getIntent()` · `handleOnNewIntent` · 중복 전달 방지(같은 인텐트/1.5초 창) · `OpenableColumns.DISPLAY_NAME` 확장자 검증(대소문자 무시) · 확장자 없는 octet-stream 은 첫 바이트(DWG `AC10` · DXF `0/SECTION`) 판별 · 지원 외 파일은 `fileOpenRejected` 로 안내만(크래시 없음) |
+| 대용량 | 128KB 버퍼 스트리밍 복사(작업 스레드) · 전체 `byte[]` 적재 없음 · `fileOpenProgress` 진행률 · 내부 캐시 `opened/` 450MB·12개 LRU 정리 |
+| 최근 도면 | 외부에서 연 도면을 `ttakdomyeon.recent.v101` 에 자동 등록(`cachePath` 내부 캐시 사본 경로) — 임시 URI 가 만료돼도 다시 열기 · 캐시가 정리되면 안내 토스트 |
+| 폴더 연결 안내 | 홈: 폴더 미연결일 때만 1탭 「도면 폴더 연결하기」 배너(`native-folder-connect-banner`) · 뷰어: 외부에서 연 도면 + 미연결일 때만 얇은 1줄 안내(`viewer-folder-connect`, 닫으면 세션 동안 숨김) — 기존 폴더 설정 안내(Download 힌트) 와 `pickFolder` 재사용 |
+| 출시 노트 | "v1.0.4 — 카톡·외부 앱에서 도면 열기 수리(확장자 인식·공유 수신·대용량 스트리밍) · 최근 도면 자동 등록 · 도면 폴더 연결 1탭 안내" |
+
+## 6-0a. v1.0.3 — 레이어 스마트 정렬 · 치수 마스크/글씨 보정 · 로딩 성능 · 닫기 확인 팝업 복원
 
 | 항목 | 값 |
 | --- | --- |

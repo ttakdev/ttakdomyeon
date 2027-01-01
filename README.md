@@ -251,6 +251,28 @@ npm run build
 
 ---
 
+## v1.0.4 (2027-01-01) — 카톡·외부 앱 도면 열기 수리 · 최근 도면 자동 등록 · 도면 폴더 연결 1탭 안내
+
+현장에서 **카카오톡 등 외부 앱에서 받은 .dwg/.dxf 를 탭했을 때 딱도면으로 열리지 않던 문제**(v1.0.0~v1.0.3)를 근본 수리하고, 외부에서 연 도면이 **「최근 연 파일」에 자동으로 남도록** 했습니다. `versionCode 5` · `versionName "1.0.4"` · `APP_VERSION = '1.0.4'`.
+
+### 1) Manifest — 외부 앱에서 .dwg/.dxf 열기 (`android/app/src/main/AndroidManifest.xml`)
+- **pathPattern 역슬래시 2개(공식 문서 기준)** — Android 공식 문서(`<data>` 요소 · `pathPattern`)는 XML 에서 리터럴 점(`.`)을 `.` 앞 역슬래시 2개(`.*\\.dwg` 처럼)로 적으라고 못 박고 있다(aapt2 가 XML 리터럴을 풀어 패턴에 `\\.` 로 전달 · 역슬래시 1개는 패턴에서 임의 문자 와일드카드가 되어 버린다). 이름에 점이 여러 개인 파일(`a.b.dwg`)을 위한 `.*\\..*\\.dwg` · `.*\\..*\\..*\\.dwg` 와 대문자 `.DWG`/`.DXF` 패턴을 함께 두었습니다. Android 12(API 31)+ 에서는 역슬래시 없는 **`android:pathSuffix`**(.dwg · .dxf · .DWG · .DXF · .Dwg · .Dxf)를 병행합니다(minSdk 26 은 pathPattern, 31+ 는 pathSuffix 까지 함께 봄).
+- **MIME 필터 확장** — 도면 전용 MIME(`application/acad` · `x-acad` · `dwg` · `x-dwg` · `image/vnd.dwg` · `image/x-dwg` · `application/dxf` · `x-dxf` · `image/vnd.dxf`)은 경로와 무관하게, `*/*` 와 `application/octet-stream` 은 **경로가 .dwg/.dxf 로 끝날 때만** 받습니다(과도한 파일 가로채기 방지).
+- **공유(ACTION_SEND) 수신 필터 추가** — 도면 전용 MIME + `application/octet-stream` 만(`*/*` 없음). 저장소 권한 추가 0 (`INTERNET` 만).
+
+### 2) TtakFileBridgePlugin — 콜드 스타트·확장자 검증·대용량 스트리밍 (`android/app/src/main/java/com/ttakdomyeon/app/TtakFileBridgePlugin.java`)
+- `load()` 에서 `getActivity().getIntent()` 로 **콜드 스타트 진입 인텐트**를 꺼내고 `handleOnNewIntent` 와 같은 창구로 처리합니다. 같은 인텐트 인스턴스·같은 URI 가 1.5초 안에 두 번 오면 무시해 **중복 전달**을 막습니다.
+- `ACTION_VIEW`(data) 와 **`ACTION_SEND`(`EXTRA_STREAM`·ClipData)** 를 모두 받습니다.
+- `OpenableColumns.DISPLAY_NAME` 의 실제 확장자(.dwg/.dxf, 대소문자 무시)로 검증하고, 확장자 없는 `octet-stream` URI 는 첫 64바이트로 판별합니다(DWG `AC10xx` · DXF `0/SECTION` · `AutoCAD Binary DXF`). 지원 외 파일은 크래시 없이 **`fileOpenRejected`** 이벤트로 「DWG 또는 DXF 파일만 열 수 있어요.」 안내만 보냅니다.
+- **내부 캐시(opened/)로 스트리밍 복사** — 128KB 버퍼로 작업 스레드에서 복사합니다(전체 `byte[]` 적재 없음 · UI 멈춤 방지). `fileOpenProgress` 로 진행률을 보내고, 캐시는 **450MB·12개 LRU** 로 정리합니다. 복사한 파일 경로(`path`)를 돌려줘 임시 content URI 가 만료돼도 다시 열 수 있습니다.
+
+### 3) JS — 최근 도면 자동 등록 + 폴더 연결 1탭 안내 (`src/App.tsx` · `NativeHome.tsx` · `lib/native.ts` · `lib/nativeRecent.ts`)
+- 외부 앱에서 연 도면을 받으면 **`최근 연 파일`**(`ttakdomyeon.recent.v101`)에 자동 등록합니다(`cachePath` = 내부 캐시 사본 경로). 목록에서 다시 열면 캐시 사본으로 열고, 캐시가 정리됐으면 「캐시가 정리되어 열 수 없어요 … 카톡에서 다시 열어 주세요」 토스트를 보여 줍니다.
+- 도면 폴더가 아직 없을 때 — **홈**에는 목록 위 얇은 1탭 「도면 폴더 연결하기」 배너(`native-folder-connect-banner`)를, **외부에서 연 도면을 보는 중**에는 상단 바 아래 얇은 1줄 안내(`viewer-folder-connect`, 닫으면 세션 동안 숨김)를 보여 줍니다. 둘 다 기존 폴더 설정 안내(Download 힌트)·`pickFolder` 를 재사용하며, 파일 1개 열기로 상위 폴더 권한을 자동 획득하는 동작(Scoped Storage 위반)은 넣지 않았습니다.
+- 대용량 복사 중에는 「도면을 준비하는 중… N%」 진행률 배너(`open-progress`)를 보여 줍니다.
+
+- **검증(v1.0.4, 2027-01-01)**: `npm run verify` **557 / 557 PASS** (v1.0.4 신규 21건 포함 — Manifest 파싱·pathPattern 역슬래시 2개(공식 문서 기준)·다중 점·pathSuffix/minSdk 26·MIME·ACTION_SEND·권한 7건, 플러그인 콜드 스타트·중복 방지·ACTION_SEND·확장자/첫 바이트 검증·스트리밍·진행률·LRU 3건, 버전 일치 1건, 브라우저 실동작 10건 · 콘솔/페이지 에러 0 · 외부 요청 0) · `verify:v102` 27/27 · `npm test` 22/22 · `cap sync android` 0오류(환경 shim) · 1-c·1-d·1-f·닫기 확인 팝업 회귀 0건. 로그 `tmp/ttak_v104_verify3.log`. Manifest pathPattern 역슬래시 2개 교정에 맞춰 Manifest 검증 3건(파싱·경로패턴·매칭)도 같은 기준으로 갱신(2027-01-01).
+
 ## v1.0.3 (2027-01-01) — 레이어 스마트 정렬 · 치수 마스크 반투명/최소 여백 · 글씨 높이 보정 · 로딩 진행률/캐시
 
 현장 지적 3건 — ① 레이어 160개 알파벳 탐색 불편(1-c) ② 확대 시 치수 글씨 과대 + 검정 배경 마스크가 초록 찬넬·치수선을 가림(1-d) ③ 25.3MB 도면 로딩이 오래 걸리고 스피너가 멈춘 듯 보임(1-f) — 과 도면 닫기 확인 팝업 복원(로딩 시간 경고 문구만 제거)을 반영했습니다. 실제 현장 캡처·도면은 저장소에 넣지 않고 익명 합성 픽스처(`v103-layers.dxf` · `v103-dim-mask.dxf`)로만 검증했습니다.

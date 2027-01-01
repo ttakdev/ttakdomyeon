@@ -19,6 +19,8 @@ export interface NativeHomeItem {
   openedAt?: number
   /** 단일 파일: 원본 삭제(쓰기) 권한까지 받았는지 */
   canWrite?: boolean
+  /** v1.0.4: 외부 앱(카톡 등)에서 연 파일 — 앱 내부 캐시(opened/) 사본의 절대 경로 */
+  cachePath?: string
 }
 
 const FAVORITES_KEY = 'ttakdomyeon.folder.favorites'
@@ -60,6 +62,7 @@ function normalizeRecent(raw: unknown): NativeHomeItem[] {
       source: o.source === 'folder' ? 'folder' : 'file',
       openedAt: typeof o.openedAt === 'number' && Number.isFinite(o.openedAt) ? o.openedAt : 0,
       canWrite: o.canWrite === true,
+      cachePath: typeof o.cachePath === 'string' && o.cachePath ? o.cachePath : undefined,
     })
   }
   return out
